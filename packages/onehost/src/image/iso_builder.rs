@@ -531,27 +531,49 @@ impl<'a> BaseIsoBuilder<'a> {
         let (setup_du_cabs, winpe_updates) =
             self.classify_update_packages(&uups_dir, &update_filenames)?;
 
-        // 3a. Apply Setup Dynamic Updates (CABs without update.mum) directly onto ISODIR/sources/
-        let isodir_sources = isodir_path.join("sources");
-        setup_du_cabs.iter().try_fold((), |(), cab_filename| {
-            let cab_path = uups_dir.join(cab_filename);
-            tracing::info!(
-                package = %cab_filename,
-                "Applying Setup Dynamic Update to ISODIR/sources"
-            );
-            let output = Command::new(&self.cabextract_binary_path)
-                .args(["-q", "-L", "-d"])
-                .arg(&isodir_sources)
-                .arg(&cab_path)
-                .output()?;
-            (output.status.success())
-                .then_some(())
-                .ok_or_else(|| BaseIsoBuildError::CabextractFailed {
-                    path: cab_path,
-                    exit_code: output.status.code(),
-                    stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-                })
-        })?;
+        // 3a. Apply Setup Dynamic Updates (CABs without update.mum) lowercase onto both
+        // ISODIR/sources/ and ISODIR/sources/boot.wim Index 2 (/sources) so Windows 11 Setup's
+        // X:\Sources\SetupHost.exe hash matches D:\sources\setuphost.exe on the mastered ISO.
+        if !setup_du_cabs.is_empty() {
+            let setup_du_dir = scratch_path.join("setup-du");
+            fs::create_dir_all(&setup_du_dir)?;
+            setup_du_cabs.iter().try_fold((), |(), cab_filename| {
+                let cab_path = uups_dir.join(cab_filename);
+                tracing::info!(
+                    package = %cab_filename,
+                    "Applying Setup Dynamic Update to ISODIR/sources and boot.wim Index 2"
+                );
+                let output = Command::new(&self.cabextract_binary_path)
+                    .args(["-q", "-L", "-d"])
+                    .arg(&setup_du_dir)
+                    .arg(&cab_path)
+                    .output()?;
+                (output.status.success())
+                    .then_some(())
+                    .ok_or_else(|| BaseIsoBuildError::CabextractFailed {
+                        path: cab_path,
+                        exit_code: output.status.code(),
+                        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                    })
+            })?;
+
+            let isodir_sources = isodir_path.join("sources");
+            overlay_directory_tree(&setup_du_dir, &isodir_sources)?;
+
+            let seed_boot_wim = isodir_sources.join("boot.wim");
+            let boot_wim_du_cmd = format!("add {} /sources", setup_du_dir.display());
+            self.run_wimlib(
+                "apply Setup Dynamic Update to boot.wim Index 2",
+                &[
+                    "update",
+                    &seed_boot_wim.display().to_string(),
+                    "2",
+                    "--command",
+                    &boot_wim_du_cmd,
+                ],
+                progress_sink,
+            )?;
+        }
 
         // 3b. Slipstream OS + WinRE updates offline inside headless WinPE QEMU when present
         if !winpe_updates.is_empty() {
@@ -1041,6 +1063,23 @@ fn hardlink_tree(source_dir: &Path, destination_dir: &Path) -> io::Result<()> {
         if source_path.is_dir() {
             hardlink_tree(&source_path, &destination_path)
         } else {
+            link_or_copy_file(&source_path, &destination_path)
+        }
+    })
+}
+
+fn overlay_directory_tree(source_dir: &Path, destination_dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination_dir)?;
+    fs::read_dir(source_dir)?.try_fold((), |(), entry_result| {
+        let entry = entry_result?;
+        let source_path = entry.path();
+        let destination_path = destination_dir.join(entry.file_name());
+        if source_path.is_dir() {
+            overlay_directory_tree(&source_path, &destination_path)
+        } else {
+            if destination_path.exists() {
+                fs::remove_file(&destination_path)?;
+            }
             link_or_copy_file(&source_path, &destination_path)
         }
     })

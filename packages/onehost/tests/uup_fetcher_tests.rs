@@ -215,7 +215,14 @@ exit 1
 set -e
 CMD="$1"
 case "$CMD" in
-  update) exit 0 ;;
+  update)
+    if [ "$3" = "2" ] && [ "$4" = "--command" ]; then
+      case "$5" in
+        *" /sources") printf 'BOOT_WIM_SETUP_DU_APPLIED\n' >> "$2" ;;
+      esac
+    fi
+    exit 0
+    ;;
   info) exit 0 ;;
   export)
     SRC="$2"
@@ -246,6 +253,9 @@ while [ $# -gt 0 ]; do
 done
 dd if=/dev/zero of="$OUT" bs=1 count=32769 2>/dev/null
 printf 'CD001' >> "$OUT"
+if [ -f "$SRC/sources/boot.wim" ]; then
+  cat "$SRC/sources/boot.wim" >> "$OUT"
+fi
 if [ -f "$SRC/sources/install.wim" ]; then
   cat "$SRC/sources/install.wim" >> "$OUT"
 fi
@@ -703,6 +713,7 @@ exit 0
     assert!(iso_text.contains("SLIPSTREAMED_26H2_INSTALL_WIM"));
     assert!(iso_text.contains("RECOMPRESSED_LZX"));
     assert!(iso_text.contains("SETUP_DU_APPLIED"));
+    assert!(iso_text.contains("BOOT_WIM_SETUP_DU_APPLIED"));
     assert!(
         !iso_text.contains("HAS_UUP_UPDATES_DIR"),
         "Final standalone ISO must not carry raw /uup-updates directory"
