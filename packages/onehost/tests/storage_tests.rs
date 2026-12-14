@@ -200,6 +200,13 @@ fn test_qemu_img_initialize_nvram() {
         .join("instance_VARS.fd");
 
     fs::write(&template_path, b"NVRAM_TEMPLATE_BITS").expect("Failed to write template NVRAM");
+    // Simulate a read-only Nix store OVMF template (0444)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&template_path, fs::Permissions::from_mode(0o444))
+            .expect("Set read-only mode on template");
+    }
 
     let storage = QemuImgStorage::new();
     storage
@@ -211,6 +218,16 @@ fn test_qemu_img_initialize_nvram() {
         fs::read(&destination_nvram).expect("NVRAM destination should be readable"),
         b"NVRAM_TEMPLATE_BITS"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&destination_nvram)
+            .expect("read nvram metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o644);
+    }
 }
 
 #[test]

@@ -456,7 +456,7 @@ impl QemuImgStorage {
         }
     }
 
-    /// Initializes a fresh NVRAM vars file by copying from the template.
+    /// Initializes a fresh writable (`0644`) NVRAM vars file by copying from the template.
     pub fn initialize_nvram(
         &self,
         template_path: &Path,
@@ -473,7 +473,18 @@ impl QemuImgStorage {
             fs::create_dir_all(destination_parent)?;
         }
 
+        if destination_nvram_path.exists() {
+            fs::remove_file(destination_nvram_path)?;
+        }
+
         fs::copy(template_path, destination_nvram_path)?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(destination_nvram_path, fs::Permissions::from_mode(0o644))?;
+        }
+
         Ok(())
     }
 
