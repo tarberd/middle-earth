@@ -66,8 +66,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             }),
         }?;
 
-        let is_domain_shutoff = domain_info.state == DomainState::Shutoff;
-        let raw_domain_xml = self.hypervisor.dump_xml(instance_name, is_domain_shutoff)?;
+        let raw_domain_xml = self.hypervisor.dump_xml(instance_name, true)?;
         self.storage
             .write_file(&target_backup_directory.join("domain.xml"), &raw_domain_xml)?;
 
