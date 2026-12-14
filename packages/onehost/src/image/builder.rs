@@ -214,6 +214,32 @@ fn build_cdrom_arguments(cdrom_paths: &[&Path]) -> Vec<String> {
     controller_args.chain(drive_and_device_args).collect()
 }
 
+enum ScratchWorkspace {
+    External(PathBuf),
+    Owned(tempfile::TempDir),
+}
+
+impl ScratchWorkspace {
+    fn path(&self) -> &Path {
+        match self {
+            Self::External(directory) => directory.as_path(),
+            Self::Owned(temp_directory) => temp_directory.path(),
+        }
+    }
+}
+
+fn read_child_stderr(child: &mut Child) -> String {
+    child
+        .stderr
+        .take()
+        .map(|mut stderr_pipe| {
+            let mut captured = String::new();
+            drop(stderr_pipe.read_to_string(&mut captured));
+            captured.trim().to_string()
+        })
+        .unwrap_or_default()
+}
+
 fn wait_for_swtpm_socket(
     swtpm_child: &mut Child,
     swtpm_socket_path: &Path,
@@ -226,12 +252,21 @@ fn wait_for_swtpm_socket(
             Ok(true)
         } else {
             match swtpm_child.try_wait() {
-                Ok(Some(exit_status)) => Err(ImageBuilderError::SwtpmError {
-                    details: format!(
-                        "swtpm exited prematurely with status {exit_status} before creating socket '{}'",
-                        swtpm_socket_path.display()
-                    ),
-                }),
+                Ok(Some(exit_status)) => {
+                    let stderr_details = read_child_stderr(swtpm_child);
+                    let detail_suffix = if stderr_details.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {stderr_details}")
+                    };
+                    Err(ImageBuilderError::SwtpmError {
+                        details: format!(
+                            "swtpm exited prematurely with status {exit_status} before creating socket '{}'{}",
+                            swtpm_socket_path.display(),
+                            detail_suffix
+                        ),
+                    })
+                }
                 Ok(None) => {
                     std::thread::sleep(POLL_INTERVAL);
                     Ok(false)
@@ -431,7 +466,7 @@ impl<'a> ImageBuilder<'a> {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|io_error| ImageBuilderError::SwtpmError {
                 details: format!(
@@ -627,32 +662,24 @@ impl<'a> ImageBuilder<'a> {
 
             let oemdrv_path = &flavor_metadata.oemdrv_nix_store_path;
 
-            // 4. Allocate ephemeral scratch isolation directory
-            let scratch_directory = match options.scratch_dir {
-                Some(ref custom_directory) => custom_directory.clone(),
-                None => {
-                    let pid = std::process::id();
-                    let tag_slug = format!(
-                        "{}-{}-{}-{}-{}",
-                        image_tag.uup_id,
-                        image_tag.edition,
-                        image_tag.language,
-                        image_tag.flavor,
-                        flavor_metadata.content_hash
-                    );
-                    std::env::temp_dir()
-                        .join("onehost-build")
-                        .join(format!("{tag_slug}-{pid}"))
-                }
+            // 4. Allocate short-path ephemeral scratch isolation directory (keeps UNIX socket paths < 108 bytes)
+            let scratch_workspace = match options.scratch_dir {
+                Some(ref custom_directory) => ScratchWorkspace::External(custom_directory.clone()),
+                None => ScratchWorkspace::Owned(
+                    tempfile::Builder::new()
+                        .prefix("onehost-build-")
+                        .tempdir()?,
+                ),
             };
+            let scratch_directory = scratch_workspace.path();
 
             let scratch_disk_path = scratch_directory.join("build-disk.qcow2");
             let swtpm_directory = scratch_directory.join("swtpm");
-            let swtpm_socket_path = swtpm_directory.join("swtpm-sock");
+            let swtpm_socket_path = swtpm_directory.join("sock");
             let ovmf_vars_path = scratch_directory.join("ovmf-vars.fd");
-            let monitor_socket_path = scratch_directory.join("monitor.sock");
+            let monitor_socket_path = scratch_directory.join("mon.sock");
 
-            std::fs::create_dir_all(&scratch_directory)?;
+            std::fs::create_dir_all(scratch_directory)?;
 
             // 5. Create 64GB ephemeral build disk in scratch directory
             self.storage

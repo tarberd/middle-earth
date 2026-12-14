@@ -778,7 +778,11 @@ fn test_builder_premature_swtpm_exit_aborts_before_qemu_and_cleans_up() {
     let storage = QemuImgStorage::new();
 
     let crashing_swtpm = fixture.scratch_directory.join("crashing-swtpm.sh");
-    std::fs::write(&crashing_swtpm, "#!/bin/sh\nexit 7\n").expect("write crashing swtpm");
+    std::fs::write(
+        &crashing_swtpm,
+        "#!/bin/sh\necho 'swtpm: socket path too long' >&2\nexit 7\n",
+    )
+    .expect("write crashing swtpm");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -803,7 +807,81 @@ fn test_builder_premature_swtpm_exit_aborts_before_qemu_and_cleans_up() {
         error,
         ImageBuilderError::SwtpmError { ref details }
             if details.contains("exited prematurely")
+                && details.contains("swtpm: socket path too long")
     ));
     assert!(!fixture.golden_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
+}
+
+#[test]
+fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit() {
+    let fixture = BuilderTestFixture::new();
+    let storage = QemuImgStorage::new();
+    let captured_args_path = fixture
+        .temporary_directory
+        .path()
+        .join("captured-default-scratch-args.txt");
+
+    let fake_qemu = fixture.temporary_directory.path().join("capture-qemu.sh");
+    std::fs::write(
+        &fake_qemu,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexit 0\n",
+            captured_args_path.display()
+        ),
+    )
+    .expect("write capture qemu");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_qemu, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod capture qemu");
+    }
+
+    let builder = fixture.builder(&storage).with_qemu_binary(&fake_qemu);
+    let outcome = builder
+        .build_image(
+            &fixture.manifest,
+            &fixture.image_tag,
+            &ImageBuildOptions::default(),
+        )
+        .expect("default scratch build succeeds");
+    assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
+
+    let captured_args =
+        std::fs::read_to_string(&captured_args_path).expect("read captured args");
+    let swtpm_sock_path = captured_args
+        .lines()
+        .find_map(|line| line.strip_prefix("socket,id=chrtpm,path="))
+        .expect("chrtpm socket arg present");
+    assert!(
+        swtpm_sock_path.len() < 108,
+        "swtpm socket path '{}' ({} bytes) exceeds Linux UNIX_PATH_MAX (108)",
+        swtpm_sock_path,
+        swtpm_sock_path.len()
+    );
+
+    let monitor_sock_path = captured_args
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("unix:")
+                .and_then(|rest| rest.strip_suffix(",server,nowait"))
+        })
+        .expect("monitor socket arg present");
+    assert!(
+        monitor_sock_path.len() < 108,
+        "monitor socket path '{}' ({} bytes) exceeds Linux UNIX_PATH_MAX (108)",
+        monitor_sock_path,
+        monitor_sock_path.len()
+    );
+
+    // Owned scratch workspace must be cleaned up automatically after build completes
+    let scratch_parent = std::path::Path::new(monitor_sock_path)
+        .parent()
+        .expect("monitor parent dir");
+    assert!(
+        !scratch_parent.exists(),
+        "owned scratch dir '{}' must be removed after build",
+        scratch_parent.display()
+    );
 }
