@@ -221,7 +221,7 @@ let
             </UserAccounts>
             <AutoLogon>
               <Enabled>true</Enabled>
-              <LogonCount>5</LogonCount>
+              <LogonCount>2</LogonCount>
               <Username>Admin</Username>
               <Password>
                 <Value></Value>
@@ -351,75 +351,7 @@ let
         } catch {}
     }
 
-    function Schedule-NextPassAndReboot($stageName) {
-        Log "--> Scheduling elevated resume task ($stageName) and rebooting..."
-        $localScript = "C:\Windows\Temp\onehost-provision.ps1"
-        if ($PSCommandPath -and ($PSCommandPath -ine $localScript)) {
-            Copy-Item -Path $PSCommandPath -Destination $localScript -Force
-        }
-        schtasks.exe /Create /TN "OnehostProvision" /TR "powershell.exe -ExecutionPolicy Bypass -NoProfile -File $localScript" /SC ONLOGON /RL HIGHEST /F | Out-Null
-        Close-ComPort
-        Start-Sleep -Seconds 3
-        Restart-Computer -Force
-        exit 0
-    }
-
     Log-WindowsVersion
-
-    # Phase 0: Apply bundled UUP updates (/uup-updates on Windows ISO) via native DISM before Sysprep
-    $updatesDoneFlag = "C:\Windows\Temp\onehost-uup-updates.done"
-    $updatesRetryFlag = "C:\Windows\Temp\onehost-uup-updates.retry"
-    $updatesVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\uup-updates')) } | Select-Object -First 1
-
-    if ($updatesVol -and -not (Test-Path $updatesDoneFlag)) {
-        $updatesDir = $updatesVol.DriveLetter + ':\uup-updates'
-        $isRetryPass = Test-Path $updatesRetryFlag
-        Log "==> [0/4] Integrating bundled UUP updates from $updatesDir (retry=$isRetryPass)..."
-
-        $allFiles = Get-ChildItem -Path $updatesDir -File | Sort-Object Name
-        $ssuCabs = @($allFiles | Where-Object { $_.Name -match '^ssu-.*\.cab$' })
-        $msuFiles = @($allFiles | Where-Object { $_.Extension -ieq '.msu' })
-        $otherCabs = @($allFiles | Where-Object { $_.Extension -ieq '.cab' -and $_.Name -notmatch '^ssu-' })
-
-        $packagesToInstall = if ($isRetryPass) {
-            # On retry pass after LCU commit, re-apply .cab packages (e.g. Enablement Package / .NET CU)
-            $otherCabs
-        } else {
-            @($ssuCabs) + @($msuFiles) + @($otherCabs)
-        }
-
-        $needsReboot = $false
-        $cabNeedsRetry = $false
-
-        foreach ($pkg in $packagesToInstall) {
-            if (-not $pkg) { continue }
-            Log "--> DISM Add-Package: $($pkg.Name)"
-            $proc = Start-Process -FilePath "dism.exe" -ArgumentList "/Online", "/Add-Package", "/PackagePath:$($pkg.FullName)", "/NoRestart" -Wait -PassThru -NoNewWindow
-            $code = $proc.ExitCode
-            Log "--> DISM exit code for $($pkg.Name): $code"
-            if ($code -eq 3010) {
-                $needsReboot = $true
-            } elseif ($code -ne 0) {
-                if (-not $isRetryPass -and $pkg.Extension -ieq '.cab') {
-                    Log "--> Deferring $($pkg.Name) to post-reboot retry pass after LCU commit."
-                    $cabNeedsRetry = $true
-                } else {
-                    Log "--> WARNING: DISM returned $code for $($pkg.Name); continuing."
-                }
-            }
-        }
-
-        if ($cabNeedsRetry) {
-            Set-Content -Path $updatesRetryFlag -Value "retry" -Force
-            Schedule-NextPassAndReboot "uup-updates-cab-retry"
-        }
-
-        Set-Content -Path $updatesDoneFlag -Value "done" -Force
-        Remove-Item -Path $updatesRetryFlag -Force -ErrorAction SilentlyContinue
-        if ($needsReboot) {
-            Schedule-NextPassAndReboot "post-uup-updates"
-        }
-    }
 
     Log "==> [1/4] Installing VirtIO Guest Tools..."
     $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
@@ -459,9 +391,7 @@ let
 
     Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
 
-    Log "==> [4/4] Cleaning temporary provisioning state and generalizing with Sysprep..."
-    schtasks.exe /Delete /TN "OnehostProvision" /F 2>$null | Out-Null
-    Remove-Item -Path "C:\Windows\Temp\onehost-provision.ps1", $updatesDoneFlag, $updatesRetryFlag -Force -ErrorAction SilentlyContinue
+    Log "==> [4/4] Generalizing golden image with Sysprep..."
 
     if ($scriptVol) {
         $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'

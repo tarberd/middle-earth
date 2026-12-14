@@ -41,6 +41,10 @@ mkFlakeModule { } (
             pkgs.swtpm
             pkgs.aria2
             pkgs.curl
+            pkgs.cabextract
+            pkgs.cdrtools
+            pkgs.p7zip
+            pkgs.wimlib
             uupConverter
           ]
         }

@@ -1,21 +1,21 @@
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use thiserror::Error;
 
 use crate::config::model::OnehostManifest;
+use crate::image::iso_builder::{BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder};
+use crate::image::qemu::{
+    QemuRunnerError, SwtpmConfig, build_ahci_cdrom_arguments, execute_headless_qemu,
+    sanitize_terminal_line, stream_prefixed_serial,
+};
 use crate::image::tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagParseError, ImageTagSpecification,
 };
-use crate::image::uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher};
 use crate::storage::{QemuImgStorage, StorageError};
 
-/// Configuration options controlling the image build process.
+/// Configuration options controlling the Stage 2 golden master image build process.
 #[derive(Debug, Clone)]
 pub struct ImageBuildOptions {
     pub force: bool,
@@ -91,8 +91,8 @@ pub enum ImageBuilderError {
     #[error("Integrity check failed on staged golden master '{path}': {details}")]
     PromotionIntegrityCheckFailed { path: PathBuf, details: String },
 
-    #[error("UUP ISO fetch failed: {0}")]
-    UupFetchError(#[from] UupFetchError),
+    #[error("Base installation ISO build failed: {0}")]
+    BaseIsoBuildError(#[from] BaseIsoBuildError),
 
     #[error("Storage error during image build: {0}")]
     StorageError(#[from] StorageError),
@@ -101,117 +101,34 @@ pub enum ImageBuilderError {
     IoError(#[from] io::Error),
 }
 
-
-#[derive(Clone, Copy)]
-enum AnsiSanitizerState {
-    Normal,
-    Escape,
-    Csi,
-    Osc,
-    OscEscape,
+impl From<QemuRunnerError> for ImageBuilderError {
+    fn from(error: QemuRunnerError) -> Self {
+        match error {
+            QemuRunnerError::SwtpmError { details } => Self::SwtpmError { details },
+            QemuRunnerError::ExecutionFailed { exit_code, stderr } => {
+                Self::QemuExecutionFailed { exit_code, stderr }
+            }
+            QemuRunnerError::StreamUnavailable { stream, .. } => {
+                Self::QemuStreamUnavailable { stream }
+            }
+            QemuRunnerError::StreamReadFailed { details, .. } => {
+                Self::QemuStderrReadFailed { details }
+            }
+            QemuRunnerError::IoError(io_error) => Self::IoError(io_error),
+        }
+    }
 }
 
-/// Pure sanitizer that strips ANSI CSI/OSC/ESC terminal reset sequences and raw control characters
+/// Pure sanitizer stripping ANSI CSI/OSC/ESC terminal reset sequences and control characters
 /// from a guest serial (`COM1`) line so host terminal state cannot be corrupted.
 pub fn sanitize_guest_serial_line(raw_line: &str) -> String {
-    let (_, sanitized) = raw_line.chars().fold(
-        (AnsiSanitizerState::Normal, String::with_capacity(raw_line.len())),
-        |(state, mut buffer), character| match state {
-            AnsiSanitizerState::Normal => match character {
-                '\x1b' => (AnsiSanitizerState::Escape, buffer),
-                '\r' => (AnsiSanitizerState::Normal, buffer),
-                '\t' => {
-                    buffer.push('\t');
-                    (AnsiSanitizerState::Normal, buffer)
-                }
-                ch if !ch.is_control() => {
-                    buffer.push(ch);
-                    (AnsiSanitizerState::Normal, buffer)
-                }
-                _ => (AnsiSanitizerState::Normal, buffer),
-            },
-            AnsiSanitizerState::Escape => match character {
-                '[' => (AnsiSanitizerState::Csi, buffer),
-                ']' => (AnsiSanitizerState::Osc, buffer),
-                ' '..='/' => (AnsiSanitizerState::Escape, buffer),
-                _ => (AnsiSanitizerState::Normal, buffer),
-            },
-            AnsiSanitizerState::Csi => match character {
-                '@'..='~' => (AnsiSanitizerState::Normal, buffer),
-                _ => (AnsiSanitizerState::Csi, buffer),
-            },
-            AnsiSanitizerState::Osc => match character {
-                '\x07' => (AnsiSanitizerState::Normal, buffer),
-                '\x1b' => (AnsiSanitizerState::OscEscape, buffer),
-                _ => (AnsiSanitizerState::Osc, buffer),
-            },
-            AnsiSanitizerState::OscEscape => match character {
-                '\\' => (AnsiSanitizerState::Normal, buffer),
-                _ => (AnsiSanitizerState::Osc, buffer),
-            },
-        },
-    );
-    sanitized
+    sanitize_terminal_line(raw_line)
 }
 
 /// Streams guest serial lines in real time to `writer`, tolerating arbitrary non-UTF-8 firmware/BIOS
 /// bytes via lossy UTF-8 decoding, sanitizing escape sequences, and prefixing each non-empty line with `[guest-serial] `.
-pub fn stream_guest_serial<R: BufRead, W: Write>(mut reader: R, writer: &mut W) -> io::Result<()> {
-    std::iter::repeat_with(|| {
-        let mut raw_bytes = Vec::new();
-        reader
-            .read_until(b'\n', &mut raw_bytes)
-            .map(|bytes_read| (bytes_read > 0).then_some(raw_bytes))
-    })
-    .take_while(|entry| !matches!(entry, Ok(None)))
-    .try_fold((), |(), entry| match entry {
-        Ok(Some(raw_bytes)) => {
-            let decoded = String::from_utf8_lossy(&raw_bytes);
-            let trimmed = decoded.trim_end_matches('\n');
-            let sanitized = sanitize_guest_serial_line(trimmed);
-            if !sanitized.is_empty() {
-                writeln!(writer, "[guest-serial] {sanitized}")?;
-                writer.flush()?;
-            }
-            Ok(())
-        }
-        Ok(None) => Ok(()),
-        Err(io_error) => Err(io_error),
-    })
-}
-
-fn build_cdrom_arguments(cdrom_paths: &[&Path]) -> Vec<String> {
-    const PORTS_PER_AHCI_CONTROLLER: usize = 6;
-    let controller_count = cdrom_paths.len().div_ceil(PORTS_PER_AHCI_CONTROLLER);
-
-    let controller_args = (0..controller_count).flat_map(|controller_index| {
-        [
-            "-device".to_string(),
-            format!("ahci,id=ahci{controller_index}"),
-        ]
-    });
-
-    let drive_and_device_args =
-        cdrom_paths
-            .iter()
-            .enumerate()
-            .flat_map(|(drive_index, iso_path)| {
-                let controller_index = drive_index / PORTS_PER_AHCI_CONTROLLER;
-                let port_index = drive_index % PORTS_PER_AHCI_CONTROLLER;
-                [
-                    "-drive".to_string(),
-                    format!(
-                        "id=cdrom-{drive_index},if=none,media=cdrom,readonly=on,file={}",
-                        iso_path.display()
-                    ),
-                    "-device".to_string(),
-                    format!(
-                        "ide-cd,drive=cdrom-{drive_index},bus=ahci{controller_index}.{port_index}"
-                    ),
-                ]
-            });
-
-    controller_args.chain(drive_and_device_args).collect()
+pub fn stream_guest_serial<R: BufRead, W: Write>(reader: R, writer: &mut W) -> io::Result<()> {
+    stream_prefixed_serial(reader, "[guest-serial]", writer)
 }
 
 enum ScratchWorkspace {
@@ -228,141 +145,13 @@ impl ScratchWorkspace {
     }
 }
 
-fn read_child_stderr(child: &mut Child) -> String {
-    child
-        .stderr
-        .take()
-        .map(|mut stderr_pipe| {
-            let mut captured = String::new();
-            drop(stderr_pipe.read_to_string(&mut captured));
-            captured.trim().to_string()
-        })
-        .unwrap_or_default()
-}
-
-fn wait_for_swtpm_socket(
-    swtpm_child: &mut Child,
-    swtpm_socket_path: &Path,
-) -> Result<(), ImageBuilderError> {
-    const MAX_ATTEMPTS: usize = 200;
-    const POLL_INTERVAL: Duration = Duration::from_millis(25);
-
-    let socket_ready = (0..MAX_ATTEMPTS).try_fold(false, |ready, _| {
-        if ready || std::fs::symlink_metadata(swtpm_socket_path).is_ok() {
-            Ok(true)
-        } else {
-            match swtpm_child.try_wait() {
-                Ok(Some(exit_status)) => {
-                    let stderr_details = read_child_stderr(swtpm_child);
-                    let detail_suffix = if stderr_details.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {stderr_details}")
-                    };
-                    Err(ImageBuilderError::SwtpmError {
-                        details: format!(
-                            "swtpm exited prematurely with status {exit_status} before creating socket '{}'{}",
-                            swtpm_socket_path.display(),
-                            detail_suffix
-                        ),
-                    })
-                }
-                Ok(None) => {
-                    std::thread::sleep(POLL_INTERVAL);
-                    Ok(false)
-                }
-                Err(io_error) => Err(ImageBuilderError::SwtpmError {
-                    details: format!("Failed to poll swtpm child status: {io_error}"),
-                }),
-            }
-        }
-    })?;
-
-    socket_ready
-        .then_some(())
-        .ok_or_else(|| ImageBuilderError::SwtpmError {
-            details: format!(
-                "Timed out waiting for swtpm control socket '{}'",
-                swtpm_socket_path.display()
-            ),
-        })
-}
-
-fn sleep_slices_or_finished(slice_count: usize, qemu_finished: &AtomicBool) -> bool {
-    const SLICE: Duration = Duration::from_millis(20);
-    (0..slice_count).all(|_| {
-        if qemu_finished.load(Ordering::Acquire) {
-            false
-        } else {
-            std::thread::sleep(SLICE);
-            !qemu_finished.load(Ordering::Acquire)
-        }
-    })
-}
-
-fn send_initial_boot_keypresses(monitor_socket_path: &Path, qemu_finished: &AtomicBool) {
-    const CONNECT_POLL_ATTEMPTS: usize = 150;
-    const CONNECT_POLL_INTERVAL: Duration = Duration::from_millis(20);
-    const INITIAL_WAIT_SLICES: usize = 50; // 1s
-    const KEYPRESS_COUNT: usize = 5;
-    const KEYPRESS_INTERVAL_SLICES: usize = 100; // 2s
-
-    let connected_stream = (0..CONNECT_POLL_ATTEMPTS).find_map(|_| {
-        if qemu_finished.load(Ordering::Acquire) {
-            None
-        } else {
-            match UnixStream::connect(monitor_socket_path) {
-                Ok(stream) => Some(stream),
-                Err(_) => {
-                    std::thread::sleep(CONNECT_POLL_INTERVAL);
-                    None
-                }
-            }
-        }
-    });
-
-    if let Some(mut stream) = connected_stream
-        && sleep_slices_or_finished(INITIAL_WAIT_SLICES, qemu_finished)
-    {
-        let sent_keypresses = (0..KEYPRESS_COUNT).try_fold(0usize, |sent, attempt| {
-            if qemu_finished.load(Ordering::Acquire) {
-                Err(sent)
-            } else {
-                match stream
-                    .write_all(b"sendkey ret\n")
-                    .and_then(|()| stream.flush())
-                {
-                    Ok(()) => {
-                        let next_sent = sent + 1;
-                        sleep_slices_or_finished(KEYPRESS_INTERVAL_SLICES, qemu_finished)
-                            .then_some(next_sent)
-                            .ok_or(next_sent)
-                    }
-                    Err(write_error) => {
-                        tracing::debug!(
-                            error = %write_error,
-                            attempt,
-                            "Failed to send UEFI boot keypress over QEMU monitor socket"
-                        );
-                        Err(sent)
-                    }
-                }
-            }
-        });
-        tracing::debug!(
-            sent_keypresses = sent_keypresses.unwrap_or_else(|sent| sent),
-            "Completed initial UEFI boot keypress sequence"
-        );
-    }
-}
-
 /// Orchestrates unattended installation of Windows golden master images using headless QEMU, swtpm, and OEMDRV media.
 #[derive(Debug, Clone)]
 pub struct ImageBuilder<'a> {
     pub storage: &'a QemuImgStorage,
     pub swtpm_binary_path: PathBuf,
     pub qemu_binary_path: PathBuf,
-    pub uup_fetcher: Option<UupIsoFetcher<'a>>,
+    pub base_iso_builder: Option<BaseIsoBuilder<'a>>,
 }
 
 impl<'a> ImageBuilder<'a> {
@@ -372,7 +161,7 @@ impl<'a> ImageBuilder<'a> {
             storage,
             swtpm_binary_path: PathBuf::from("swtpm"),
             qemu_binary_path: PathBuf::from("qemu-system-x86_64"),
-            uup_fetcher: None,
+            base_iso_builder: None,
         }
     }
 
@@ -392,15 +181,15 @@ impl<'a> ImageBuilder<'a> {
         }
     }
 
-    /// Functional builder: enables internalized UUP ISO fetching when the raw ISO is missing from depot.
-    pub fn with_uup_fetcher(self, fetcher: UupIsoFetcher<'a>) -> Self {
+    /// Functional builder: enables Stage 1 `BaseIsoBuilder` when the base ISO is missing from depot.
+    pub fn with_base_iso_builder(self, base_iso_builder: BaseIsoBuilder<'a>) -> Self {
         Self {
-            uup_fetcher: Some(fetcher),
+            base_iso_builder: Some(base_iso_builder),
             ..self
         }
     }
 
-    /// Resolves the Windows installation ISO path, invoking the UUP fetcher when configured and missing.
+    /// Resolves the Windows installation ISO path, invoking `BaseIsoBuilder` when configured and missing.
     fn resolve_iso_path(
         &self,
         manifest: &OnehostManifest,
@@ -427,10 +216,10 @@ impl<'a> ImageBuilder<'a> {
 
             if self.storage.inspect_image(&candidate_path).is_ok() {
                 Ok(candidate_path)
-            } else if let Some(ref fetcher) = self.uup_fetcher {
-                match fetcher.ensure_iso(&manifest.storage.depot_iso_dir, image_tag)? {
-                    UupFetchOutcome::AlreadyExists { iso_path }
-                    | UupFetchOutcome::Fetched { iso_path } => Ok(iso_path),
+            } else if let Some(ref iso_builder) = self.base_iso_builder {
+                match iso_builder.ensure_iso(&manifest.storage, image_tag)? {
+                    BaseIsoBuildOutcome::AlreadyExists { iso_path }
+                    | BaseIsoBuildOutcome::Built { iso_path } => Ok(iso_path),
                 }
             } else {
                 Err(ImageBuilderError::IsoNotFound {
@@ -439,123 +228,6 @@ impl<'a> ImageBuilder<'a> {
                 })
             }
         }
-    }
-
-    /// Executes QEMU installation VM with background swtpm emulator, streaming sanitized guest serial (`COM1`)
-    /// output in real time and ensuring swtpm child process is killed and reaped.
-    fn execute_qemu_with_swtpm<W: Write>(
-        &self,
-        swtpm_directory: &Path,
-        swtpm_socket_path: &Path,
-        monitor_socket_path: &Path,
-        qemu_arguments: &[String],
-        serial_sink: &mut W,
-    ) -> Result<(), ImageBuilderError> {
-        std::fs::create_dir_all(swtpm_directory)?;
-        let swtpm_state_arg = format!("dir={}", swtpm_directory.display());
-        let swtpm_ctrl_arg = format!("type=unixio,path={}", swtpm_socket_path.display());
-
-        let mut swtpm_child = Command::new(&self.swtpm_binary_path)
-            .args([
-                "socket",
-                "--tpmstate",
-                &swtpm_state_arg,
-                "--ctrl",
-                &swtpm_ctrl_arg,
-                "--tpm2",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|io_error| ImageBuilderError::SwtpmError {
-                details: format!(
-                    "Failed to spawn swtpm binary '{}': {io_error}",
-                    self.swtpm_binary_path.display()
-                ),
-            })?;
-
-        let qemu_execution_result =
-            (|| -> Result<(std::process::ExitStatus, String), ImageBuilderError> {
-                wait_for_swtpm_socket(&mut swtpm_child, swtpm_socket_path)?;
-
-                let mut qemu_child = Command::new(&self.qemu_binary_path)
-                    .args(qemu_arguments)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()?;
-
-                let stdout_pipe = qemu_child
-                    .stdout
-                    .take()
-                    .ok_or(ImageBuilderError::QemuStreamUnavailable { stream: "stdout" })?;
-                let mut stderr_pipe = qemu_child
-                    .stderr
-                    .take()
-                    .ok_or(ImageBuilderError::QemuStreamUnavailable { stream: "stderr" })?;
-
-                let qemu_finished = AtomicBool::new(false);
-                let (serial_result, stderr_result) = std::thread::scope(|scope| {
-                    let stderr_handle = scope.spawn(move || {
-                        let mut captured = String::new();
-                        stderr_pipe
-                            .read_to_string(&mut captured)
-                            .map(|_| captured)
-                            .map_err(|io_error| ImageBuilderError::QemuStderrReadFailed {
-                                details: io_error.to_string(),
-                            })
-                    });
-
-                    let boot_keypress_handle = scope.spawn(|| {
-                        send_initial_boot_keypresses(monitor_socket_path, &qemu_finished);
-                    });
-
-                    let stream_outcome =
-                        stream_guest_serial(BufReader::new(stdout_pipe), serial_sink)
-                            .map_err(ImageBuilderError::IoError);
-
-                    qemu_finished.store(true, Ordering::Release);
-                    drop(boot_keypress_handle.join());
-
-                    let joined_stderr = match stderr_handle.join() {
-                        Ok(read_outcome) => read_outcome,
-                        Err(_) => Err(ImageBuilderError::QemuStderrReadFailed {
-                            details: "QEMU stderr reader thread terminated unexpectedly"
-                                .to_string(),
-                        }),
-                    };
-
-                    (stream_outcome, joined_stderr)
-                });
-
-                let exit_status = qemu_child.wait()?;
-                serial_result?;
-                let stderr_text = stderr_result?;
-                Ok((exit_status, stderr_text))
-            })();
-
-        if let Err(kill_error) = swtpm_child.kill() {
-            tracing::debug!(
-                error = %kill_error,
-                "Failed to kill swtpm child process"
-            );
-        }
-        if let Err(wait_error) = swtpm_child.wait() {
-            tracing::debug!(
-                error = %wait_error,
-                "Failed to wait for swtpm child process"
-            );
-        }
-
-        let (exit_status, stderr_text) = qemu_execution_result?;
-
-        (exit_status.success())
-            .then_some(())
-            .ok_or_else(|| ImageBuilderError::QemuExecutionFailed {
-                exit_code: exit_status.code(),
-                stderr: stderr_text,
-            })
     }
 
     /// Converts scratch disk to temporary staged golden master and verifies image integrity.
@@ -657,7 +329,7 @@ impl<'a> ImageBuilder<'a> {
                 golden_master_path: destination_master_path,
             })
         } else {
-            // 3. Locate required Windows installation ISO
+            // 3. Locate required Windows installation ISO (Stage 1 builds and cleans its own scratch before returning)
             let win_iso_path = self.resolve_iso_path(manifest, image_tag, options)?;
 
             let oemdrv_path = &flavor_metadata.oemdrv_nix_store_path;
@@ -707,7 +379,7 @@ impl<'a> ImageBuilder<'a> {
                 .into_iter()
                 .chain(sorted_extra_isos.values().map(|path| path.as_path()))
                 .collect();
-            let cdrom_arguments = build_cdrom_arguments(&ordered_cdrom_paths);
+            let cdrom_arguments = build_ahci_cdrom_arguments(&ordered_cdrom_paths, 0);
 
             let qemu_arguments: Vec<String> = [
                 "-enable-kvm",
@@ -771,11 +443,17 @@ impl<'a> ImageBuilder<'a> {
                     tag = %image_tag,
                     "Launching headless QEMU builder VM for automated Windows installation"
                 );
-                self.execute_qemu_with_swtpm(
-                    &swtpm_directory,
-                    &swtpm_socket_path,
-                    &monitor_socket_path,
+                let swtpm_config = SwtpmConfig {
+                    binary_path: &self.swtpm_binary_path,
+                    state_directory: &swtpm_directory,
+                    socket_path: &swtpm_socket_path,
+                };
+                execute_headless_qemu(
+                    &self.qemu_binary_path,
                     &qemu_arguments,
+                    &monitor_socket_path,
+                    "[guest-serial]",
+                    Some(swtpm_config),
                     serial_sink,
                 )?;
 

@@ -1,14 +1,25 @@
 pub mod builder;
+pub mod iso_builder;
+pub mod qemu;
 pub mod tag;
 pub mod uup;
 
 pub use builder::{ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError};
+pub use iso_builder::{
+    BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder, UupPreparedMetadata,
+    generate_winpe_slipstream_script, is_uup_update_filename, parse_uup_metadata_env,
+    sort_winpe_update_filenames, verify_iso_signature,
+};
+pub use qemu::{
+    QemuRunnerError, SwtpmConfig, build_ahci_cdrom_arguments, execute_headless_qemu,
+    run_streaming_command, sanitize_terminal_line, stream_prefixed_serial,
+};
 pub use tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagParseError, ImageTagSpecification,
 };
 pub use uup::{
-    Aria2ManifestEntry, UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_aria2_script_url,
-    detect_uupdump_error, is_non_empty_file, parse_aria2_manifest_entries,
-    rewrite_aria2_block_output_filename, verify_iso_signature,
+    Aria2ManifestEntry, UupMaterializedRelease, UupPackageFetchError, UupPackageFetcher,
+    build_uup_aria2_script_url, detect_uupdump_error, is_non_empty_file, link_or_copy_file,
+    parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
 };

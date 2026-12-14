@@ -15,7 +15,7 @@ use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
 };
 use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
-use crate::image::uup::UupIsoFetcher;
+use crate::image::iso_builder::BaseIsoBuilder;
 use crate::lifecycle::{
     DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
     InstancePlanAction, LifecycleError, OnehostPlan, find_primary_disk_path,
@@ -813,7 +813,8 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     cpu_count: args.cpus,
                 };
 
-                let builder = ImageBuilder::new(storage).with_uup_fetcher(UupIsoFetcher::new(storage));
+                let builder = ImageBuilder::new(storage)
+                    .with_base_iso_builder(BaseIsoBuilder::new(storage));
                 let outcome = builder.build_image(&manifest, &image_tag, &build_options)?;
 
                 match outcome {

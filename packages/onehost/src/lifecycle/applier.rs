@@ -1,7 +1,7 @@
 use crate::config::model::OnehostManifest;
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
 use crate::image::builder::{ImageBuildOptions, ImageBuilder};
-use crate::image::uup::UupIsoFetcher;
+use crate::image::iso_builder::BaseIsoBuilder;
 use crate::lifecycle::planner::{InstancePlanAction, OnehostPlan};
 use crate::lifecycle::{LifecycleError, ensure_hypervisor_quiescent};
 use crate::storage::{QemuImgStorage, StorageError};
@@ -14,12 +14,13 @@ pub struct DomainLifecycleApplier<'a, H: Hypervisor> {
 }
 
 impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
-    /// Creates a new DomainLifecycleApplier configured with the internalized UUP ISO fetcher.
+    /// Creates a new DomainLifecycleApplier configured with the Stage 1 base ISO builder.
     pub fn new(hypervisor: &'a H, storage: &'a QemuImgStorage) -> Self {
         Self {
             hypervisor,
             storage,
-            image_builder: ImageBuilder::new(storage).with_uup_fetcher(UupIsoFetcher::new(storage)),
+            image_builder: ImageBuilder::new(storage)
+                .with_base_iso_builder(BaseIsoBuilder::new(storage)),
         }
     }
 

@@ -6,7 +6,8 @@ use onehost::config::model::{
 };
 use onehost::hypervisor::traits::Hypervisor;
 use onehost::image::builder::ImageBuilder;
-use onehost::image::uup::UupIsoFetcher;
+use onehost::image::iso_builder::BaseIsoBuilder;
+use onehost::image::uup::UupPackageFetcher;
 use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction};
 use onehost::storage::QemuImgStorage;
@@ -139,9 +140,35 @@ exit 0
             r#"#!/bin/sh
 set -e
 UUP_DIR="$2"
-dd if=/dev/zero of=win11.iso bs=1 count=32769 2>/dev/null
-printf 'CD001' >> win11.iso
-cat "$UUP_DIR/pkg.bin" >> win11.iso
+mkdir -p ISODIR/boot ISODIR/efi/microsoft/boot ISODIR/sources
+printf 'BOOTWIM' > ISODIR/sources/boot.wim
+cat "$UUP_DIR/pkg.bin" > ISODIR/sources/install.wim
+cat <<'EOF' > uup-meta.env
+ISO_LABEL=26100.1_X64_EN-US
+ARCH=x64
+EDITION_ID=Professional
+EDITION_NAME=Windows 11 Professional
+EOF
+exit 0
+"#,
+        );
+        write_executable_script(
+            &bin_dir.join("fake-mkisofs.sh"),
+            r#"#!/bin/sh
+set -e
+OUT=""
+SRC=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    -b|-V|-iso-level|--hide) shift 2 ;;
+    --*) shift ;;
+    *) SRC="$1"; shift ;;
+  esac
+done
+dd if=/dev/zero of="$OUT" bs=1 count=32769 2>/dev/null
+printf 'CD001' >> "$OUT"
+cat "$SRC/sources/install.wim" >> "$OUT"
 exit 0
 "#,
         );
@@ -252,16 +279,20 @@ exec sleep 60
     }
 
     fn image_builder(&self) -> ImageBuilder<'_> {
-        let uup_fetcher = UupIsoFetcher::new(&self.storage)
+        let package_fetcher = UupPackageFetcher::new(&self.storage)
             .with_curl_binary(self.bin_dir.join("fake-curl.sh"))
             .with_aria2c_binary(self.bin_dir.join("fake-aria2c.sh"))
-            .with_converter_binary(self.bin_dir.join("fake-uup-converter.sh"))
             .with_cache_dir(self.temporary_directory.path().join("xdg-uup-cache"));
+
+        let base_iso_builder = BaseIsoBuilder::new(&self.storage)
+            .with_package_fetcher(package_fetcher)
+            .with_converter_binary(self.bin_dir.join("fake-uup-converter.sh"))
+            .with_mkisofs_binary(self.bin_dir.join("fake-mkisofs.sh"));
 
         ImageBuilder::new(&self.storage)
             .with_swtpm_binary(self.bin_dir.join("fake-swtpm.sh"))
             .with_qemu_binary(self.bin_dir.join("fake-qemu.sh"))
-            .with_uup_fetcher(uup_fetcher)
+            .with_base_iso_builder(base_iso_builder)
     }
 
     fn en_golden_master_path(&self) -> PathBuf {

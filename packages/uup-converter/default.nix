@@ -21,16 +21,15 @@ let
     sha256 = "02db2f5f2caf742daa6aeaa189d9af27775e8457db48fadd8d71bb1be5982eae";
   };
 
-  # Bundle downloaded UUP cumulative/enablement updates into ISODIR/uup-updates/
-  # so Windows guest provisioning can integrate them natively via DISM.exe.
-  bundleUpdatesSnippet = ''
-    uupUpdateFiles=$(find "$uupDir" -type f \( -iname "*.msu" -o -iname "*windows1*-kb*.cab" -o -iname "ssu-*.cab" \) | sort)
-    if [ -n "$uupUpdateFiles" ]; then
-      echo -e "$infoColor""Bundling UUP update packages into /uup-updates...""$resetColor"
-      mkdir -p ISODIR/uup-updates
-      while IFS= read -r updateFile; do
-        [ -n "$updateFile" ] && { ln "$updateFile" ISODIR/uup-updates/ 2>/dev/null || cp "$updateFile" ISODIR/uup-updates/; }
-      done <<< "$uupUpdateFiles"
+  # When UUP_PREPARE_ONLY=1, stop right before ISO mastering so onehost can
+  # slipstream UUP updates offline into ISODIR/sources/install.wim before mkisofs.
+  prepareOnlySnippet = ''
+    if [ "''${UUP_PREPARE_ONLY:-0}" = "1" ]; then
+      printf 'ISO_LABEL=%s\nARCH=%s\nEDITION_ID=%s\nEDITION_NAME=%s\n' \
+        "$isoLabel" "$arch" "$isoEdition" "$editionName" > uup-meta.env
+      rm -rf "$tempDir"
+      echo -e "\033[1;92mISODIR prepared.\033[0m"
+      exit 0
     fi
 
     echo -e "$infoColor""Creating ISO image...""$resetColor"
@@ -73,7 +72,7 @@ mkFlakeModule { } (
       substituteInPlace "$out/libexec/uup-converter/convert.sh" \
         --replace-fail \
           'echo -e "$infoColor""Creating ISO image...""$resetColor"' \
-          ${lib.escapeShellArg bundleUpdatesSnippet}
+          ${lib.escapeShellArg prepareOnlySnippet}
 
       patchShebangs "$out/libexec/uup-converter/convert.sh"
 
@@ -88,7 +87,7 @@ mkFlakeModule { } (
     '';
 
     meta = {
-      description = "UUP dump Linux ISO converter script wrapped with cdrtools and /uup-updates bundling";
+      description = "UUP dump Linux ISO converter script wrapped with cdrtools and prepare-only mode";
       homepage = "https://git.uupdump.net/uup-dump/converter";
       mainProgram = "uup-converter";
       platforms = lib.platforms.linux;

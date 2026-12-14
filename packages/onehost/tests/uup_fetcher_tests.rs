@@ -5,16 +5,23 @@ use onehost::config::model::{
     FlavorConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
 };
 use onehost::image::builder::{ImageBuildOptions, ImageBuildOutcome, ImageBuilder};
+use onehost::image::iso_builder::{
+    BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder, generate_winpe_slipstream_script,
+    is_uup_update_filename, parse_uup_metadata_env, sort_winpe_update_filenames,
+};
 use onehost::image::tag::ImageTagSpecification;
 use onehost::image::uup::{
-    UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_aria2_script_url,
-    detect_uupdump_error, parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
+    UupPackageFetchError, UupPackageFetcher, build_uup_aria2_script_url, detect_uupdump_error,
+    parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
 };
 use onehost::storage::QemuImgStorage;
 
 const SHARED_SHA1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const JA_JP_SHA1: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EN_US_SHA1: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const LCU_SHA1: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const EKB_SHA1: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const SETUP_DU_SHA1: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 const FAKE_SWTPM_SCRIPT: &str = r#"#!/bin/sh
 CTRL=""
@@ -53,27 +60,52 @@ fn write_executable_script(path: &Path, content: &str) {
     assert!(status.success(), "failed to write executable script");
 }
 
-struct UupFetcherFixture {
+struct Stage1TestFixture {
     temporary_directory: tempfile::TempDir,
-    depot_iso_dir: PathBuf,
+    storage_config: StorageDirectoriesConfiguration,
     cache_dir: PathBuf,
     bin_dir: PathBuf,
     image_tag: ImageTagSpecification,
     curl_script: PathBuf,
     aria2c_script: PathBuf,
     converter_script: PathBuf,
+    cabextract_script: PathBuf,
+    wimlib_script: PathBuf,
+    mkisofs_script: PathBuf,
+    sevenzip_script: PathBuf,
+    winpe_qemu_script: PathBuf,
 }
 
-impl UupFetcherFixture {
+impl Stage1TestFixture {
     fn new() -> Self {
         let temporary_directory = tempfile::tempdir().expect("create tempdir");
         let base = temporary_directory.path();
+        let depot_store_dir = base.join("depot-store");
         let depot_iso_dir = base.join("depot-iso");
+        let depot_backup_dir = base.join("depot-backup");
+        let nvram_dir = base.join("nvram");
+        let nvram_template = base.join("OVMF_VARS.fd");
+        let ovmf_code = base.join("OVMF_CODE.fd");
         let cache_dir = base.join("xdg-uup-cache");
         let bin_dir = base.join("bin");
-        std::fs::create_dir_all(&depot_iso_dir).expect("create depot iso dir");
+
+        std::fs::create_dir_all(&depot_store_dir).expect("create depot store");
+        std::fs::create_dir_all(&depot_iso_dir).expect("create depot iso");
+        std::fs::create_dir_all(&depot_backup_dir).expect("create depot backup");
+        std::fs::create_dir_all(&nvram_dir).expect("create nvram dir");
         std::fs::create_dir_all(&cache_dir).expect("create cache dir");
         std::fs::create_dir_all(&bin_dir).expect("create bin dir");
+        std::fs::write(&nvram_template, b"OVMF_VARS").expect("write nvram template");
+        std::fs::write(&ovmf_code, b"OVMF_CODE").expect("write ovmf code");
+
+        let storage_config = StorageDirectoriesConfiguration::new(
+            depot_store_dir,
+            depot_iso_dir,
+            depot_backup_dir,
+            nvram_dir,
+            nvram_template,
+            ovmf_code,
+        );
 
         let image_tag: ImageTagSpecification =
             "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp"
@@ -134,41 +166,166 @@ exit 0
             r#"#!/bin/sh
 set -e
 UUP_DIR="$2"
+if [ "$UUP_PREPARE_ONLY" != "1" ]; then
+  echo "Expected UUP_PREPARE_ONLY=1" >&2
+  exit 1
+fi
 printf '\033[1;94mCreating ISO structure...\033[0m\n'
-printf 'Creating ISO image...\n'
-dd if=/dev/zero of=26300.9457_PRO_JA-JP.ISO bs=1 count=32769 2>/dev/null
-printf 'CD001' >> 26300.9457_PRO_JA-JP.ISO
+mkdir -p ISODIR/boot ISODIR/efi/microsoft/boot ISODIR/sources
+printf 'BOOTMGR' > ISODIR/bootmgr
+printf 'BOOTWIM' > ISODIR/sources/boot.wim
+: > ISODIR/sources/install.wim
 for f in "$UUP_DIR"/*; do
-  printf 'FILE=%s\n' "$(basename "$f")" >> 26300.9457_PRO_JA-JP.ISO
-  cat "$f" >> 26300.9457_PRO_JA-JP.ISO
+  printf 'FILE=%s\n' "$(basename "$f")" >> ISODIR/sources/install.wim
+  cat "$f" >> ISODIR/sources/install.wim
 done
-printf '\033[1;92mDone.\033[0m\n'
+cat <<'EOF' > uup-meta.env
+ISO_LABEL=26100.1_X64_JA-JP
+ARCH=x64
+EDITION_ID=Professional
+EDITION_NAME=Windows 11 Professional
+EOF
+printf '\033[1;92mISODIR prepared.\033[0m\n'
+"#,
+        );
+
+        let cabextract_script = bin_dir.join("fake-cabextract.sh");
+        write_executable_script(
+            &cabextract_script,
+            r#"#!/bin/sh
+if [ "$1" = "-l" ]; then
+  case "$2" in
+    *SetupDU*) echo "  1234 | setuphost.exe" ;;
+    *) echo "  1234 | update.mum" ;;
+  esac
+  exit 0
+fi
+if [ "$1" = "-q" ] && [ "$2" = "-d" ]; then
+  printf 'SETUP_DU_APPLIED\n' > "$3/setup-du-marker.txt"
+  exit 0
+fi
+exit 1
+"#,
+        );
+
+        let wimlib_script = bin_dir.join("fake-wimlib.sh");
+        write_executable_script(
+            &wimlib_script,
+            r#"#!/bin/sh
+set -e
+CMD="$1"
+case "$CMD" in
+  update) exit 0 ;;
+  info) exit 0 ;;
+  export)
+    SRC="$2"
+    DST="$4"
+    cp "$SRC" "$DST"
+    printf 'RECOMPRESSED_LZX\n' >> "$DST"
+    exit 0
+    ;;
+esac
+exit 1
+"#,
+        );
+
+        let mkisofs_script = bin_dir.join("fake-mkisofs.sh");
+        write_executable_script(
+            &mkisofs_script,
+            r#"#!/bin/sh
+set -e
+OUT=""
+SRC=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    -b|-V|-iso-level|--hide) shift 2 ;;
+    --*) shift ;;
+    *) SRC="$1"; shift ;;
+  esac
+done
+dd if=/dev/zero of="$OUT" bs=1 count=32769 2>/dev/null
+printf 'CD001' >> "$OUT"
+if [ -f "$SRC/sources/install.wim" ]; then
+  cat "$SRC/sources/install.wim" >> "$OUT"
+fi
+if [ -f "$SRC/sources/setup-du-marker.txt" ]; then
+  cat "$SRC/sources/setup-du-marker.txt" >> "$OUT"
+fi
+if [ -d "$SRC/uup-updates" ]; then
+  printf 'HAS_UUP_UPDATES_DIR\n' >> "$OUT"
+fi
+printf 'ISO mastered.\n'
+"#,
+        );
+
+        let sevenzip_script = bin_dir.join("fake-7z.sh");
+        write_executable_script(
+            &sevenzip_script,
+            r#"#!/bin/sh
+set -e
+OUTDIR=""
+for arg in "$@"; do
+  case "$arg" in
+    -o*) OUTDIR="${arg#-o}" ;;
+  esac
+done
+printf 'OK\n' > "$OUTDIR/slipstream.ok"
+printf 'SLIPSTREAMED_26H2_INSTALL_WIM\n' > "$OUTDIR/install.wim"
+exit 0
+"#,
+        );
+
+        let winpe_qemu_script = bin_dir.join("fake-winpe-qemu.sh");
+        write_executable_script(
+            &winpe_qemu_script,
+            r#"#!/bin/sh
+printf '\033[2J==> [1/6] Applying base install.wim\r\n'
+printf '==> [5/6] DisplayVersion REG_SZ 26H2\r\n'
+printf '==> WinPE offline slipstreaming complete. Shutting down...\r\n'
+exit 0
 "#,
         );
 
         Self {
             temporary_directory,
-            depot_iso_dir,
+            storage_config,
             cache_dir,
             bin_dir,
             image_tag,
             curl_script,
             aria2c_script,
             converter_script,
+            cabextract_script,
+            wimlib_script,
+            mkisofs_script,
+            sevenzip_script,
+            winpe_qemu_script,
         }
     }
 
     fn expected_iso_path(&self) -> PathBuf {
-        self.depot_iso_dir
+        self.storage_config
+            .depot_iso_dir
             .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp.iso")
     }
 
-    fn fetcher<'a>(&self, storage: &'a QemuImgStorage) -> UupIsoFetcher<'a> {
-        UupIsoFetcher::new(storage)
+    fn package_fetcher<'a>(&self, storage: &'a QemuImgStorage) -> UupPackageFetcher<'a> {
+        UupPackageFetcher::new(storage)
             .with_curl_binary(&self.curl_script)
             .with_aria2c_binary(&self.aria2c_script)
-            .with_converter_binary(&self.converter_script)
             .with_cache_dir(&self.cache_dir)
+    }
+
+    fn base_iso_builder<'a>(&self, storage: &'a QemuImgStorage) -> BaseIsoBuilder<'a> {
+        BaseIsoBuilder::new(storage)
+            .with_package_fetcher(self.package_fetcher(storage))
+            .with_converter_binary(&self.converter_script)
+            .with_cabextract_binary(&self.cabextract_script)
+            .with_wimlib_binary(&self.wimlib_script)
+            .with_mkisofs_binary(&self.mkisofs_script)
+            .with_sevenzip_binary(&self.sevenzip_script)
+            .with_qemu_binary(&self.winpe_qemu_script)
     }
 }
 
@@ -216,7 +373,7 @@ fn test_parse_aria2_manifest_entries_parses_hashed_and_unhashed_blocks_and_rejec
         .expect_err("path traversal out= must be rejected");
     assert!(matches!(
         error,
-        UupFetchError::InvalidAria2OutputFilename { .. }
+        UupPackageFetchError::InvalidAria2OutputFilename { .. }
     ));
 }
 
@@ -233,245 +390,92 @@ fn test_rewrite_aria2_block_output_filename_replaces_only_out_directive() {
 }
 
 #[test]
-fn test_uup_fetcher_skips_download_when_iso_already_exists() {
-    let fixture = UupFetcherFixture::new();
-    let expected_iso = fixture.expected_iso_path();
-    std::fs::write(&expected_iso, b"EXISTING_ISO_CONTENT").expect("write existing iso");
+fn test_pure_uup_metadata_parser_and_winpe_script_generator() {
+    let meta = parse_uup_metadata_env(
+        "ISO_LABEL=26100.1_X64_EN-US\nARCH=x64\nEDITION_ID=Professional\nEDITION_NAME=Windows 11 Professional\n",
+        Path::new("uup-meta.env"),
+    )
+    .expect("valid metadata parses");
+    assert_eq!(meta.iso_label, "26100.1_X64_EN-US");
+    assert_eq!(meta.arch, "x64");
+    assert_eq!(meta.edition_id, "Professional");
+    assert_eq!(meta.edition_name, "Windows 11 Professional");
 
-    let storage = QemuImgStorage::new();
-    let fetcher = UupIsoFetcher::new(&storage)
-        .with_curl_binary(fixture.bin_dir.join("nonexistent-curl"))
-        .with_aria2c_binary(fixture.bin_dir.join("nonexistent-aria2c"))
-        .with_converter_binary(fixture.bin_dir.join("nonexistent-converter"))
-        .with_cache_dir(&fixture.cache_dir);
+    assert!(is_uup_update_filename("Windows11.0-KB5143899-x64.msu"));
+    assert!(is_uup_update_filename("Windows11.0-KB5121794-x64.cab"));
+    assert!(is_uup_update_filename("SSU-26100.1-x64.cab"));
+    assert!(!is_uup_update_filename("Microsoft-Windows-Notepad-FOD.cab"));
 
-    let outcome = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect("already exists succeeds without calling curl");
-
+    let ordered = sort_winpe_update_filenames(&[
+        "Windows11.0-KB5121794-x64.cab".to_string(),
+        "Windows11.0-KB5143899-x64.msu".to_string(),
+        "ssu-26100.1-x64.cab".to_string(),
+        "Windows11.0-KB5043080-x64.msu".to_string(),
+    ]);
     assert_eq!(
-        outcome,
-        UupFetchOutcome::AlreadyExists {
-            iso_path: expected_iso.clone(),
-        }
+        ordered,
+        vec![
+            "ssu-26100.1-x64.cab",
+            "Windows11.0-KB5043080-x64.msu",
+            "Windows11.0-KB5143899-x64.msu",
+            "Windows11.0-KB5121794-x64.cab",
+        ]
     );
-    assert_eq!(
-        std::fs::read(&expected_iso).expect("read existing iso"),
-        b"EXISTING_ISO_CONTENT"
-    );
+
+    let script = generate_winpe_slipstream_script(&ordered, "Windows 11 Professional");
+    let pos_ssu = script.find("ssu-26100.1-x64.cab").expect("ssu present");
+    let pos_chk = script
+        .find("Windows11.0-KB5043080-x64.msu")
+        .expect("checkpoint present");
+    let pos_lcu = script
+        .find("Windows11.0-KB5143899-x64.msu")
+        .expect("lcu present");
+    let pos_ekb = script
+        .find("Windows11.0-KB5121794-x64.cab")
+        .expect("ekb present");
+    assert!(pos_ssu < pos_chk && pos_chk < pos_lcu && pos_lcu < pos_ekb);
+    assert!(script.contains("/StartComponentCleanup /ResetBase"));
+    assert!(script.contains("W:\\slipstream.ok"));
+    assert!(script.contains("wpeutil shutdown"));
 }
 
 #[test]
-fn test_uup_fetcher_downloads_caches_sha1_blobs_streams_progress_and_promotes_iso() {
-    let fixture = UupFetcherFixture::new();
-    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
-    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
-
+fn test_uup_package_fetcher_full_sha1_cache_hit_skips_aria2c_and_isolates_releases() {
+    let fixture = Stage1TestFixture::new();
     let storage = QemuImgStorage::new();
-    let fetcher = fixture
-        .fetcher(&storage)
-        .with_scratch_parent_dir(&scratch_parent);
-
-    let mut progress_sink = Vec::new();
-    let outcome = fetcher
-        .ensure_iso_with_progress_sink(
-            &fixture.depot_iso_dir,
-            &fixture.image_tag,
-            &mut progress_sink,
-        )
-        .expect("uup fetch succeeds");
-
-    let expected_iso = fixture.expected_iso_path();
-    assert_eq!(
-        outcome,
-        UupFetchOutcome::Fetched {
-            iso_path: expected_iso.clone(),
-        }
-    );
-    assert!(expected_iso.exists());
-
-    // Live [uup] progress streamed with ANSI escape codes stripped
-    let progress_text = String::from_utf8(progress_sink).expect("utf8 progress output");
-    assert!(progress_text.contains("[uup] [#123456 500MiB/500MiB(100%) DL:25MiB]\n"));
-    assert!(progress_text.contains("[uup] Creating ISO structure...\n"));
-    assert!(progress_text.contains("[uup] Done.\n"));
-    assert!(!progress_text.contains('\x1b'));
-
-    // Converter received original filenames materialized from SHA-1 blobs
-    let iso_bytes = std::fs::read(&expected_iso).expect("read promoted iso");
-    let iso_text = String::from_utf8_lossy(&iso_bytes);
-    assert!(iso_text.contains("CD001"));
-    assert!(iso_text.contains("FILE=Shared-Base-Package.esd"));
-    assert!(iso_text.contains("FILE=Professional_ja-jp.esd"));
-    assert!(iso_text.contains(&format!("payload:{SHARED_SHA1}")));
-    assert!(iso_text.contains(&format!("payload:{JA_JP_SHA1}")));
-
-    // SHA-1 cache holds ONLY verified blobs (no staging/work subdirectories in cache_dir)
-    let sha1_dir = fixture.cache_dir.join("sha1");
-    assert!(sha1_dir.join(SHARED_SHA1).is_file());
-    assert!(sha1_dir.join(JA_JP_SHA1).is_file());
-    let cache_top_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.cache_dir)
-        .expect("read cache_dir")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert_eq!(cache_top_entries, vec![sha1_dir]);
-
-    // Only final ISO remains in depot_iso_dir (no .tmp staging or cache files)
-    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
-        .expect("read depot iso dir")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert_eq!(depot_entries, vec![expected_iso]);
-
-    // Isolated /tmp scratch directory cleaned up completely
-    let leftover_scratch: Vec<PathBuf> = std::fs::read_dir(&scratch_parent)
-        .expect("read scratch parent")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert!(
-        leftover_scratch.is_empty(),
-        "scratch directory must be cleaned up, found: {leftover_scratch:?}"
-    );
-}
-
-#[test]
-fn test_uup_fetcher_full_sha1_cache_hit_skips_aria2c_completely() {
-    let fixture = UupFetcherFixture::new();
     let sha1_dir = fixture.cache_dir.join("sha1");
     std::fs::create_dir_all(&sha1_dir).expect("create sha1 dir");
     std::fs::write(sha1_dir.join(SHARED_SHA1), b"CACHED_SHARED_BLOB").expect("seed shared");
     std::fs::write(sha1_dir.join(JA_JP_SHA1), b"CACHED_JA_JP_BLOB").expect("seed ja-jp");
+    std::fs::write(sha1_dir.join(EN_US_SHA1), b"UNRELATED_EN_US_BLOB").expect("seed en-us");
 
-    let storage = QemuImgStorage::new();
-    let fetcher = fixture
-        .fetcher(&storage)
-        .with_aria2c_binary(fixture.bin_dir.join("must-not-run-aria2c"));
+    let target_uups = fixture.temporary_directory.path().join("isolated-uups");
+    let mut progress = Vec::new();
+    let materialized = fixture
+        .package_fetcher(&storage)
+        .with_aria2c_binary(fixture.bin_dir.join("must-not-run-aria2c"))
+        .materialize_packages(&fixture.image_tag, &target_uups, &mut progress)
+        .expect("full SHA-1 cache hit succeeds without invoking aria2c");
 
-    let outcome = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect("full SHA-1 cache hit must succeed without invoking aria2c");
-
+    assert_eq!(materialized.cached_hits, 2);
+    assert_eq!(materialized.downloaded_count, 0);
     assert_eq!(
-        outcome,
-        UupFetchOutcome::Fetched {
-            iso_path: fixture.expected_iso_path(),
-        }
+        std::fs::read(target_uups.join("Shared-Base-Package.esd")).expect("read shared"),
+        b"CACHED_SHARED_BLOB"
     );
-    let iso_bytes = std::fs::read(fixture.expected_iso_path()).expect("read promoted iso");
-    let iso_text = String::from_utf8_lossy(&iso_bytes);
-    assert!(iso_text.contains("CACHED_SHARED_BLOB"));
-    assert!(iso_text.contains("CACHED_JA_JP_BLOB"));
+    assert_eq!(
+        std::fs::read(target_uups.join("Professional_ja-jp.esd")).expect("read ja-jp"),
+        b"CACHED_JA_JP_BLOB"
+    );
+    assert!(!target_uups.join("Professional_en-us.esd").exists());
 }
 
 #[test]
-fn test_uup_fetcher_reuses_shared_sha1_blobs_across_releases_and_isolates_uups_dir() {
-    let fixture = UupFetcherFixture::new();
-    let storage = QemuImgStorage::new();
+fn test_uup_package_fetcher_preserves_verified_blobs_on_partial_aria2_failure() {
+    let fixture = Stage1TestFixture::new();
+    let staging_parent = fixture.temporary_directory.path().join("staging-parent");
+    std::fs::create_dir_all(&staging_parent).expect("create staging parent");
 
-    // 1. Seed cache by fetching release A (ja-jp)
-    fixture
-        .fetcher(&storage)
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect("first release fetch succeeds");
-
-    // 2. Fetch a DIFFERENT uup_id release B (en-us) sharing SHARED_SHA1, plus a same-named file with a DIFFERENT sha1
-    let release_b_tag: ImageTagSpecification =
-        "bab760b5-2105-4bd9-ab02-ea89b4f03f2e/professional/en-us/looking-glass-en"
-            .parse()
-            .expect("valid release B tag");
-    let release_b_curl = fixture.bin_dir.join("release-b-curl.sh");
-    write_executable_script(
-        &release_b_curl,
-        &format!(
-            r#"#!/bin/sh
-OUT=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) OUT="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cat <<'EOF' > "$OUT"
-https://example.invalid/shared.esd
-  out=Shared-Base-Package.esd
-  checksum=sha-1={SHARED_SHA1}
-
-https://example.invalid/en-us.esd
-  out=Professional_en-us.esd
-  checksum=sha-1={EN_US_SHA1}
-EOF
-exit 0
-"#
-        ),
-    );
-
-    let aria2_log_path = fixture
-        .temporary_directory
-        .path()
-        .join("release-b-aria2-requested.txt");
-    let recording_aria2 = fixture.bin_dir.join("recording-aria2.sh");
-    write_executable_script(
-        &recording_aria2,
-        &format!(
-            r#"#!/bin/sh
-DEST=""
-INPUT=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -d) DEST="$2"; shift 2 ;;
-    -i) INPUT="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cp "$INPUT" "{}"
-mkdir -p "$DEST"
-grep '^  out=' "$INPUT" | sed 's/^  out=//' | while IFS= read -r NAME; do
-  printf 'payload:%s\n' "$NAME" > "$DEST/$NAME"
-done
-exit 0
-"#,
-            aria2_log_path.display()
-        ),
-    );
-
-    let outcome_b = fixture
-        .fetcher(&storage)
-        .with_curl_binary(&release_b_curl)
-        .with_aria2c_binary(&recording_aria2)
-        .ensure_iso(&fixture.depot_iso_dir, &release_b_tag)
-        .expect("release B fetch succeeds");
-
-    let expected_iso_b = fixture
-        .depot_iso_dir
-        .join("bab760b5-2105-4bd9-ab02-ea89b4f03f2e-professional-en-us.iso");
-    assert_eq!(
-        outcome_b,
-        UupFetchOutcome::Fetched {
-            iso_path: expected_iso_b.clone(),
-        }
-    );
-
-    // aria2c MUST only request EN_US_SHA1 (SHARED_SHA1 reused from cache!)
-    let requested_by_aria2 =
-        std::fs::read_to_string(&aria2_log_path).expect("read aria2 request manifest");
-    assert!(requested_by_aria2.contains(EN_US_SHA1));
-    assert!(!requested_by_aria2.contains(SHARED_SHA1));
-
-    // Release B ISO must contain ONLY release B's files (no ja-jp leakage from shared cache!)
-    let iso_b_bytes = std::fs::read(&expected_iso_b).expect("read release B iso");
-    let iso_b_text = String::from_utf8_lossy(&iso_b_bytes);
-    assert!(iso_b_text.contains("FILE=Shared-Base-Package.esd"));
-    assert!(iso_b_text.contains("FILE=Professional_en-us.esd"));
-    assert!(!iso_b_text.contains("FILE=Professional_ja-jp.esd"));
-}
-
-#[test]
-fn test_uup_fetcher_preserves_verified_blobs_on_partial_aria2_failure_and_ignores_partials() {
-    let fixture = UupFetcherFixture::new();
-    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
-    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
-
-    // Simulate aria2c completing SHARED_SHA1 cleanly, but failing mid-download on JA_JP_SHA1 (leaving .aria2 sidecar)
     let partial_aria2 = fixture.bin_dir.join("partial-aria2.sh");
     write_executable_script(
         &partial_aria2,
@@ -495,22 +499,23 @@ exit 3
     );
 
     let storage = QemuImgStorage::new();
+    let target_uups = fixture.temporary_directory.path().join("target-uups");
+    let mut progress = Vec::new();
     let error = fixture
-        .fetcher(&storage)
+        .package_fetcher(&storage)
         .with_aria2c_binary(&partial_aria2)
-        .with_scratch_parent_dir(&scratch_parent)
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect_err("partial aria2 failure must return Aria2DownloadFailed");
+        .with_staging_parent_dir(&staging_parent)
+        .materialize_packages(&fixture.image_tag, &target_uups, &mut progress)
+        .expect_err("partial aria2 failure must abort");
 
     assert!(matches!(
         error,
-        UupFetchError::Aria2DownloadFailed {
+        UupPackageFetchError::Aria2DownloadFailed {
             exit_code: Some(3),
             ref stderr,
         } if stderr.contains("transient CDN timeout")
     ));
 
-    // Completed verified blob IS preserved in sha1/ cache; incomplete .aria2 blob is NOT
     let sha1_dir = fixture.cache_dir.join("sha1");
     assert_eq!(
         std::fs::read(sha1_dir.join(SHARED_SHA1)).expect("completed blob preserved"),
@@ -519,56 +524,183 @@ exit 3
     assert!(!sha1_dir.join(JA_JP_SHA1).exists());
     assert!(!sha1_dir.join(format!("{JA_JP_SHA1}.aria2")).exists());
 
-    // Ephemeral /tmp scratch directory and depot_iso_dir are both completely clean
+    // Staging parent cleaned up completely
+    let leftover_staging: Vec<PathBuf> = std::fs::read_dir(&staging_parent)
+        .expect("read staging parent")
+        .map(|entry| entry.expect("dir entry").path())
+        .collect();
+    assert!(leftover_staging.is_empty());
+}
+
+#[test]
+fn test_base_iso_builder_skips_all_work_when_iso_already_exists() {
+    let fixture = Stage1TestFixture::new();
+    let expected_iso = fixture.expected_iso_path();
+    std::fs::write(&expected_iso, b"EXISTING_ISO_CONTENT").expect("write existing iso");
+
+    let storage = QemuImgStorage::new();
+    let builder = BaseIsoBuilder::new(&storage)
+        .with_package_fetcher(
+            UupPackageFetcher::new(&storage)
+                .with_curl_binary(fixture.bin_dir.join("nonexistent-curl"))
+                .with_aria2c_binary(fixture.bin_dir.join("nonexistent-aria2c"))
+                .with_cache_dir(&fixture.cache_dir),
+        )
+        .with_converter_binary(fixture.bin_dir.join("nonexistent-converter"))
+        .with_qemu_binary(fixture.bin_dir.join("nonexistent-qemu"));
+
+    let outcome = builder
+        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .expect("existing ISO must short-circuit before UUP fetch or QEMU");
+
+    assert_eq!(
+        outcome,
+        BaseIsoBuildOutcome::AlreadyExists {
+            iso_path: expected_iso.clone(),
+        }
+    );
+    assert_eq!(
+        std::fs::read(&expected_iso).expect("read existing iso"),
+        b"EXISTING_ISO_CONTENT"
+    );
+}
+
+#[test]
+fn test_base_iso_builder_without_updates_skips_winpe_and_promotes_verified_iso() {
+    let fixture = Stage1TestFixture::new();
+    let scratch_parent = fixture.temporary_directory.path().join("iso-scratch");
+    std::fs::create_dir_all(&scratch_parent).expect("create iso scratch");
+
+    let storage = QemuImgStorage::new();
+    let builder = fixture
+        .base_iso_builder(&storage)
+        .with_qemu_binary(fixture.bin_dir.join("must-not-run-winpe-qemu"))
+        .with_sevenzip_binary(fixture.bin_dir.join("must-not-run-7z"))
+        .with_scratch_parent_dir(&scratch_parent);
+
+    let mut progress_sink = Vec::new();
+    let outcome = builder
+        .ensure_iso_with_progress_sink(
+            &fixture.storage_config,
+            &fixture.image_tag,
+            &mut progress_sink,
+        )
+        .expect("no-updates ISO build succeeds without invoking WinPE QEMU");
+
+    let expected_iso = fixture.expected_iso_path();
+    assert_eq!(
+        outcome,
+        BaseIsoBuildOutcome::Built {
+            iso_path: expected_iso.clone(),
+        }
+    );
+
+    let progress_text = String::from_utf8(progress_sink).expect("utf8 progress");
+    assert!(progress_text.contains("[uup] [#123456 500MiB/500MiB(100%) DL:25MiB]\n"));
+    assert!(progress_text.contains("[uup] Creating ISO structure...\n"));
+    assert!(!progress_text.contains('\x1b'));
+
+    let iso_bytes = std::fs::read(&expected_iso).expect("read promoted iso");
+    let iso_text = String::from_utf8_lossy(&iso_bytes);
+    assert!(iso_text.contains("CD001"));
+    assert!(iso_text.contains("FILE=Shared-Base-Package.esd"));
+    assert!(iso_text.contains("FILE=Professional_ja-jp.esd"));
+    assert!(!iso_text.contains("HAS_UUP_UPDATES_DIR"));
+
+    // Scratch parent completely cleaned; cache holds ONLY sha1/ blobs
     let leftover_scratch: Vec<PathBuf> = std::fs::read_dir(&scratch_parent)
         .expect("read scratch parent")
         .map(|entry| entry.expect("dir entry").path())
         .collect();
     assert!(leftover_scratch.is_empty());
 
-    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
-        .expect("read depot iso dir")
+    let cache_top_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.cache_dir)
+        .expect("read cache_dir")
         .map(|entry| entry.expect("dir entry").path())
         .collect();
-    assert!(depot_entries.is_empty());
+    assert_eq!(cache_top_entries, vec![fixture.cache_dir.join("sha1")]);
 }
 
 #[test]
-fn test_uup_fetcher_manifest_failure_cleans_up_scratch_and_leaves_depot_clean() {
-    let fixture = UupFetcherFixture::new();
-    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
-    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
+fn test_base_iso_builder_with_updates_runs_setup_du_and_winpe_slipstream_with_clean_final_iso() {
+    let fixture = Stage1TestFixture::new();
+    let scratch_parent = fixture.temporary_directory.path().join("iso-scratch");
+    std::fs::create_dir_all(&scratch_parent).expect("create iso scratch");
 
-    let failing_curl = fixture.bin_dir.join("failing-curl.sh");
-    write_executable_script(&failing_curl, "#!/bin/sh\necho 'HTTP 503' >&2\nexit 22\n");
+    let updates_curl = fixture.bin_dir.join("updates-curl.sh");
+    write_executable_script(
+        &updates_curl,
+        &format!(
+            r#"#!/bin/sh
+OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat <<'EOF' > "$OUT"
+https://example.invalid/shared.esd
+  out=Shared-Base-Package.esd
+  checksum=sha-1={SHARED_SHA1}
+
+https://example.invalid/lcu.msu
+  out=Windows11.0-KB5143899-x64.msu
+  checksum=sha-1={LCU_SHA1}
+
+https://example.invalid/ekb.cab
+  out=Windows11.0-KB5121794-x64.cab
+  checksum=sha-1={EKB_SHA1}
+
+https://example.invalid/setupdu.cab
+  out=Windows11.0-KB5135609-SetupDU-x64.cab
+  checksum=sha-1={SETUP_DU_SHA1}
+EOF
+exit 0
+"#
+        ),
+    );
 
     let storage = QemuImgStorage::new();
     let fetcher = fixture
-        .fetcher(&storage)
-        .with_curl_binary(&failing_curl)
+        .package_fetcher(&storage)
+        .with_curl_binary(&updates_curl);
+    let builder = fixture
+        .base_iso_builder(&storage)
+        .with_package_fetcher(fetcher)
         .with_scratch_parent_dir(&scratch_parent);
 
-    let error = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect_err("download failure must error");
+    let mut progress_sink = Vec::new();
+    let outcome = builder
+        .ensure_iso_with_progress_sink(
+            &fixture.storage_config,
+            &fixture.image_tag,
+            &mut progress_sink,
+        )
+        .expect("updates ISO build succeeds through WinPE slipstream");
 
-    assert!(
-        matches!(
-            error,
-            UupFetchError::ManifestFetchFailed {
-                exit_code: Some(22),
-                ref stderr,
-                ..
-            } if stderr.contains("HTTP 503")
-        ),
-        "expected ManifestFetchFailed with exit 22 and 'HTTP 503', got: {error:?}"
+    let expected_iso = fixture.expected_iso_path();
+    assert_eq!(
+        outcome,
+        BaseIsoBuildOutcome::Built {
+            iso_path: expected_iso.clone(),
+        }
     );
 
-    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
-        .expect("read depot iso dir")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert!(depot_entries.is_empty());
+    let progress_text = String::from_utf8(progress_sink).expect("utf8 progress");
+    assert!(progress_text.contains("[uup-dism] ==> [1/6] Applying base install.wim\n"));
+    assert!(progress_text.contains("[uup-dism] ==> [5/6] DisplayVersion REG_SZ 26H2\n"));
+
+    let iso_bytes = std::fs::read(&expected_iso).expect("read promoted iso");
+    let iso_text = String::from_utf8_lossy(&iso_bytes);
+    assert!(iso_text.contains("CD001"));
+    assert!(iso_text.contains("SLIPSTREAMED_26H2_INSTALL_WIM"));
+    assert!(iso_text.contains("RECOMPRESSED_LZX"));
+    assert!(iso_text.contains("SETUP_DU_APPLIED"));
+    assert!(
+        !iso_text.contains("HAS_UUP_UPDATES_DIR"),
+        "Final standalone ISO must not carry raw /uup-updates directory"
+    );
 
     let leftover_scratch: Vec<PathBuf> = std::fs::read_dir(&scratch_parent)
         .expect("read scratch parent")
@@ -578,11 +710,63 @@ fn test_uup_fetcher_manifest_failure_cleans_up_scratch_and_leaves_depot_clean() 
 }
 
 #[test]
-fn test_uup_fetcher_upstream_error_directive_aborts_before_aria2c() {
-    let fixture = UupFetcherFixture::new();
-    let error_curl = fixture.bin_dir.join("upstream-error-curl.sh");
+fn test_base_iso_builder_aborts_cleanly_when_winpe_sentinel_is_missing() {
+    let fixture = Stage1TestFixture::new();
+    let updates_curl = fixture.bin_dir.join("updates-curl.sh");
     write_executable_script(
-        &error_curl,
+        &updates_curl,
+        &format!(
+            r#"#!/bin/sh
+OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat <<'EOF' > "$OUT"
+https://example.invalid/lcu.msu
+  out=Windows11.0-KB5143899-x64.msu
+  checksum=sha-1={LCU_SHA1}
+EOF
+exit 0
+"#
+        ),
+    );
+
+    let missing_sentinel_7z = fixture.bin_dir.join("missing-sentinel-7z.sh");
+    write_executable_script(
+        &missing_sentinel_7z,
+        "#!/bin/sh\n# succeeds without writing slipstream.ok\nexit 0\n",
+    );
+
+    let storage = QemuImgStorage::new();
+    let fetcher = fixture
+        .package_fetcher(&storage)
+        .with_curl_binary(&updates_curl);
+    let builder = fixture
+        .base_iso_builder(&storage)
+        .with_package_fetcher(fetcher)
+        .with_sevenzip_binary(&missing_sentinel_7z);
+
+    let error = builder
+        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .expect_err("missing slipstream.ok sentinel must fail");
+
+    assert!(matches!(error, BaseIsoBuildError::WinPeSlipstreamFailed { .. }));
+    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.storage_config.depot_iso_dir)
+        .expect("read depot iso dir")
+        .map(|entry| entry.expect("dir entry").path())
+        .collect();
+    assert!(depot_entries.is_empty());
+}
+
+#[test]
+fn test_base_iso_builder_rejects_corrupt_non_iso_file_and_leaves_depot_clean() {
+    let fixture = Stage1TestFixture::new();
+    let corrupt_mkisofs = fixture.bin_dir.join("corrupt-mkisofs.sh");
+    write_executable_script(
+        &corrupt_mkisofs,
         r#"#!/bin/sh
 OUT=""
 while [ $# -gt 0 ]; do
@@ -591,117 +775,59 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-printf '#UUPDUMP_ERROR:EMPTY_FILELIST\n' > "$OUT"
+printf 'not-a-valid-iso-file' > "$OUT"
 exit 0
 "#,
     );
 
     let storage = QemuImgStorage::new();
-    let fetcher = fixture
-        .fetcher(&storage)
-        .with_curl_binary(&error_curl)
-        .with_aria2c_binary(fixture.bin_dir.join("nonexistent-aria2c"));
+    let builder = fixture
+        .base_iso_builder(&storage)
+        .with_mkisofs_binary(&corrupt_mkisofs);
 
-    let error = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect_err("upstream error must abort");
+    let error = builder
+        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .expect_err("corrupt ISO without CD001 signature must be rejected");
 
-    assert!(matches!(
-        error,
-        UupFetchError::UpstreamUupError { ref reason, .. } if reason == "EMPTY_FILELIST"
-    ));
-}
-
-#[test]
-fn test_uup_fetcher_conversion_failure_captures_stdout_diagnostics_and_cleans_up() {
-    let fixture = UupFetcherFixture::new();
-    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
-    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
-
-    let failing_converter = fixture.bin_dir.join("failing-converter.sh");
-    write_executable_script(
-        &failing_converter,
-        "#!/bin/sh\necho 'Failed to export install.wim'\nexit 1\n",
-    );
-
-    let storage = QemuImgStorage::new();
-    let fetcher = fixture
-        .fetcher(&storage)
-        .with_converter_binary(&failing_converter)
-        .with_scratch_parent_dir(&scratch_parent);
-
-    let error = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect_err("conversion failure must error");
-
-    assert!(matches!(
-        error,
-        UupFetchError::ConversionFailed {
-            exit_code: Some(1),
-            ref stderr,
-            ..
-        } if stderr.contains("Failed to export install.wim")
-    ));
-
-    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
+    assert!(matches!(error, BaseIsoBuildError::InvalidIsoArchive { .. }));
+    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.storage_config.depot_iso_dir)
         .expect("read depot iso dir")
         .map(|entry| entry.expect("dir entry").path())
         .collect();
     assert!(depot_entries.is_empty());
-
-    let leftover_scratch: Vec<PathBuf> = std::fs::read_dir(&scratch_parent)
-        .expect("read scratch parent")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert!(leftover_scratch.is_empty());
 }
 
 #[test]
-fn test_image_builder_with_uup_fetcher_fetches_missing_iso_and_builds_master() {
-    let fixture = UupFetcherFixture::new();
+fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master() {
+    let fixture = Stage1TestFixture::new();
     let base = fixture.temporary_directory.path();
-
-    let depot_store_dir = base.join("depot-store");
-    let depot_backup_dir = base.join("depot-backup");
-    let nvram_dir = base.join("nvram");
-    let scratch_dir = base.join("build-scratch");
-    let nvram_template = base.join("OVMF_VARS.fd");
-    let ovmf_code = base.join("OVMF_CODE.fd");
+    let scratch_dir = base.join("stage2-build-scratch");
     let oemdrv_path = base.join("oemdrv-jp.iso");
-
-    std::fs::create_dir_all(&depot_store_dir).expect("create depot store");
-    std::fs::create_dir_all(&depot_backup_dir).expect("create depot backup");
-    std::fs::create_dir_all(&nvram_dir).expect("create nvram dir");
-    std::fs::create_dir_all(&scratch_dir).expect("create build scratch");
-    std::fs::write(&nvram_template, b"OVMF_VARS").expect("write nvram template");
-    std::fs::write(&ovmf_code, b"OVMF_CODE").expect("write ovmf code");
+    std::fs::create_dir_all(&scratch_dir).expect("create stage 2 scratch");
     std::fs::write(&oemdrv_path, b"OEMDRV_JP").expect("write oemdrv");
 
     let swtpm_script = fixture.bin_dir.join("fake-swtpm.sh");
-    let qemu_script = fixture.bin_dir.join("fake-qemu.sh");
+    let stage2_qemu_script = fixture.bin_dir.join("fake-stage2-qemu.sh");
     write_executable_script(&swtpm_script, FAKE_SWTPM_SCRIPT);
-    write_executable_script(&qemu_script, "#!/bin/sh\nexit 0\n");
+    write_executable_script(&stage2_qemu_script, "#!/bin/sh\nexit 0\n");
 
-    let storage_config = StorageDirectoriesConfiguration::new(
-        depot_store_dir,
-        fixture.depot_iso_dir.clone(),
-        depot_backup_dir,
-        nvram_dir,
-        nvram_template,
-        ovmf_code,
-    );
     let flavors = HashMap::from([(
         "looking-glass-jp".to_string(),
         FlavorConfiguration::new_simple(oemdrv_path),
     )]);
-    let manifest = OnehostManifest::new("1.0", storage_config, flavors, HashMap::new())
-        .expect("valid manifest");
+    let manifest = OnehostManifest::new(
+        "1.0",
+        fixture.storage_config.clone(),
+        flavors,
+        HashMap::new(),
+    )
+    .expect("valid manifest");
 
     let storage = QemuImgStorage::new();
     let builder = ImageBuilder::new(&storage)
         .with_swtpm_binary(&swtpm_script)
-        .with_qemu_binary(&qemu_script)
-        .with_uup_fetcher(fixture.fetcher(&storage));
+        .with_qemu_binary(&stage2_qemu_script)
+        .with_base_iso_builder(fixture.base_iso_builder(&storage));
 
     let options = ImageBuildOptions {
         scratch_dir: Some(scratch_dir),
@@ -710,34 +836,8 @@ fn test_image_builder_with_uup_fetcher_fetches_missing_iso_and_builds_master() {
 
     let outcome = builder
         .build_image(&manifest, &fixture.image_tag, &options)
-        .expect("builder should fetch missing ISO and build golden master");
+        .expect("stage 2 builder should build missing ISO via stage 1 and produce golden master");
 
     assert!(fixture.expected_iso_path().exists());
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
-}
-
-#[test]
-fn test_uup_fetcher_rejects_corrupt_non_iso_file_and_leaves_depot_clean() {
-    let fixture = UupFetcherFixture::new();
-    let corrupt_converter = fixture.bin_dir.join("corrupt-converter.sh");
-    write_executable_script(
-        &corrupt_converter,
-        "#!/bin/sh\nprintf 'not-a-valid-iso-file' > broken.iso\nexit 0\n",
-    );
-
-    let storage = QemuImgStorage::new();
-    let fetcher = fixture
-        .fetcher(&storage)
-        .with_converter_binary(&corrupt_converter);
-
-    let error = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
-        .expect_err("corrupt ISO without CD001 signature must be rejected");
-
-    assert!(matches!(error, UupFetchError::InvalidIsoArchive { .. }));
-    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
-        .expect("read depot iso dir")
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    assert!(depot_entries.is_empty());
 }
