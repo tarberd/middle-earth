@@ -216,6 +216,8 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
         concat!(
             "@echo off\r\n",
             "setlocal EnableDelayedExpansion\r\n",
+            "set SystemRoot=X:\\Windows\r\n",
+            "set PATH=X:\\Windows\\System32;X:\\Windows;%PATH%\r\n",
             "echo ==^> [0/6] Initializing WinPE scratch disk W:... > COM1\r\n",
             "diskpart /s X:\\Windows\\System32\\diskpart.txt > COM1 2>&1\r\n",
             "if errorlevel 1 (\r\n",
@@ -284,6 +286,11 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
         edition = sanitized_edition_name,
     )
 }
+
+const WINPE_SHELL_INI: &str = concat!(
+    "[LaunchApps]\r\n",
+    "X:\\Windows\\System32\\cmd.exe, \"/c X:\\Windows\\System32\\slipstream.cmd\"\r\n",
+);
 
 const WINPE_DISKPART_SCRIPT: &str = concat!(
     "select disk 0\r\n",
@@ -667,39 +674,58 @@ impl<'a> BaseIsoBuilder<'a> {
                 }
             })?;
 
+        let seed_boot_wim = isodir_path.join("sources").join("boot.wim");
         let winpe_boot_wim = winpe_boot_sources.join("boot.wim");
-        fs::copy(isodir_path.join("sources").join("boot.wim"), &winpe_boot_wim)?;
+        let boot_wim_arg = winpe_boot_wim.display().to_string();
+
+        // Export ONLY Index 1 (plain WinPE) as the sole bootable image
+        self.run_wimlib(
+            "export WinPE index 1 to temporary boot.wim",
+            &[
+                "export",
+                &seed_boot_wim.display().to_string(),
+                "1",
+                &boot_wim_arg,
+                "--boot",
+            ],
+            progress_sink,
+        )?;
 
         let slipstream_cmd_path = scratch_path.join("slipstream.cmd");
         let diskpart_txt_path = scratch_path.join("diskpart.txt");
+        let winpeshl_ini_path = scratch_path.join("winpeshl.ini");
         let slipstream_cmd_body =
             generate_winpe_slipstream_script(winpe_updates, &metadata.edition_name);
         fs::write(&slipstream_cmd_path, slipstream_cmd_body)?;
         fs::write(&diskpart_txt_path, WINPE_DISKPART_SCRIPT)?;
+        fs::write(&winpeshl_ini_path, WINPE_SHELL_INI)?;
 
-        // Inject startnet.cmd & diskpart.txt into boot.wim Index 1 (wimlib-imagex accepts one --command per invocation)
-        let boot_wim_arg = winpe_boot_wim.display().to_string();
+        // Inject winpeshl.ini, slipstream.cmd, and diskpart.txt into WinPE Index 1
         let update_cmd_1 = format!(
-            "add {} /Windows/System32/startnet.cmd",
-            slipstream_cmd_path.display()
+            "add {} /Windows/System32/winpeshl.ini",
+            winpeshl_ini_path.display()
         );
         let update_cmd_2 = format!(
+            "add {} /Windows/System32/slipstream.cmd",
+            slipstream_cmd_path.display()
+        );
+        let update_cmd_3 = format!(
             "add {} /Windows/System32/diskpart.txt",
             diskpart_txt_path.display()
         );
         self.run_wimlib(
-            "inject startnet.cmd into boot.wim",
+            "inject winpeshl.ini into boot.wim",
             &["update", &boot_wim_arg, "1", "--command", &update_cmd_1],
             progress_sink,
         )?;
         self.run_wimlib(
-            "inject diskpart.txt into boot.wim",
+            "inject slipstream.cmd into boot.wim",
             &["update", &boot_wim_arg, "1", "--command", &update_cmd_2],
             progress_sink,
         )?;
         self.run_wimlib(
-            "mark boot.wim index 1 bootable",
-            &["info", &boot_wim_arg, "1", "--boot"],
+            "inject diskpart.txt into boot.wim",
+            &["update", &boot_wim_arg, "1", "--command", &update_cmd_3],
             progress_sink,
         )?;
 
