@@ -540,7 +540,7 @@ impl<'a> BaseIsoBuilder<'a> {
                 "Applying Setup Dynamic Update to ISODIR/sources"
             );
             let output = Command::new(&self.cabextract_binary_path)
-                .args(["-q", "-d"])
+                .args(["-q", "-L", "-d"])
                 .arg(&isodir_sources)
                 .arg(&cab_path)
                 .output()?;

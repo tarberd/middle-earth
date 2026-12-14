@@ -200,8 +200,8 @@ if [ "$1" = "-l" ]; then
   esac
   exit 0
 fi
-if [ "$1" = "-q" ] && [ "$2" = "-d" ]; then
-  printf 'SETUP_DU_APPLIED\n' > "$3/setup-du-marker.txt"
+if [ "$1" = "-q" ] && [ "$2" = "-L" ] && [ "$3" = "-d" ]; then
+  printf 'SETUP_DU_APPLIED\n' > "$4/setup-du-marker.txt"
   exit 0
 fi
 exit 1

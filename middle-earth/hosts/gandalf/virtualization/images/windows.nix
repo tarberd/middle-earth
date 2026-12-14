@@ -129,37 +129,27 @@ let
               </RunSynchronousCommand>
               <RunSynchronousCommand wcm:action="add">
                 <Order>6</Order>
-                <Path>cmd /c for %d in (D E F G H) do if exist %d:\ErrorHandler.cmd (mkdir C:\Windows\Setup\Scripts 2>nul &amp; copy /y %d:\ErrorHandler.cmd C:\Windows\Setup\Scripts\ErrorHandler.cmd)</Path>
+                <Path>cmd /c for %d in (C D E F G H) do (if exist %d:\viostor\w11\amd64\viostor.inf drvload %d:\viostor\w11\amd64\viostor.inf &amp; if exist %d:\vioscsi\w11\amd64\vioscsi.inf drvload %d:\vioscsi\w11\amd64\vioscsi.inf &amp; if exist %d:\NetKVM\w11\amd64\netkvm.inf drvload %d:\NetKVM\w11\amd64\netkvm.inf)</Path>
+              </RunSynchronousCommand>
+              <RunSynchronousCommand wcm:action="add">
+                <Order>7</Order>
+                <Path>cmd /c reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PNP0501\1\Device Parameters" /v PortName /t REG_SZ /d COM1 /f &amp; pnputil /restart-device "ACPI\PNP0501\1" &amp; mode COM1: baud=115200 parity=n data=8 stop=1 &amp; echo ==^&gt; [WinPE] VirtIO drivers loaded; starting unattended Windows 11 Setup... &gt; COM1</Path>
+              </RunSynchronousCommand>
+              <RunSynchronousCommand wcm:action="add">
+                <Order>8</Order>
+                <Path>cmd /c for %d in (D E F G H) do if exist %d:\ErrorHandler.cmd (mkdir C:\Windows\Setup\Scripts 2&gt;nul &amp; copy /y %d:\ErrorHandler.cmd C:\Windows\Setup\Scripts\ErrorHandler.cmd)</Path>
               </RunSynchronousCommand>
             </RunSynchronous>
           </component>
           <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
             <DriverPaths>
               <PathAndCredentials wcm:action="add" wcm:keyValue="1">
-                <Path>D:\viostor\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="2">
-                <Path>D:\vioscsi\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="3">
-                <Path>D:\NetKVM\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="4">
-                <Path>E:\viostor\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="5">
-                <Path>E:\vioscsi\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="6">
-                <Path>E:\NetKVM\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="7">
                 <Path>F:\viostor\w11\amd64</Path>
               </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="8">
+              <PathAndCredentials wcm:action="add" wcm:keyValue="2">
                 <Path>F:\vioscsi\w11\amd64</Path>
               </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="9">
+              <PathAndCredentials wcm:action="add" wcm:keyValue="3">
                 <Path>F:\NetKVM\w11\amd64</Path>
               </PathAndCredentials>
             </DriverPaths>
@@ -172,6 +162,21 @@ let
             <SystemLocale>${langTag}</SystemLocale>
             <UILanguage>${langTag}</UILanguage>
             <UserLocale>${langTag}</UserLocale>
+          </component>
+        </settings>
+        <settings pass="offlineServicing">
+          <component name="Microsoft-Windows-PnpCustomizationsNonWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+            <DriverPaths>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="1">
+                <Path>F:\viostor\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="2">
+                <Path>F:\vioscsi\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="3">
+                <Path>F:\NetKVM\w11\amd64</Path>
+              </PathAndCredentials>
+            </DriverPaths>
           </component>
         </settings>
         <settings pass="specialize">
