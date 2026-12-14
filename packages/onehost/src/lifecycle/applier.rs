@@ -76,6 +76,12 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
         plan.prerequisite_image_builds
             .iter()
             .try_fold((), |(), prerequisite| {
+                tracing::info!(
+                    tag = %prerequisite.image_tag,
+                    destination = %prerequisite.golden_master_path.display(),
+                    iso_fetch_required = prerequisite.iso_fetch_required,
+                    "Building prerequisite base image"
+                );
                 self.image_builder
                     .build_image(manifest, &prerequisite.image_tag, &ImageBuildOptions::default())
                     .map(|_| ())
@@ -90,6 +96,7 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
     fn apply_action(&self, action: &InstancePlanAction) -> Result<(), LifecycleError> {
         match action {
             InstancePlanAction::Create {
+                instance_name,
                 concrete_xml,
                 target_pool,
                 overlay_path,
@@ -97,19 +104,34 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 golden_master_path,
                 nvram_path,
                 nvram_template_path,
-                ..
             } => {
+                tracing::info!(
+                    instance = %instance_name,
+                    pool = %target_pool,
+                    base = %golden_master_path.display(),
+                    "Creating instance"
+                );
                 // Ensure base image is cached in target pool
                 self.storage
                     .inspect_image(base_cache_path)
                     .is_err()
                     .then(|| {
+                        tracing::info!(
+                            source = %golden_master_path.display(),
+                            destination = %base_cache_path.display(),
+                            "Caching base image into target storage pool"
+                        );
                         self.storage
                             .copy_base_image(golden_master_path, base_cache_path)
                     })
                     .transpose()?;
 
                 // Create fresh CoW overlay
+                tracing::info!(
+                    overlay = %overlay_path.display(),
+                    backing = %base_cache_path.display(),
+                    "Creating copy-on-write overlay"
+                );
                 self.storage
                     .create_cow_overlay(base_cache_path, overlay_path)?;
 
@@ -122,10 +144,16 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
 
                 // Synchronize storage pool volume inventory
                 self.hypervisor.pool_refresh(target_pool)?;
+                tracing::info!(instance = %instance_name, "Instance created");
                 Ok(())
             }
 
-            InstancePlanAction::UpdateDomainXml { concrete_xml, .. } => {
+            InstancePlanAction::UpdateDomainXml {
+                instance_name,
+                concrete_xml,
+                ..
+            } => {
+                tracing::info!(instance = %instance_name, "Updating domain XML");
                 self.hypervisor.define_domain(concrete_xml)?;
                 Ok(())
             }
@@ -141,6 +169,12 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 nvram_template_path,
                 ..
             } => {
+                tracing::info!(
+                    instance = %instance_name,
+                    pool = %target_pool,
+                    base = %golden_master_path.display(),
+                    "Recreating instance overlay and domain"
+                );
                 // Undefine domain and clean up NVRAM (idempotent if already not defined)
                 match self.hypervisor.undefine_domain(instance_name, true) {
                     Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
@@ -176,10 +210,12 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
 
                 // Synchronize storage pool
                 self.hypervisor.pool_refresh(target_pool)?;
+                tracing::info!(instance = %instance_name, "Instance recreated");
                 Ok(())
             }
 
             InstancePlanAction::RelocateStoragePool {
+                instance_name,
                 source_pool,
                 target_pool,
                 source_overlay_path,
@@ -187,8 +223,13 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 target_base_cache_path,
                 golden_master_path,
                 concrete_xml,
-                ..
             } => {
+                tracing::info!(
+                    instance = %instance_name,
+                    from = %source_pool,
+                    to = %target_pool,
+                    "Relocating instance storage pool"
+                );
                 // Ensure golden master base image is cached in target pool
                 self.storage
                     .inspect_image(target_base_cache_path)
@@ -221,6 +262,7 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 target_pool,
                 overlay_path,
             } => {
+                tracing::info!(instance = %instance_name, "Purging orphan instance");
                 match self.hypervisor.undefine_domain(instance_name, true) {
                     Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
                     Err(error) => Err(error),
@@ -235,6 +277,7 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                     .as_deref()
                     .map(|pool_name| self.hypervisor.pool_refresh(pool_name))
                     .transpose()?;
+                tracing::info!(instance = %instance_name, "Orphan instance purged");
                 Ok(())
             }
 

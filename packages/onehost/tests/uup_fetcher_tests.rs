@@ -6,8 +6,26 @@ use onehost::config::model::{
 };
 use onehost::image::builder::{ImageBuildOptions, ImageBuildOutcome, ImageBuilder};
 use onehost::image::tag::ImageTagSpecification;
-use onehost::image::uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_download_url};
+use onehost::image::uup::{
+    UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_aria2_script_url,
+    detect_uupdump_error,
+};
 use onehost::storage::QemuImgStorage;
+
+const FAKE_SWTPM_SCRIPT: &str = r#"#!/bin/sh
+CTRL=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ctrl) CTRL="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+SOCK_PATH="${CTRL#*path=}"
+if [ -n "$SOCK_PATH" ]; then
+  : > "$SOCK_PATH"
+fi
+exec sleep 60
+"#;
 
 fn write_executable_script(path: &Path, content: &str) {
     use std::io::Write;
@@ -37,7 +55,8 @@ struct UupFetcherFixture {
     bin_dir: PathBuf,
     image_tag: ImageTagSpecification,
     curl_script: PathBuf,
-    unzip_script: PathBuf,
+    aria2c_script: PathBuf,
+    converter_script: PathBuf,
 }
 
 impl UupFetcherFixture {
@@ -54,69 +73,54 @@ impl UupFetcherFixture {
                 .parse()
                 .expect("valid image tag");
 
-        // Stub toolchain binaries orchestrated by uup_download_linux.sh
-        write_executable_script(
-            &bin_dir.join("aria2c"),
-            "#!/bin/sh\necho \"aria2c downloaded packages\" > uup-packages.dat\nexit 0\n",
-        );
-        write_executable_script(
-            &bin_dir.join("cabextract"),
-            "#!/bin/sh\necho \"cabextract unpacked\" > cab-extracted.dat\nexit 0\n",
-        );
-        write_executable_script(
-            &bin_dir.join("wimlib-imagex"),
-            "#!/bin/sh\necho \"wimlib built install.wim\" > install.wim\nexit 0\n",
-        );
-
         let curl_script = bin_dir.join("fake-curl.sh");
         write_executable_script(
             &curl_script,
             r#"#!/bin/sh
 OUT=""
-METHOD="GET"
-DATA=""
 URL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT="$2"; shift 2 ;;
-    -X) METHOD="$2"; shift 2 ;;
-    -d) DATA="$2"; shift 2 ;;
     -*) shift ;;
     *) URL="$1"; shift ;;
   esac
 done
-if [ "$METHOD" != "POST" ]; then
-  echo "Expected HTTP POST for uupdump get.php, got $METHOD" >&2
-  exit 1
-fi
-printf '%s %s %s\n' "$METHOD" "$URL" "$DATA" > "$OUT"
+printf 'https://example.invalid/pkg.esd\n  out=Professional_ja-jp.esd\n# URL=%s\n' "$URL" > "$OUT"
 exit 0
 "#,
         );
 
-        let unzip_script = bin_dir.join("fake-unzip.sh");
+        let aria2c_script = bin_dir.join("fake-aria2c.sh");
         write_executable_script(
-            &unzip_script,
+            &aria2c_script,
             r#"#!/bin/sh
-DEST=""
+DEST="UUPs"
 while [ $# -gt 0 ]; do
   case "$1" in
     -d) DEST="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-cat <<'EOF' > "$DEST/uup_download_linux.sh"
-#!/bin/sh
+mkdir -p "$DEST"
+printf '\033[1;32m[#123456 500MiB/500MiB(100%%) DL:25MiB]\033[0m\n'
+echo "aria2c downloaded packages" > "$DEST/uup-packages.dat"
+exit 0
+"#,
+        );
+
+        let converter_script = bin_dir.join("fake-uup-converter.sh");
+        write_executable_script(
+            &converter_script,
+            r#"#!/bin/sh
 set -e
-aria2c -x16 -s16
-cabextract package.cab
-wimlib-imagex capture
+UUP_DIR="$2"
+printf '\033[1;94mCreating ISO structure...\033[0m\n'
+printf 'Creating ISO image...\n'
 dd if=/dev/zero of=26300.9457_PRO_JA-JP.ISO bs=1 count=32769 2>/dev/null
 printf 'CD001' >> 26300.9457_PRO_JA-JP.ISO
-cat uup-packages.dat cab-extracted.dat install.wim >> 26300.9457_PRO_JA-JP.ISO
-EOF
-chmod +x "$DEST/uup_download_linux.sh"
-exit 0
+cat "$UUP_DIR/uup-packages.dat" >> 26300.9457_PRO_JA-JP.ISO
+printf '\033[1;92mDone.\033[0m\n'
 "#,
         );
 
@@ -126,7 +130,8 @@ exit 0
             bin_dir,
             image_tag,
             curl_script,
-            unzip_script,
+            aria2c_script,
+            converter_script,
         }
     }
 
@@ -138,20 +143,32 @@ exit 0
     fn fetcher<'a>(&self, storage: &'a QemuImgStorage) -> UupIsoFetcher<'a> {
         UupIsoFetcher::new(storage)
             .with_curl_binary(&self.curl_script)
-            .with_unzip_binary(&self.unzip_script)
-            .with_toolchain_bin_dir(&self.bin_dir)
+            .with_aria2c_binary(&self.aria2c_script)
+            .with_converter_binary(&self.converter_script)
     }
 }
 
 #[test]
-fn test_build_uup_download_url_formats_canonical_release_tuple() {
+fn test_build_uup_aria2_script_url_formats_canonical_release_tuple() {
     let tag: ImageTagSpecification =
         "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp"
             .parse()
             .expect("valid tag");
     assert_eq!(
-        build_uup_download_url(&tag),
-        "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional"
+        build_uup_aria2_script_url(&tag),
+        "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional&aria2=2"
+    );
+}
+
+#[test]
+fn test_detect_uupdump_error_parses_upstream_directive() {
+    assert_eq!(
+        detect_uupdump_error("#UUPDUMP_ERROR:EMPTY_FILELIST\n"),
+        Some("EMPTY_FILELIST".to_string())
+    );
+    assert_eq!(
+        detect_uupdump_error("http://example.com/a.esd\n  out=a.esd\n"),
+        None
     );
 }
 
@@ -164,7 +181,8 @@ fn test_uup_fetcher_skips_download_when_iso_already_exists() {
     let storage = QemuImgStorage::new();
     let fetcher = UupIsoFetcher::new(&storage)
         .with_curl_binary(fixture.bin_dir.join("nonexistent-curl"))
-        .with_unzip_binary(fixture.bin_dir.join("nonexistent-unzip"));
+        .with_aria2c_binary(fixture.bin_dir.join("nonexistent-aria2c"))
+        .with_converter_binary(fixture.bin_dir.join("nonexistent-converter"));
 
     let outcome = fetcher
         .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
@@ -183,7 +201,7 @@ fn test_uup_fetcher_skips_download_when_iso_already_exists() {
 }
 
 #[test]
-fn test_uup_fetcher_downloads_converts_and_atomically_promotes_missing_iso() {
+fn test_uup_fetcher_downloads_converts_streams_progress_and_atomically_promotes_missing_iso() {
     let fixture = UupFetcherFixture::new();
     let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
     std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
@@ -193,8 +211,13 @@ fn test_uup_fetcher_downloads_converts_and_atomically_promotes_missing_iso() {
         .fetcher(&storage)
         .with_scratch_parent_dir(&scratch_parent);
 
+    let mut progress_sink = Vec::new();
     let outcome = fetcher
-        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
+        .ensure_iso_with_progress_sink(
+            &fixture.depot_iso_dir,
+            &fixture.image_tag,
+            &mut progress_sink,
+        )
         .expect("uup fetch succeeds");
 
     let expected_iso = fixture.expected_iso_path();
@@ -206,12 +229,17 @@ fn test_uup_fetcher_downloads_converts_and_atomically_promotes_missing_iso() {
     );
     assert!(expected_iso.exists());
 
+    // Live [uup] progress streamed with ANSI escape codes stripped
+    let progress_text = String::from_utf8(progress_sink).expect("utf8 progress output");
+    assert!(progress_text.contains("[uup] [#123456 500MiB/500MiB(100%) DL:25MiB]\n"));
+    assert!(progress_text.contains("[uup] Creating ISO structure...\n"));
+    assert!(progress_text.contains("[uup] Done.\n"));
+    assert!(!progress_text.contains('\x1b'));
+
     let iso_bytes = std::fs::read(&expected_iso).expect("read promoted iso");
     let iso_text = String::from_utf8_lossy(&iso_bytes);
     assert!(iso_text.contains("CD001"));
     assert!(iso_text.contains("aria2c downloaded packages"));
-    assert!(iso_text.contains("cabextract unpacked"));
-    assert!(iso_text.contains("wimlib built install.wim"));
 
     // Only final ISO remains in depot_iso_dir (no .tmp staging files)
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
@@ -232,7 +260,7 @@ fn test_uup_fetcher_downloads_converts_and_atomically_promotes_missing_iso() {
 }
 
 #[test]
-fn test_uup_fetcher_download_failure_cleans_up_scratch_and_leaves_depot_clean() {
+fn test_uup_fetcher_manifest_failure_cleans_up_scratch_and_leaves_depot_clean() {
     let fixture = UupFetcherFixture::new();
     let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
     std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
@@ -253,13 +281,13 @@ fn test_uup_fetcher_download_failure_cleans_up_scratch_and_leaves_depot_clean() 
     assert!(
         matches!(
             error,
-            UupFetchError::DownloadFailed {
+            UupFetchError::ManifestFetchFailed {
                 exit_code: Some(22),
                 ref stderr,
                 ..
             } if stderr.contains("HTTP 503")
         ),
-        "expected DownloadFailed with exit 22 and 'HTTP 503', got: {error:?}"
+        "expected ManifestFetchFailed with exit 22 and 'HTTP 503', got: {error:?}"
     );
 
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
@@ -276,19 +304,56 @@ fn test_uup_fetcher_download_failure_cleans_up_scratch_and_leaves_depot_clean() 
 }
 
 #[test]
-fn test_uup_fetcher_conversion_failure_cleans_up_scratch_and_leaves_depot_clean() {
+fn test_uup_fetcher_upstream_error_directive_aborts_before_aria2c() {
     let fixture = UupFetcherFixture::new();
-    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
-    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
-
+    let error_curl = fixture.bin_dir.join("upstream-error-curl.sh");
     write_executable_script(
-        &fixture.bin_dir.join("wimlib-imagex"),
-        "#!/bin/sh\necho 'wimlib checksum mismatch' >&2\nexit 1\n",
+        &error_curl,
+        r#"#!/bin/sh
+OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '#UUPDUMP_ERROR:EMPTY_FILELIST\n' > "$OUT"
+exit 0
+"#,
     );
 
     let storage = QemuImgStorage::new();
     let fetcher = fixture
         .fetcher(&storage)
+        .with_curl_binary(&error_curl)
+        .with_aria2c_binary(fixture.bin_dir.join("nonexistent-aria2c"));
+
+    let error = fetcher
+        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
+        .expect_err("upstream error must abort");
+
+    assert!(matches!(
+        error,
+        UupFetchError::UpstreamUupError { ref reason, .. } if reason == "EMPTY_FILELIST"
+    ));
+}
+
+#[test]
+fn test_uup_fetcher_conversion_failure_captures_stdout_diagnostics_and_cleans_up() {
+    let fixture = UupFetcherFixture::new();
+    let scratch_parent = fixture.temporary_directory.path().join("scratch-parent");
+    std::fs::create_dir_all(&scratch_parent).expect("create scratch parent");
+
+    let failing_converter = fixture.bin_dir.join("failing-converter.sh");
+    write_executable_script(
+        &failing_converter,
+        "#!/bin/sh\necho 'Failed to export install.wim'\nexit 1\n",
+    );
+
+    let storage = QemuImgStorage::new();
+    let fetcher = fixture
+        .fetcher(&storage)
+        .with_converter_binary(&failing_converter)
         .with_scratch_parent_dir(&scratch_parent);
 
     let error = fetcher
@@ -301,7 +366,7 @@ fn test_uup_fetcher_conversion_failure_cleans_up_scratch_and_leaves_depot_clean(
             exit_code: Some(1),
             ref stderr,
             ..
-        } if stderr.contains("wimlib checksum mismatch")
+        } if stderr.contains("Failed to export install.wim")
     ));
 
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
@@ -340,7 +405,7 @@ fn test_image_builder_with_uup_fetcher_fetches_missing_iso_and_builds_master() {
 
     let swtpm_script = fixture.bin_dir.join("fake-swtpm.sh");
     let qemu_script = fixture.bin_dir.join("fake-qemu.sh");
-    write_executable_script(&swtpm_script, "#!/bin/sh\nexec sleep 60\n");
+    write_executable_script(&swtpm_script, FAKE_SWTPM_SCRIPT);
     write_executable_script(&qemu_script, "#!/bin/sh\nexit 0\n");
 
     let storage_config = StorageDirectoriesConfiguration::new(
@@ -380,30 +445,16 @@ fn test_image_builder_with_uup_fetcher_fetches_missing_iso_and_builds_master() {
 #[test]
 fn test_uup_fetcher_rejects_corrupt_non_iso_file_and_leaves_depot_clean() {
     let fixture = UupFetcherFixture::new();
-    let corrupt_unzip = fixture.bin_dir.join("corrupt-unzip.sh");
+    let corrupt_converter = fixture.bin_dir.join("corrupt-converter.sh");
     write_executable_script(
-        &corrupt_unzip,
-        r#"#!/bin/sh
-DEST=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -d) DEST="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cat <<'EOF' > "$DEST/uup_download_linux.sh"
-#!/bin/sh
-printf 'not-a-valid-iso-file' > broken.iso
-EOF
-chmod +x "$DEST/uup_download_linux.sh"
-exit 0
-"#,
+        &corrupt_converter,
+        "#!/bin/sh\nprintf 'not-a-valid-iso-file' > broken.iso\nexit 0\n",
     );
 
     let storage = QemuImgStorage::new();
     let fetcher = fixture
         .fetcher(&storage)
-        .with_unzip_binary(&corrupt_unzip);
+        .with_converter_binary(&corrupt_converter);
 
     let error = fetcher
         .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)

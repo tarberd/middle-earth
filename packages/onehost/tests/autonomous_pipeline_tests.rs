@@ -106,18 +106,6 @@ impl CleanDepotWorkspace {
 
         // Fake toolchain scripts for hermetic end-to-end build from clean depot
         write_executable_script(
-            &bin_dir.join("aria2c"),
-            "#!/bin/sh\necho aria2 > pkg.bin\nexit 0\n",
-        );
-        write_executable_script(
-            &bin_dir.join("cabextract"),
-            "#!/bin/sh\necho cab > cab.bin\nexit 0\n",
-        );
-        write_executable_script(
-            &bin_dir.join("wimlib-imagex"),
-            "#!/bin/sh\necho wim > wim.bin\nexit 0\n",
-        );
-        write_executable_script(
             &bin_dir.join("fake-curl.sh"),
             r#"#!/bin/sh
 OUT=""
@@ -127,35 +115,53 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-echo "zip" > "$OUT"
+printf 'https://example.invalid/pkg.esd\n  out=pkg.esd\n' > "$OUT"
 exit 0
 "#,
         );
         write_executable_script(
-            &bin_dir.join("fake-unzip.sh"),
+            &bin_dir.join("fake-aria2c.sh"),
             r#"#!/bin/sh
-DEST=""
+DEST="UUPs"
 while [ $# -gt 0 ]; do
   case "$1" in
     -d) DEST="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-cat <<'EOF' > "$DEST/uup_download_linux.sh"
-#!/bin/sh
-set -e
-aria2c
-cabextract
-wimlib-imagex
-dd if=/dev/zero of=win11.iso bs=1 count=32769 2>/dev/null
-printf 'CD001' >> win11.iso
-cat pkg.bin cab.bin wim.bin >> win11.iso
-EOF
-chmod +x "$DEST/uup_download_linux.sh"
+mkdir -p "$DEST"
+echo aria2 > "$DEST/pkg.bin"
 exit 0
 "#,
         );
-        write_executable_script(&bin_dir.join("fake-swtpm.sh"), "#!/bin/sh\nexec sleep 60\n");
+        write_executable_script(
+            &bin_dir.join("fake-uup-converter.sh"),
+            r#"#!/bin/sh
+set -e
+UUP_DIR="$2"
+dd if=/dev/zero of=win11.iso bs=1 count=32769 2>/dev/null
+printf 'CD001' >> win11.iso
+cat "$UUP_DIR/pkg.bin" >> win11.iso
+exit 0
+"#,
+        );
+        write_executable_script(
+            &bin_dir.join("fake-swtpm.sh"),
+            r#"#!/bin/sh
+CTRL=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ctrl) CTRL="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+SOCK_PATH="${CTRL#*path=}"
+if [ -n "$SOCK_PATH" ]; then
+  : > "$SOCK_PATH"
+fi
+exec sleep 60
+"#,
+        );
         write_executable_script(&bin_dir.join("fake-qemu.sh"), "#!/bin/sh\nexit 0\n");
 
         let storage_config = StorageDirectoriesConfiguration::new(
@@ -248,8 +254,8 @@ exit 0
     fn image_builder(&self) -> ImageBuilder<'_> {
         let uup_fetcher = UupIsoFetcher::new(&self.storage)
             .with_curl_binary(self.bin_dir.join("fake-curl.sh"))
-            .with_unzip_binary(self.bin_dir.join("fake-unzip.sh"))
-            .with_toolchain_bin_dir(&self.bin_dir);
+            .with_aria2c_binary(self.bin_dir.join("fake-aria2c.sh"))
+            .with_converter_binary(self.bin_dir.join("fake-uup-converter.sh"));
 
         ImageBuilder::new(&self.storage)
             .with_swtpm_binary(self.bin_dir.join("fake-swtpm.sh"))

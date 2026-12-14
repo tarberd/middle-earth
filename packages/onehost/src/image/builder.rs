@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use thiserror::Error;
 
 use crate::config::model::OnehostManifest;
@@ -211,6 +214,113 @@ fn build_cdrom_arguments(cdrom_paths: &[&Path]) -> Vec<String> {
     controller_args.chain(drive_and_device_args).collect()
 }
 
+fn wait_for_swtpm_socket(
+    swtpm_child: &mut Child,
+    swtpm_socket_path: &Path,
+) -> Result<(), ImageBuilderError> {
+    const MAX_ATTEMPTS: usize = 200;
+    const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+    let socket_ready = (0..MAX_ATTEMPTS).try_fold(false, |ready, _| {
+        if ready || std::fs::symlink_metadata(swtpm_socket_path).is_ok() {
+            Ok(true)
+        } else {
+            match swtpm_child.try_wait() {
+                Ok(Some(exit_status)) => Err(ImageBuilderError::SwtpmError {
+                    details: format!(
+                        "swtpm exited prematurely with status {exit_status} before creating socket '{}'",
+                        swtpm_socket_path.display()
+                    ),
+                }),
+                Ok(None) => {
+                    std::thread::sleep(POLL_INTERVAL);
+                    Ok(false)
+                }
+                Err(io_error) => Err(ImageBuilderError::SwtpmError {
+                    details: format!("Failed to poll swtpm child status: {io_error}"),
+                }),
+            }
+        }
+    })?;
+
+    socket_ready
+        .then_some(())
+        .ok_or_else(|| ImageBuilderError::SwtpmError {
+            details: format!(
+                "Timed out waiting for swtpm control socket '{}'",
+                swtpm_socket_path.display()
+            ),
+        })
+}
+
+fn sleep_slices_or_finished(slice_count: usize, qemu_finished: &AtomicBool) -> bool {
+    const SLICE: Duration = Duration::from_millis(20);
+    (0..slice_count).all(|_| {
+        if qemu_finished.load(Ordering::Acquire) {
+            false
+        } else {
+            std::thread::sleep(SLICE);
+            !qemu_finished.load(Ordering::Acquire)
+        }
+    })
+}
+
+fn send_initial_boot_keypresses(monitor_socket_path: &Path, qemu_finished: &AtomicBool) {
+    const CONNECT_POLL_ATTEMPTS: usize = 150;
+    const CONNECT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+    const INITIAL_WAIT_SLICES: usize = 50; // 1s
+    const KEYPRESS_COUNT: usize = 5;
+    const KEYPRESS_INTERVAL_SLICES: usize = 100; // 2s
+
+    let connected_stream = (0..CONNECT_POLL_ATTEMPTS).find_map(|_| {
+        if qemu_finished.load(Ordering::Acquire) {
+            None
+        } else {
+            match UnixStream::connect(monitor_socket_path) {
+                Ok(stream) => Some(stream),
+                Err(_) => {
+                    std::thread::sleep(CONNECT_POLL_INTERVAL);
+                    None
+                }
+            }
+        }
+    });
+
+    if let Some(mut stream) = connected_stream
+        && sleep_slices_or_finished(INITIAL_WAIT_SLICES, qemu_finished)
+    {
+        let sent_keypresses = (0..KEYPRESS_COUNT).try_fold(0usize, |sent, attempt| {
+            if qemu_finished.load(Ordering::Acquire) {
+                Err(sent)
+            } else {
+                match stream
+                    .write_all(b"sendkey ret\n")
+                    .and_then(|()| stream.flush())
+                {
+                    Ok(()) => {
+                        let next_sent = sent + 1;
+                        sleep_slices_or_finished(KEYPRESS_INTERVAL_SLICES, qemu_finished)
+                            .then_some(next_sent)
+                            .ok_or(next_sent)
+                    }
+                    Err(write_error) => {
+                        tracing::debug!(
+                            error = %write_error,
+                            attempt,
+                            "Failed to send UEFI boot keypress over QEMU monitor socket"
+                        );
+                        Err(sent)
+                    }
+                }
+            }
+        });
+        tracing::debug!(
+            sent_keypresses = sent_keypresses.unwrap_or_else(|sent| sent),
+            "Completed initial UEFI boot keypress sequence"
+        );
+    }
+}
+
 /// Orchestrates unattended installation of Windows golden master images using headless QEMU, swtpm, and OEMDRV media.
 #[derive(Debug, Clone)]
 pub struct ImageBuilder<'a> {
@@ -302,6 +412,7 @@ impl<'a> ImageBuilder<'a> {
         &self,
         swtpm_directory: &Path,
         swtpm_socket_path: &Path,
+        monitor_socket_path: &Path,
         qemu_arguments: &[String],
         serial_sink: &mut W,
     ) -> Result<(), ImageBuilderError> {
@@ -331,6 +442,8 @@ impl<'a> ImageBuilder<'a> {
 
         let qemu_execution_result =
             (|| -> Result<(std::process::ExitStatus, String), ImageBuilderError> {
+                wait_for_swtpm_socket(&mut swtpm_child, swtpm_socket_path)?;
+
                 let mut qemu_child = Command::new(&self.qemu_binary_path)
                     .args(qemu_arguments)
                     .stdin(Stdio::null())
@@ -347,6 +460,7 @@ impl<'a> ImageBuilder<'a> {
                     .take()
                     .ok_or(ImageBuilderError::QemuStreamUnavailable { stream: "stderr" })?;
 
+                let qemu_finished = AtomicBool::new(false);
                 let (serial_result, stderr_result) = std::thread::scope(|scope| {
                     let stderr_handle = scope.spawn(move || {
                         let mut captured = String::new();
@@ -358,9 +472,16 @@ impl<'a> ImageBuilder<'a> {
                             })
                     });
 
+                    let boot_keypress_handle = scope.spawn(|| {
+                        send_initial_boot_keypresses(monitor_socket_path, &qemu_finished);
+                    });
+
                     let stream_outcome =
                         stream_guest_serial(BufReader::new(stdout_pipe), serial_sink)
                             .map_err(ImageBuilderError::IoError);
+
+                    qemu_finished.store(true, Ordering::Release);
+                    drop(boot_keypress_handle.join());
 
                     let joined_stderr = match stderr_handle.join() {
                         Ok(read_outcome) => read_outcome,
@@ -563,6 +684,10 @@ impl<'a> ImageBuilder<'a> {
 
             let qemu_arguments: Vec<String> = [
                 "-enable-kvm",
+                "-machine",
+                "q35,smm=on",
+                "-global",
+                "driver=cfi.pflash01,property=secure,value=on",
                 "-cpu",
                 "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
                 "-smp",
@@ -578,7 +703,7 @@ impl<'a> ImageBuilder<'a> {
                 "-tpmdev",
                 "emulator,id=tpm0,chardev=chrtpm",
                 "-device",
-                "tpm-tis,tpmdev=tpm0",
+                "tpm-crb,tpmdev=tpm0",
                 "-drive",
                 &build_drive_argument,
             ]
@@ -622,6 +747,7 @@ impl<'a> ImageBuilder<'a> {
                 self.execute_qemu_with_swtpm(
                     &swtpm_directory,
                     &swtpm_socket_path,
+                    &monitor_socket_path,
                     &qemu_arguments,
                     serial_sink,
                 )?;

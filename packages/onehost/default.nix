@@ -1,5 +1,6 @@
 {
   mkFlakeModule,
+  flake,
   nixpkgs,
   ...
 }:
@@ -7,6 +8,7 @@ let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
+  uupConverter = flake.packages.${system}.uup-converter;
 in
 mkFlakeModule { } (
   pkgs.rustPlatform.buildRustPackage {
@@ -38,18 +40,8 @@ mkFlakeModule { } (
             pkgs.qemu_kvm
             pkgs.swtpm
             pkgs.aria2
-            pkgs.wimlib
-            pkgs.cabextract
-            pkgs.chntpw
-            pkgs.cdrkit
             pkgs.curl
-            pkgs.unzip
-            pkgs.bash
-            pkgs.coreutils
-            pkgs.gnused
-            pkgs.gnugrep
-            pkgs.gawk
-            pkgs.findutils
+            uupConverter
           ]
         }
     '';

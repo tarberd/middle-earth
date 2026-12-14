@@ -53,7 +53,20 @@ impl BuilderTestFixture {
         let swtpm_script_path = base_path.join("fake-swtpm.sh");
         let qemu_script_path = base_path.join("fake-qemu.sh");
 
-        let swtpm_content = "#!/bin/sh\nexec sleep 60\n";
+        let swtpm_content = r#"#!/bin/sh
+CTRL=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ctrl) CTRL="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+SOCK_PATH="${CTRL#*path=}"
+if [ -n "$SOCK_PATH" ]; then
+  : > "$SOCK_PATH"
+fi
+exec sleep 60
+"#;
         std::fs::write(&swtpm_script_path, swtpm_content).expect("write fake swtpm script");
 
         let qemu_content = "#!/bin/sh\nexit 0\n";
@@ -675,9 +688,24 @@ exit 0
 
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
 
-    // 1. Verify QEMU received distinct CD-ROM drives with Windows ISO, OEMDRV, then alphabetically sorted extra ISOs
+    // 1. Verify QEMU received Q35 SMM Secure Boot + TPM-CRB + distinct CD-ROM drives
     let captured_args =
         std::fs::read_to_string(&captured_args_path).expect("read captured qemu args");
+    assert!(
+        captured_args.lines().any(|line| line == "q35,smm=on"),
+        "expected Q35 SMM machine flag, got: {captured_args}"
+    );
+    assert!(
+        captured_args
+            .lines()
+            .any(|line| line == "driver=cfi.pflash01,property=secure,value=on"),
+        "expected OVMF secure pflash flag, got: {captured_args}"
+    );
+    assert!(
+        captured_args.lines().any(|line| line == "tpm-crb,tpmdev=tpm0"),
+        "expected tpm-crb device flag, got: {captured_args}"
+    );
+
     let cdrom_lines: Vec<&str> = captured_args
         .lines()
         .filter(|line| line.contains("media=cdrom") && line.contains("readonly=on"))
@@ -742,4 +770,40 @@ fn test_builder_missing_extra_iso_fails_fast() {
         ImageBuilderError::ExtraIsoNotFound { ref key, ref path }
             if key == "virtio" && *path == missing_iso
     ));
+}
+
+#[test]
+fn test_builder_premature_swtpm_exit_aborts_before_qemu_and_cleans_up() {
+    let fixture = BuilderTestFixture::new();
+    let storage = QemuImgStorage::new();
+
+    let crashing_swtpm = fixture.scratch_directory.join("crashing-swtpm.sh");
+    std::fs::write(&crashing_swtpm, "#!/bin/sh\nexit 7\n").expect("write crashing swtpm");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&crashing_swtpm, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod crashing swtpm");
+    }
+
+    let builder = fixture
+        .builder(&storage)
+        .with_swtpm_binary(&crashing_swtpm)
+        .with_qemu_binary(fixture.scratch_directory.join("must-not-run-qemu"));
+    let options = ImageBuildOptions {
+        scratch_dir: Some(fixture.scratch_directory.clone()),
+        ..Default::default()
+    };
+
+    let error = builder
+        .build_image(&fixture.manifest, &fixture.image_tag, &options)
+        .expect_err("premature swtpm exit must fail fast before spawning qemu");
+
+    assert!(matches!(
+        error,
+        ImageBuilderError::SwtpmError { ref details }
+            if details.contains("exited prematurely")
+    ));
+    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.scratch_disk_path().exists());
 }

@@ -1,11 +1,12 @@
-use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 use thiserror::Error;
 
+use crate::image::builder::sanitize_guest_serial_line;
 use crate::image::tag::{ContentAddressedImageResolver, ImageTagSpecification};
 use crate::storage::{QemuImgStorage, StorageError};
 
@@ -19,30 +20,39 @@ pub enum UupFetchOutcome {
 /// Enumerates errors that can occur while fetching and converting a Microsoft UUP release into an ISO.
 #[derive(Debug, Error)]
 pub enum UupFetchError {
-    #[error("Failed to download UUP dump package from '{url}' (exit code {exit_code:?}): {stderr}")]
-    DownloadFailed {
+    #[error("Failed to fetch UUP aria2 manifest from '{url}' (exit code {exit_code:?}): {stderr}")]
+    ManifestFetchFailed {
         url: String,
         exit_code: Option<i32>,
         stderr: String,
     },
 
-    #[error("Failed to unpack UUP dump converter archive (exit code {exit_code:?}): {stderr}")]
-    UnpackFailed {
+    #[error("UUP dump reported an upstream error for '{url}': {reason}")]
+    UpstreamUupError { url: String, reason: String },
+
+    #[error("UUP aria2 manifest from '{url}' was empty")]
+    EmptyAria2Manifest { url: String },
+
+    #[error("UUP package download via aria2c failed (exit code {exit_code:?}): {stderr}")]
+    Aria2DownloadFailed {
         exit_code: Option<i32>,
         stderr: String,
     },
 
-    #[error("UUP dump archive unpacked into '{scratch_dir}' did not contain uup_download_linux.sh")]
-    MissingConverterScript { scratch_dir: PathBuf },
-
-    #[error("Failed to construct toolchain PATH including '{directory}': {details}")]
-    InvalidToolchainPath { directory: PathBuf, details: String },
-
-    #[error("UUP download and ISO conversion failed (exit code {exit_code:?}): {stderr}")]
+    #[error("UUP ISO conversion via uup-converter failed (exit code {exit_code:?}): {stderr}")]
     ConversionFailed {
         exit_code: Option<i32>,
         stderr: String,
     },
+
+    #[error("Child process '{program}' did not expose piped {stream} stream")]
+    ProcessStreamUnavailable {
+        program: String,
+        stream: &'static str,
+    },
+
+    #[error("Failed to stream output from '{program}': {details}")]
+    ProcessStreamReadFailed { program: String, details: String },
 
     #[error("UUP converter succeeded in '{scratch_dir}' but no non-empty ISO file was produced")]
     GeneratedIsoNotFound { scratch_dir: PathBuf },
@@ -64,12 +74,22 @@ pub fn is_non_empty_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Pure URL constructor for retrieving a UUP dump Linux converter package for a Release Tuple.
-pub fn build_uup_download_url(image_tag: &ImageTagSpecification) -> String {
+/// Pure URL constructor for retrieving a UUP dump `aria2` download manifest for a Release Tuple.
+pub fn build_uup_aria2_script_url(image_tag: &ImageTagSpecification) -> String {
     format!(
-        "https://uupdump.net/get.php?id={}&pack={}&edition={}",
+        "https://uupdump.net/get.php?id={}&pack={}&edition={}&aria2=2",
         image_tag.uup_id, image_tag.language, image_tag.edition
     )
+}
+
+/// Pure parser inspecting a downloaded `aria2` manifest for `#UUPDUMP_ERROR:` directives.
+pub fn detect_uupdump_error(aria2_manifest: &str) -> Option<String> {
+    aria2_manifest.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("#UUPDUMP_ERROR:")
+            .map(|reason| reason.trim().to_string())
+            .filter(|reason| !reason.is_empty())
+    })
 }
 
 /// Verifies that a file contains a valid ISO 9660 (`CD001`) or UDF (`BEA01`) volume descriptor
@@ -102,26 +122,24 @@ pub fn verify_iso_signature(iso_path: &Path) -> Result<(), UupFetchError> {
         })
 }
 
-/// Internalized UUP dump fetcher and ISO converter orchestrating `curl`, `unzip`, `aria2`, `wimlib`, and `cabextract`.
+/// Internalized UUP dump fetcher orchestrating `curl`, `aria2c`, and the pinned `uup-converter` package.
 #[derive(Debug, Clone)]
 pub struct UupIsoFetcher<'a> {
     pub storage: &'a QemuImgStorage,
     pub curl_binary_path: PathBuf,
-    pub unzip_binary_path: PathBuf,
-    pub bash_binary_path: PathBuf,
-    pub toolchain_bin_dir: Option<PathBuf>,
+    pub aria2c_binary_path: PathBuf,
+    pub converter_binary_path: PathBuf,
     pub scratch_parent_dir: Option<PathBuf>,
 }
 
 impl<'a> UupIsoFetcher<'a> {
-    /// Creates a new `UupIsoFetcher` using default system/Nix-wrapped toolchain binaries on `PATH`.
+    /// Creates a new `UupIsoFetcher` using default Nix-wrapped binaries on `PATH`.
     pub fn new(storage: &'a QemuImgStorage) -> Self {
         Self {
             storage,
             curl_binary_path: PathBuf::from("curl"),
-            unzip_binary_path: PathBuf::from("unzip"),
-            bash_binary_path: PathBuf::from("bash"),
-            toolchain_bin_dir: None,
+            aria2c_binary_path: PathBuf::from("aria2c"),
+            converter_binary_path: PathBuf::from("uup-converter"),
             scratch_parent_dir: None,
         }
     }
@@ -134,26 +152,18 @@ impl<'a> UupIsoFetcher<'a> {
         }
     }
 
-    /// Functional builder: configures a custom `unzip` binary path.
-    pub fn with_unzip_binary(self, binary: impl Into<PathBuf>) -> Self {
+    /// Functional builder: configures a custom `aria2c` binary path.
+    pub fn with_aria2c_binary(self, binary: impl Into<PathBuf>) -> Self {
         Self {
-            unzip_binary_path: binary.into(),
+            aria2c_binary_path: binary.into(),
             ..self
         }
     }
 
-    /// Functional builder: configures a custom `bash` binary path.
-    pub fn with_bash_binary(self, binary: impl Into<PathBuf>) -> Self {
+    /// Functional builder: configures a custom `uup-converter` binary path.
+    pub fn with_converter_binary(self, binary: impl Into<PathBuf>) -> Self {
         Self {
-            bash_binary_path: binary.into(),
-            ..self
-        }
-    }
-
-    /// Functional builder: prepends a directory to `PATH` when invoking the UUP converter script.
-    pub fn with_toolchain_bin_dir(self, directory: impl Into<PathBuf>) -> Self {
-        Self {
-            toolchain_bin_dir: Some(directory.into()),
+            converter_binary_path: binary.into(),
             ..self
         }
     }
@@ -166,30 +176,47 @@ impl<'a> UupIsoFetcher<'a> {
         }
     }
 
-    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, fetching and converting
-    /// official Microsoft UUP packages into a verified, atomically staged ISO when missing.
+    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, streaming live `[uup]`
+    /// progress to stderr when fetching and converting missing release media.
     pub fn ensure_iso(
         &self,
         depot_iso_dir: &Path,
         image_tag: &ImageTagSpecification,
     ) -> Result<UupFetchOutcome, UupFetchError> {
+        let mut stderr_sink = io::stderr();
+        self.ensure_iso_with_progress_sink(depot_iso_dir, image_tag, &mut stderr_sink)
+    }
+
+    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, streaming sanitized
+    /// `[uup]` progress lines to `progress_sink`.
+    pub fn ensure_iso_with_progress_sink<W: Write + Send>(
+        &self,
+        depot_iso_dir: &Path,
+        image_tag: &ImageTagSpecification,
+        progress_sink: &mut W,
+    ) -> Result<UupFetchOutcome, UupFetchError> {
         let final_iso_path =
             ContentAddressedImageResolver::resolve_depot_iso_path(depot_iso_dir, image_tag);
 
         if is_non_empty_file(&final_iso_path) {
+            tracing::info!(
+                path = %final_iso_path.display(),
+                "Windows installation ISO already cached in depot"
+            );
             Ok(UupFetchOutcome::AlreadyExists {
                 iso_path: final_iso_path,
             })
         } else {
-            self.fetch_and_promote_iso(depot_iso_dir, image_tag, final_iso_path)
+            self.fetch_and_promote_iso(depot_iso_dir, image_tag, final_iso_path, progress_sink)
         }
     }
 
-    fn fetch_and_promote_iso(
+    fn fetch_and_promote_iso<W: Write + Send>(
         &self,
         depot_iso_dir: &Path,
         image_tag: &ImageTagSpecification,
         final_iso_path: PathBuf,
+        progress_sink: &mut W,
     ) -> Result<UupFetchOutcome, UupFetchError> {
         let scratch_workspace = match self.scratch_parent_dir {
             Some(ref parent_dir) => {
@@ -201,71 +228,94 @@ impl<'a> UupIsoFetcher<'a> {
             None => tempfile::Builder::new().prefix("onehost-uup-").tempdir()?,
         };
         let scratch_path = scratch_workspace.path();
-        let uup_zip_path = scratch_path.join("uup.zip");
-        let download_url = build_uup_download_url(image_tag);
+        let aria2_script_path = scratch_path.join("aria2_script.txt");
+        let aria2_url = build_uup_aria2_script_url(image_tag);
 
-        // 1. Download UUP dump converter package via HTTP POST (required by uupdump.net/get.php)
+        // 1. Fetch UUP aria2 download manifest via curl
+        tracing::info!(
+            tag = %image_tag,
+            url = %aria2_url,
+            "Fetching UUP aria2 package manifest"
+        );
         let curl_output = Command::new(&self.curl_binary_path)
-            .args([
-                "-sSfL",
-                "-X",
-                "POST",
-                "-d",
-                "autodl=2&updates=1&cleanup=1&netfx=1&esd=0",
-                &download_url,
-                "-o",
-            ])
-            .arg(&uup_zip_path)
+            .args(["-sSfL", &aria2_url, "-o"])
+            .arg(&aria2_script_path)
             .output()?;
 
         (curl_output.status.success())
             .then_some(())
-            .ok_or_else(|| UupFetchError::DownloadFailed {
-                url: download_url,
+            .ok_or_else(|| UupFetchError::ManifestFetchFailed {
+                url: aria2_url.clone(),
                 exit_code: curl_output.status.code(),
                 stderr: String::from_utf8_lossy(&curl_output.stderr).to_string(),
             })?;
 
-        // 2. Unpack converter archive into isolated scratch workspace
-        let unzip_output = Command::new(&self.unzip_binary_path)
-            .args(["-q", "-o"])
-            .arg(&uup_zip_path)
-            .arg("-d")
-            .arg(scratch_path)
-            .output()?;
-
-        (unzip_output.status.success())
-            .then_some(())
-            .ok_or_else(|| UupFetchError::UnpackFailed {
-                exit_code: unzip_output.status.code(),
-                stderr: String::from_utf8_lossy(&unzip_output.stderr).to_string(),
-            })?;
-
-        // 3. Execute converter script (aria2c + cabextract + wimlib-imagex + ISO mastering)
-        let converter_script_path = scratch_path.join("uup_download_linux.sh");
-        converter_script_path
-            .is_file()
-            .then_some(())
-            .ok_or_else(|| UupFetchError::MissingConverterScript {
-                scratch_dir: scratch_path.to_path_buf(),
-            })?;
-
-        let mut converter_command = Command::new(&self.bash_binary_path);
-        converter_command
-            .arg(&converter_script_path)
-            .current_dir(scratch_path);
-        if let Some(ref extra_bin_dir) = self.toolchain_bin_dir {
-            let effective_path = build_prepended_path(extra_bin_dir)?;
-            converter_command.env("PATH", effective_path);
+        let aria2_manifest_contents = fs::read_to_string(&aria2_script_path)?;
+        if let Some(reason) = detect_uupdump_error(&aria2_manifest_contents) {
+            return Err(UupFetchError::UpstreamUupError {
+                url: aria2_url,
+                reason,
+            });
         }
+        (!aria2_manifest_contents.trim().is_empty())
+            .then_some(())
+            .ok_or(UupFetchError::EmptyAria2Manifest { url: aria2_url })?;
 
-        let conversion_output = converter_command.output()?;
+        // 2. Download Microsoft UUP packages via aria2c with live progress streaming
+        tracing::info!(
+            tag = %image_tag,
+            "Downloading Microsoft UUP packages via aria2c"
+        );
+        let mut aria2_command = Command::new(&self.aria2c_binary_path);
+        aria2_command
+            .args([
+                "--no-conf",
+                "--console-log-level=notice",
+                "--summary-interval=15",
+                "--log-level=info",
+                "--log=aria2_download.log",
+                "-x16",
+                "-s16",
+                "-j5",
+                "-c",
+                "-R",
+                "-d",
+                "UUPs",
+                "-i",
+            ])
+            .arg(&aria2_script_path)
+            .current_dir(scratch_path);
 
-        (conversion_output.status.success())
+        let (aria2_status, aria2_stderr) =
+            run_streaming_command(&mut aria2_command, "aria2c", "[uup]", progress_sink)?;
+        (aria2_status.success())
+            .then_some(())
+            .ok_or_else(|| UupFetchError::Aria2DownloadFailed {
+                exit_code: aria2_status.code(),
+                stderr: aria2_stderr,
+            })?;
+
+        // 3. Convert downloaded UUP packages into a bootable ISO via pinned uup-converter
+        tracing::info!(
+            tag = %image_tag,
+            "Converting UUP packages into Windows installation ISO via uup-converter"
+        );
+        let mut converter_command = Command::new(&self.converter_binary_path);
+        converter_command
+            .args(["wim", "UUPs", "0"])
+            .current_dir(scratch_path);
+
+        let (converter_status, converter_stderr) = run_streaming_command(
+            &mut converter_command,
+            "uup-converter",
+            "[uup]",
+            progress_sink,
+        )?;
+        (converter_status.success())
             .then_some(())
             .ok_or_else(|| UupFetchError::ConversionFailed {
-                exit_code: conversion_output.status.code(),
-                stderr: String::from_utf8_lossy(&conversion_output.stderr).to_string(),
+                exit_code: converter_status.code(),
+                stderr: converter_stderr,
             })?;
 
         // 4. Locate and verify generated ISO inside scratch workspace
@@ -277,6 +327,10 @@ impl<'a> UupIsoFetcher<'a> {
         verify_iso_signature(&generated_iso_path)?;
 
         // 5. Atomic .tmp staging and promotion into depot_iso_dir
+        tracing::info!(
+            destination = %final_iso_path.display(),
+            "Verifying and promoting Windows installation ISO to depot cache"
+        );
         fs::create_dir_all(depot_iso_dir)?;
         let iso_filename = ContentAddressedImageResolver::resolve_iso_filename(image_tag);
         let staging_tmp_path = depot_iso_dir.join(format!("{iso_filename}.tmp"));
@@ -294,20 +348,117 @@ impl<'a> UupIsoFetcher<'a> {
             drop(self.storage.delete_image(&staging_tmp_path));
         })?;
 
+        tracing::info!(
+            path = %final_iso_path.display(),
+            "Windows installation ISO cached in depot"
+        );
+
         Ok(UupFetchOutcome::Fetched {
             iso_path: final_iso_path,
         })
     }
 }
 
-fn build_prepended_path(extra_bin_dir: &Path) -> Result<OsString, UupFetchError> {
-    let existing = std::env::var_os("PATH").unwrap_or_default();
-    let paths: Vec<PathBuf> = std::iter::once(extra_bin_dir.to_path_buf())
-        .chain(std::env::split_paths(&existing))
-        .collect();
-    std::env::join_paths(paths).map_err(|join_error| UupFetchError::InvalidToolchainPath {
-        directory: extra_bin_dir.to_path_buf(),
-        details: join_error.to_string(),
+fn run_streaming_command<W: Write + Send>(
+    command: &mut Command,
+    program_label: &str,
+    line_prefix: &str,
+    progress_sink: &mut W,
+) -> Result<(std::process::ExitStatus, String), UupFetchError> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| UupFetchError::ProcessStreamUnavailable {
+            program: program_label.to_string(),
+            stream: "stdout",
+        })?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| UupFetchError::ProcessStreamUnavailable {
+            program: program_label.to_string(),
+            stream: "stderr",
+        })?;
+
+    let shared_sink = Mutex::new(progress_sink);
+    let (stdout_result, stderr_result) = std::thread::scope(|scope| {
+        let stderr_handle = scope.spawn(|| {
+            stream_prefixed_lines(BufReader::new(stderr_pipe), line_prefix, &shared_sink).map_err(
+                |io_error| UupFetchError::ProcessStreamReadFailed {
+                    program: program_label.to_string(),
+                    details: io_error.to_string(),
+                },
+            )
+        });
+
+        let stdout_outcome =
+            stream_prefixed_lines(BufReader::new(stdout_pipe), line_prefix, &shared_sink).map_err(
+                |io_error| UupFetchError::ProcessStreamReadFailed {
+                    program: program_label.to_string(),
+                    details: io_error.to_string(),
+                },
+            );
+
+        let joined_stderr = match stderr_handle.join() {
+            Ok(outcome) => outcome,
+            Err(_) => Err(UupFetchError::ProcessStreamReadFailed {
+                program: program_label.to_string(),
+                details: "stderr reader thread terminated unexpectedly".to_string(),
+            }),
+        };
+
+        (stdout_outcome, joined_stderr)
+    });
+
+    let exit_status = child.wait()?;
+    let captured_stdout = stdout_result?;
+    let captured_stderr = stderr_result?;
+    let diagnostic_output = if captured_stderr.is_empty() {
+        captured_stdout
+    } else {
+        captured_stderr
+    };
+    Ok((exit_status, diagnostic_output))
+}
+
+fn stream_prefixed_lines<R: BufRead, W: Write>(
+    mut reader: R,
+    line_prefix: &str,
+    shared_sink: &Mutex<&mut W>,
+) -> io::Result<String> {
+    std::iter::repeat_with(|| {
+        let mut raw_bytes = Vec::new();
+        reader
+            .read_until(b'\n', &mut raw_bytes)
+            .map(|bytes_read| (bytes_read > 0).then_some(raw_bytes))
+    })
+    .take_while(|entry| !matches!(entry, Ok(None)))
+    .try_fold(String::new(), |mut captured, entry| match entry {
+        Ok(Some(raw_bytes)) => {
+            let decoded = String::from_utf8_lossy(&raw_bytes);
+            let trimmed = decoded.trim_end_matches('\n');
+            let sanitized = sanitize_guest_serial_line(trimmed);
+            if !sanitized.is_empty() {
+                if !captured.is_empty() {
+                    captured.push('\n');
+                }
+                captured.push_str(&sanitized);
+                let mut sink_guard = shared_sink.lock().map_err(|_| {
+                    io::Error::other("progress sink mutex poisoned during streaming")
+                })?;
+                writeln!(sink_guard, "{line_prefix} {sanitized}")?;
+                sink_guard.flush()?;
+            }
+            Ok(captured)
+        }
+        Ok(None) => Ok(captured),
+        Err(io_error) => Err(io_error),
     })
 }
 

@@ -7,6 +7,7 @@
 mkFlakeModule {
   private = [
     ./onehost
+    ./uup-converter
     ./virtio-win
   ];
 } {
@@ -15,6 +16,7 @@ mkFlakeModule {
     default = flake.gameservers.terraformConfiguration;
     onehost = self.onehost;
     onehost-manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
+    uup-converter = self.uup-converter;
     virtio-win = self.virtio-win;
   };
 }

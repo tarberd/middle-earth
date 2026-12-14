@@ -59,9 +59,9 @@ A fully autonomous, declarative reconciliation engine within `onehost` that mana
 ### 3. Autonomous Base Image Build Pipeline
 - `onehost apply` pre-flight checks whether the resolved base image path exists in the depot store.
 - If absent, it verifies whether `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists.
-- If the ISO is missing, `onehost` executes its internalized UUP dump fetcher toolchain (using packaged `aria2`, `wimlib`, and `cabextract` dependencies), downloading and converting the packages in an isolated scratch directory with atomic `.tmp` staging.
-- Headless QEMU is launched with the Windows ISO, OEMDRV ISO, and all `extra_isos` attached as read-only CD-ROM drives.
-- Guest serial (`COM1`) output is piped, sanitized of terminal reset sequences, and formatted to stderr with a `[guest-serial]` tag.
+- If the ISO is missing, `onehost` fetches the release's `aria2` file manifest from `uupdump.net/get.php?id=<uup_id>&pack=<language>&edition=<edition>&aria2=2` (aborting on `#UUPDUMP_ERROR:`), downloads the UUP payload with `aria2c`, and invokes the pinned Nix-packaged `uup-converter` binary (`packages/uup-converter`, encapsulating `convert.sh`, `convert_ve_plugin`, `wimlib`, `cabextract`, `chntpw`, `cdrkit`, and `which`) in an isolated scratch directory. Both `aria2c` and `uup-converter` stream ANSI-sanitized `[uup]` progress lines live to stderr. The resulting ISO undergoes ISO 9660/UDF signature verification (`CD001`/`BEA01`) and atomic `.tmp` staging before promotion.
+- Headless QEMU is launched on a Q35/SMM machine (`-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on`) with `swtpm` (waited until `swtpm-sock` is ready and attached via `tpm-crb`), the Windows ISO, OEMDRV ISO, and all `extra_isos` attached as read-only AHCI CD-ROM drives. During early boot, `onehost` sends `sendkey ret` over the QEMU monitor socket so OVMF passes the UEFI CD-ROM `"Press any key to boot from CD or DVD..."` prompt automatically.
+- Guest serial (`COM1`) output is piped, sanitized of terminal reset sequences, and formatted to stderr with a `[guest-serial]` tag. Lifecycle phases in `apply` also emit `tracing::info!` progress updates.
 - Once Sysprep completes and QEMU powers off, the scratch disk is compressed, verified for integrity, and atomically promoted to the depot store with `0444` permissions.
 
 ### 4. Hypervisor Quiescence & Execution Invariant
