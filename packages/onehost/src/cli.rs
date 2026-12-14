@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use crate::backup::{
     BackupEngine, BackupError, BackupOptions, RestoreEngine, RestoreError, RestoreOptions,
+    generate_utc_backup_dir_name,
 };
 use crate::config::loader::{ManifestLoadError, ManifestLoader};
 use crate::config::model::OnehostManifest;
@@ -730,10 +731,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                         .map(|item| item.storage.depot_backup_dir.clone())
                         .unwrap_or_else(|| PathBuf::from("/data/depot/backups"));
 
-                    let timestamp = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|duration| duration.as_secs().to_string())
-                        .unwrap_or_else(|_| "backup".to_string());
+                    let timestamp = generate_utc_backup_dir_name();
 
                     base_depot_backups.join(&args.instance).join(timestamp)
                 }

@@ -4,7 +4,10 @@ use tempfile::tempdir;
 use onehost::backup::model::{
     BackupConsistencyLevel, BackupManifest, BackupOptions, DiskBackupEntry, RestoreOptions,
 };
-use onehost::backup::{BackupEngine, BackupError, RestoreEngine, RestoreError};
+use onehost::backup::{
+    BackupEngine, BackupError, RestoreEngine, RestoreError,
+    format_epoch_seconds_to_backup_dir_name,
+};
 use onehost::config::model::InstanceUuid;
 use onehost::hypervisor::traits::{DomainInfo, DomainState};
 use onehost::storage::qemu_img::QemuImgStorage;
@@ -974,5 +977,17 @@ fn test_restore_engine_empty_disks_validation() {
     assert!(
         matches!(restore_result, Err(RestoreError::EmptyDisks { .. })),
         "Restore must fail when manifest has no disk entries"
+    );
+}
+
+#[test]
+fn test_format_epoch_seconds_to_backup_dir_name_produces_sortable_utc_timestamp() {
+    assert_eq!(
+        format_epoch_seconds_to_backup_dir_name(0),
+        "1970-01-01T00-00-00Z"
+    );
+    assert_eq!(
+        format_epoch_seconds_to_backup_dir_name(1_797_283_731),
+        "2026-12-14T21-28-51Z"
     );
 }

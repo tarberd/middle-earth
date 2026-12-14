@@ -19,10 +19,21 @@ let
     runtimeInputs = [
       cfg.package
       pkgs.coreutils
+      pkgs.findutils
       pkgs.jq
     ];
     text = ''
       MANIFEST=${lib.escapeShellArg (toString cfg.manifest)}
+      ${
+        if cfg.targetDir == null then
+          ''
+            BACKUP_ROOT="$(jq -r '.storage.depot_backup_dir' "$MANIFEST")"
+          ''
+        else
+          ''
+            BACKUP_ROOT=${lib.escapeShellArg (toString cfg.targetDir)}
+          ''
+      }
       ${
         if cfg.instances == [ ] then
           ''
@@ -38,6 +49,31 @@ let
         echo "No onehost instances declared to back up."
         exit 0
       fi
+      ${lib.optionalString (cfg.keepLast != null) ''
+      prune_old_backups() {
+        local INSTANCE_DIR="$1"
+        local KEEP="$2"
+        [ -d "$INSTANCE_DIR" ] || return 0
+
+        local BACKUPS=()
+        mapfile -t BACKUPS < <(
+          find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%T@ %h\n' \
+            | sort -rn \
+            | cut -d' ' -f2-
+        )
+
+        local TOTAL="''${#BACKUPS[@]}"
+        if [ "$TOTAL" -le "$KEEP" ]; then
+          return 0
+        fi
+
+        local IDX
+        for ((IDX = KEEP; IDX < TOTAL; IDX++)); do
+          echo "--> Pruning old backup: ''${BACKUPS[$IDX]}"
+          rm -rf -- "''${BACKUPS[$IDX]}"
+        done
+      }
+      ''}
 
       STATUS=0
       for INSTANCE in "''${INSTANCES[@]}"; do
@@ -45,15 +81,23 @@ let
         ${
           if cfg.targetDir == null then
             ''
-              if ! onehost backup "$INSTANCE" --manifest "$MANIFEST" ${extraFlagsStr}; then
+              if onehost backup "$INSTANCE" --manifest "$MANIFEST" ${extraFlagsStr}; then
+                ${lib.optionalString (cfg.keepLast != null) ''
+                  prune_old_backups "$BACKUP_ROOT/$INSTANCE" ${toString cfg.keepLast}
+                ''}
+              else
                 echo "[ERROR] Backup failed for instance: $INSTANCE" >&2
                 STATUS=1
               fi
             ''
           else
             ''
-              TARGET_DIR=${lib.escapeShellArg (toString cfg.targetDir)}/"$INSTANCE"/"$(date -u +%s)"
-              if ! onehost backup "$INSTANCE" --manifest "$MANIFEST" --target-dir "$TARGET_DIR" ${extraFlagsStr}; then
+              TARGET_DIR="$BACKUP_ROOT/$INSTANCE/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+              if onehost backup "$INSTANCE" --manifest "$MANIFEST" --target-dir "$TARGET_DIR" ${extraFlagsStr}; then
+                ${lib.optionalString (cfg.keepLast != null) ''
+                  prune_old_backups "$BACKUP_ROOT/$INSTANCE" ${toString cfg.keepLast}
+                ''}
+              else
                 echo "[ERROR] Backup failed for instance: $INSTANCE" >&2
                 STATUS=1
               fi
@@ -108,6 +152,12 @@ in
       type = lib.types.bool;
       default = true;
       description = "Enable zlib compression on exported thin backup archives.";
+    };
+
+    keepLast = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = 3;
+      description = "Number of most recent local backup directories to retain per instance (null disables local pruning). Older backups are pruned only after a new backup succeeds.";
     };
 
     targetDir = lib.mkOption {

@@ -330,16 +330,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
     }
 }
 
-fn generate_utc_timestamp() -> String {
-    let now = std::time::SystemTime::now();
-    let epoch_seconds = now
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    format_epoch_seconds_to_iso8601(epoch_seconds)
-}
-
-fn format_epoch_seconds_to_iso8601(epoch_seconds: u64) -> String {
+fn decompose_epoch_seconds_utc(epoch_seconds: u64) -> (u64, u64, u64, u64, u64, u64) {
     let seconds_in_day = 86_400;
     let day_number = epoch_seconds / seconds_in_day;
     let seconds_remaining = epoch_seconds % seconds_in_day;
@@ -355,9 +346,37 @@ fn format_epoch_seconds_to_iso8601(epoch_seconds: u64) -> String {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let final_year = if m <= 2 { y + 1 } else { y };
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
 
-    format!("{final_year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+    (year, month, day, hour, minute, second)
+}
+
+fn current_epoch_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn generate_utc_timestamp() -> String {
+    format_epoch_seconds_to_iso8601(current_epoch_seconds())
+}
+
+fn format_epoch_seconds_to_iso8601(epoch_seconds: u64) -> String {
+    let (year, month, day, hour, minute, second) = decompose_epoch_seconds_utc(epoch_seconds);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Pure formatter producing a sortable, filesystem-safe UTC backup directory name
+/// (`YYYY-MM-DDTHH-MM-SSZ`).
+pub fn format_epoch_seconds_to_backup_dir_name(epoch_seconds: u64) -> String {
+    let (year, month, day, hour, minute, second) = decompose_epoch_seconds_utc(epoch_seconds);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}-{minute:02}-{second:02}Z")
+}
+
+/// Generates a sortable, filesystem-safe UTC backup directory name for the current wall clock.
+pub fn generate_utc_backup_dir_name() -> String {
+    format_epoch_seconds_to_backup_dir_name(current_epoch_seconds())
 }

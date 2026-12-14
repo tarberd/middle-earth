@@ -11,7 +11,9 @@ use crate::domain::element::DomainXmlParseError;
 use crate::hypervisor::traits::{DomainState, HypervisorError};
 use crate::storage::StorageError;
 
-pub use engine::BackupEngine;
+pub use engine::{
+    BackupEngine, format_epoch_seconds_to_backup_dir_name, generate_utc_backup_dir_name,
+};
 pub use guard::{ActiveSnapshotInfo, SnapshotCleanupGuard};
 pub use model::{
     BackupConsistencyLevel, BackupManifest, BackupOptions, DiskBackupEntry, RestoreOptions,
