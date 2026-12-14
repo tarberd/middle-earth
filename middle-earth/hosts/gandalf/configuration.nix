@@ -157,6 +157,7 @@ mkFlakeModule.withNixosModule { } (
     programs.firefox.enable = true;
     programs.sway.enable = true;
     programs.zsh.enable = true;
+    programs.steam.enable = true;
 
     nixpkgs.config.allowUnfree = true;
     environment.systemPackages = with pkgs; [
