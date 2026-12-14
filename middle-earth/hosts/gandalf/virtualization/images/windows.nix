@@ -141,19 +141,6 @@ let
               </RunSynchronousCommand>
             </RunSynchronous>
           </component>
-          <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            <DriverPaths>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="1">
-                <Path>F:\viostor\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="2">
-                <Path>F:\vioscsi\w11\amd64</Path>
-              </PathAndCredentials>
-              <PathAndCredentials wcm:action="add" wcm:keyValue="3">
-                <Path>F:\NetKVM\w11\amd64</Path>
-              </PathAndCredentials>
-            </DriverPaths>
-          </component>
           <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
             <SetupUILanguage>
               <UILanguage>${langTag}</UILanguage>
