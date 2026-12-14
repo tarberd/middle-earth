@@ -5,7 +5,7 @@
 mkFlakeModule { } {
   gollum = {
     image = {
-      uup_id = "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3";
+      uup_id = "6ca8c4f0-8237-44fb-bbf3-e932989ebd1f";
       edition = "professional";
       language = "en-us";
       flavor = "looking-glass-en";
@@ -21,7 +21,7 @@ mkFlakeModule { } {
 
   beruthiel = {
     image = {
-      uup_id = "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3";
+      uup_id = "6ca8c4f0-8237-44fb-bbf3-e932989ebd1f";
       edition = "professional";
       language = "ja-jp";
       flavor = "looking-glass-jp";
