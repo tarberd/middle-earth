@@ -163,9 +163,31 @@ mkFlakeModule.withNixosModule { } (
           ];
           masquerade = true;
         };
+        libvirt = {
+          short = "libvirt";
+          target = "ACCEPT";
+          interfaces = [ "virbr0" ];
+          services = [
+            "dhcp"
+            "dhcpv6"
+            "dns"
+            "ssh"
+            "tftp"
+            "samba"
+          ];
+          protocols = [
+            "icmp"
+            "ipv6-icmp"
+          ];
+          rules = [
+            {
+              "@priority" = 32767;
+              reject = { };
+            }
+          ];
+        };
         trusted = {
           interfaces = [
-            "virbr0"
             "wg0"
             "br-public-hosts"
             "incusbr0"
