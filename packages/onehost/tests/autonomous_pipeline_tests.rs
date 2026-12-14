@@ -29,13 +29,25 @@ const TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-e
 </domain>"#;
 
 fn write_executable_script(path: &Path, content: &str) {
-    std::fs::write(path, content).expect("write script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod executable");
-    }
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 0755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn sh to write executable script");
+
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(content.as_bytes())
+        .expect("write script body");
+
+    let status = child.wait().expect("wait for script writer");
+    assert!(status.success(), "failed to write executable script");
 }
 
 struct CleanDepotWorkspace {

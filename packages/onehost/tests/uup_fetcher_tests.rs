@@ -10,13 +10,25 @@ use onehost::image::uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher, build_u
 use onehost::storage::QemuImgStorage;
 
 fn write_executable_script(path: &Path, content: &str) {
-    std::fs::write(path, content).expect("write script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod executable");
-    }
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 0755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn sh to write executable script");
+
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(content.as_bytes())
+        .expect("write script body");
+
+    let status = child.wait().expect("wait for script writer");
+    assert!(status.success(), "failed to write executable script");
 }
 
 struct UupFetcherFixture {
@@ -238,14 +250,17 @@ fn test_uup_fetcher_download_failure_cleans_up_scratch_and_leaves_depot_clean() 
         .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
         .expect_err("download failure must error");
 
-    assert!(matches!(
-        error,
-        UupFetchError::DownloadFailed {
-            exit_code: Some(22),
-            ref stderr,
-            ..
-        } if stderr.contains("HTTP 503")
-    ));
+    assert!(
+        matches!(
+            error,
+            UupFetchError::DownloadFailed {
+                exit_code: Some(22),
+                ref stderr,
+                ..
+            } if stderr.contains("HTTP 503")
+        ),
+        "expected DownloadFailed with exit 22 and 'HTTP 503', got: {error:?}"
+    );
 
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
         .expect("read depot iso dir")
