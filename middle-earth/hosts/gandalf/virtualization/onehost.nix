@@ -12,6 +12,7 @@ let
   windows = flake.middle-earth.hosts.gandalf.virtualization.images.windows;
   instances = flake.middle-earth.hosts.gandalf.virtualization.instances;
   onehostPkg = flake.packages.x86_64-linux.onehost;
+  virtioWinIso = flake.packages.x86_64-linux.virtio-win;
 
   lookingGlassHostZip = pkgs.fetchurl {
     url = "https://looking-glass.io/artifact/B7/host";
@@ -55,7 +56,7 @@ let
         computerName = "WIN11-VM";
       };
       sysprep = windows.mkSysprepXml {
-        language = "ja-jp";
+        language = "en-us";
         computerName = "WIN11-VM";
       };
       extraFiles = {
@@ -318,15 +319,15 @@ let
     };
     flavors = lib.mapAttrs (_name: oemdrv: {
       oemdrv_path = "${oemdrv}";
-      hash = builtins.substring 0 8 (baseNameOf oemdrv);
+      extra_isos = {
+        virtio = "${virtioWinIso}";
+      };
     }) oemdrvFlavors;
     instances = lib.mapAttrs (name: cfg: {
       uuid = cfg.uuid;
       template_xml = "${templateXmls.${name}}";
       image = cfg.image;
       pool = cfg.pool;
-      autostart = cfg.autostart;
-      lifecycle = cfg.lifecycle;
     }) instances;
   };
 
@@ -392,6 +393,5 @@ mkFlakeModule { } {
     restore = makeOnehostApp "onehost-restore" "restore";
     status = makeOnehostApp "onehost-status" "status";
     buildImage = makeOnehostApp "onehost-build-image" "image build";
-    buildIso = windows.buildIsoApp;
   };
 }

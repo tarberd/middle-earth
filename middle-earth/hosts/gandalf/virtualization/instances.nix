@@ -4,7 +4,12 @@
 }:
 mkFlakeModule { } {
   gollum = {
-    image = "win11/26300.9457.pro.en-us/looking-glass-en";
+    image = {
+      uup_id = "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3";
+      edition = "professional";
+      language = "en-us";
+      flavor = "looking-glass-en";
+    };
     uuid = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
     mac = "52:54:00:11:00:01";
     kvmfrDev = "/dev/kvmfr0";
@@ -12,15 +17,15 @@ mkFlakeModule { } {
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
     pool = "onehost";
-    autostart = false;
-    lifecycle = {
-      on_image_change = "recreate";
-      prevent_destroy = false;
-    };
   };
 
   beruthiel = {
-    image = "win11/26300.9457.pro.ja-jp/looking-glass-jp";
+    image = {
+      uup_id = "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3";
+      edition = "professional";
+      language = "ja-jp";
+      flavor = "looking-glass-jp";
+    };
     uuid = "b2c81f24-4b38-4c7f-a0c7-cae44c33b063";
     mac = "52:54:00:11:00:02";
     kvmfrDev = "/dev/kvmfr1";
@@ -28,10 +33,5 @@ mkFlakeModule { } {
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
     pool = "onehost";
-    autostart = false;
-    lifecycle = {
-      on_image_change = "recreate";
-      prevent_destroy = false;
-    };
   };
 }

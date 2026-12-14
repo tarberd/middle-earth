@@ -1,15 +1,12 @@
 {
   mkFlakeModule,
   nixpkgs,
-  super,
   ...
 }:
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
-
-  windowsVersions = super."windows-versions";
 
   normalizeLang =
     lang:
@@ -139,13 +136,31 @@ let
           <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
             <DriverPaths>
               <PathAndCredentials wcm:action="add" wcm:keyValue="1">
-                <Path>E:\viostor\w11\amd64</Path>
+                <Path>D:\viostor\w11\amd64</Path>
               </PathAndCredentials>
               <PathAndCredentials wcm:action="add" wcm:keyValue="2">
-                <Path>E:\vioscsi\w11\amd64</Path>
+                <Path>D:\vioscsi\w11\amd64</Path>
               </PathAndCredentials>
               <PathAndCredentials wcm:action="add" wcm:keyValue="3">
+                <Path>D:\NetKVM\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="4">
+                <Path>E:\viostor\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="5">
+                <Path>E:\vioscsi\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="6">
                 <Path>E:\NetKVM\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="7">
+                <Path>F:\viostor\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="8">
+                <Path>F:\vioscsi\w11\amd64</Path>
+              </PathAndCredentials>
+              <PathAndCredentials wcm:action="add" wcm:keyValue="9">
+                <Path>F:\NetKVM\w11\amd64</Path>
               </PathAndCredentials>
             </DriverPaths>
           </component>
@@ -359,105 +374,6 @@ let
     Start-Sleep -Seconds 5
     Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
   '';
-
-  uupEnv = pkgs.buildFHSEnv {
-    name = "uup-env";
-    targetPkgs = pkgs: [
-      pkgs.bash
-      pkgs.coreutils
-      pkgs.gnused
-      pkgs.gnugrep
-      pkgs.gawk
-      pkgs.findutils
-      pkgs.diffutils
-      pkgs.which
-      pkgs.aria2
-      pkgs.cabextract
-      pkgs.wimlib
-      pkgs.chntpw
-      pkgs.cdrkit
-      pkgs.curl
-      pkgs.jq
-      pkgs.unzip
-      pkgs.util-linux
-    ];
-    runScript = "bash";
-  };
-
-  buildIsoApp = pkgs.writeShellApplication {
-    name = "onehost-build-iso";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.curl
-      pkgs.unzip
-      pkgs.findutils
-      uupEnv
-    ];
-    text = ''
-      VERSION_KEY="''${1:-}"
-      if [ -z "$VERSION_KEY" ]; then
-        echo "Usage: onehost-build-iso <version-key>"
-        echo "Supported versions: ${builtins.concatStringsSep ", " (builtins.attrNames windowsVersions.versions)}"
-        exit 1
-      fi
-
-      case "$VERSION_KEY" in
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (verKey: verData: ''
-            "${verKey}")
-              UUP_ID="${verData.uupId}"
-              WIN_EDITION="${verData.edition}"
-              WIN_LANG="${verData.language}"
-              ;;
-          '') windowsVersions.versions
-        )}
-        *)
-          echo "ERROR: Unsupported Windows version '$VERSION_KEY'."
-          echo "Supported versions: ${builtins.concatStringsSep ", " (builtins.attrNames windowsVersions.versions)}"
-          exit 1
-          ;;
-      esac
-
-      DEPOT_ISO_DIR="/data/depot/virtualization/libvirt/iso"
-      OUTPUT_ISO="$DEPOT_ISO_DIR/win11-$VERSION_KEY.iso"
-
-      if [ -f "$OUTPUT_ISO" ] && [ -s "$OUTPUT_ISO" ]; then
-        echo "==> Windows 11 ISO already exists at $OUTPUT_ISO (skipping download)."
-        exit 0
-      fi
-
-      mkdir -p "$DEPOT_ISO_DIR"
-      BUILD_DIR="$(mktemp -d /tmp/win11-uup-XXXXXX)"
-      UUP_ZIP="$BUILD_DIR/uup.zip"
-
-      cleanup() {
-        rm -rf "$BUILD_DIR"
-      }
-      trap cleanup EXIT
-
-      echo "==> [1/3] Downloading UUP dump converter package for $VERSION_KEY (ID: $UUP_ID)..."
-      curl -sSfL "https://uupdump.net/get.php?id=''${UUP_ID}&pack=''${WIN_LANG}&edition=''${WIN_EDITION}&autodl=2" -o "$UUP_ZIP"
-      unzip -q -o "$UUP_ZIP" -d "$BUILD_DIR"
-
-      echo "==> [2/3] Building Windows 11 ISO inside isolated FHS environment..."
-      (
-        cd "$BUILD_DIR"
-        chmod +x ./uup_download_linux.sh
-        ${uupEnv}/bin/uup-env -c "./uup_download_linux.sh"
-      )
-
-      GENERATED_ISO="$(find "$BUILD_DIR" -maxdepth 2 -type f \( -name "*.ISO" -o -name "*.iso" \) | head -n 1)"
-      if [ -z "$GENERATED_ISO" ] || [ ! -s "$GENERATED_ISO" ]; then
-        echo "ERROR: Failed to generate Windows 11 ISO via UUP dump."
-        exit 1
-      fi
-
-      echo "==> [3/3] Archiving Windows 11 ISO to $OUTPUT_ISO..."
-      mv "$GENERATED_ISO" "$OUTPUT_ISO"
-      chmod 0644 "$OUTPUT_ISO"
-      echo "==> Successfully created Windows 11 ISO: $OUTPUT_ISO"
-    '';
-  };
 in
 mkFlakeModule { } {
   inherit
@@ -465,7 +381,5 @@ mkFlakeModule { } {
     mkSysprepXml
     provisionPs1
     errorHandlerCmd
-    uupEnv
-    buildIsoApp
     ;
 }

@@ -61,10 +61,6 @@ mkFlakeModule { } {
       type = "app";
       program = "${onehostApps.buildImage}/bin/onehost-build-image";
     };
-    onehost-build-iso = {
-      type = "app";
-      program = "${onehostApps.buildIso}/bin/onehost-build-iso";
-    };
     default = {
       type = "app";
       program = "${flake.gameservers.apply}/bin/apply";
