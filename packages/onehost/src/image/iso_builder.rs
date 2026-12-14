@@ -870,7 +870,6 @@ impl<'a> BaseIsoBuilder<'a> {
                 "none",
                 "-serial",
                 "stdio",
-                "-no-reboot",
             ]
             .into_iter()
             .map(ToString::to_string),
