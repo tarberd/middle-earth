@@ -255,7 +255,8 @@ exec sleep 60
         let uup_fetcher = UupIsoFetcher::new(&self.storage)
             .with_curl_binary(self.bin_dir.join("fake-curl.sh"))
             .with_aria2c_binary(self.bin_dir.join("fake-aria2c.sh"))
-            .with_converter_binary(self.bin_dir.join("fake-uup-converter.sh"));
+            .with_converter_binary(self.bin_dir.join("fake-uup-converter.sh"))
+            .with_cache_dir(self.temporary_directory.path().join("xdg-uup-cache"));
 
         ImageBuilder::new(&self.storage)
             .with_swtpm_binary(self.bin_dir.join("fake-swtpm.sh"))

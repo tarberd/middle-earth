@@ -8,6 +8,7 @@ pub use tag::{
     ImageTagParseError, ImageTagSpecification,
 };
 pub use uup::{
-    UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_aria2_script_url,
-    detect_uupdump_error, is_non_empty_file, verify_iso_signature,
+    Aria2ManifestEntry, UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_aria2_script_url,
+    detect_uupdump_error, is_non_empty_file, parse_aria2_manifest_entries,
+    rewrite_aria2_block_output_filename, verify_iso_signature,
 };

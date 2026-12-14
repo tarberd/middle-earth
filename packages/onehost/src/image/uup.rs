@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -9,6 +10,7 @@ use thiserror::Error;
 use crate::image::builder::sanitize_guest_serial_line;
 use crate::image::tag::{ContentAddressedImageResolver, ImageTagSpecification};
 use crate::storage::{QemuImgStorage, StorageError};
+use crate::xdg::{XdgBaseDirectories, XdgDirectoryResolutionError};
 
 /// Outcome of ensuring a canonical Release Tuple Windows installation ISO exists in the depot cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,9 +19,20 @@ pub enum UupFetchOutcome {
     Fetched { iso_path: PathBuf },
 }
 
+/// Parsed single download entry from a UUP dump `aria2` manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aria2ManifestEntry {
+    pub output_filename: String,
+    pub sha1: Option<String>,
+    pub raw_block: String,
+}
+
 /// Enumerates errors that can occur while fetching and converting a Microsoft UUP release into an ISO.
 #[derive(Debug, Error)]
 pub enum UupFetchError {
+    #[error("Failed to resolve XDG cache directory for UUP blob cache: {0}")]
+    CacheDirectoryResolutionError(#[from] XdgDirectoryResolutionError),
+
     #[error("Failed to fetch UUP aria2 manifest from '{url}' (exit code {exit_code:?}): {stderr}")]
     ManifestFetchFailed {
         url: String,
@@ -32,6 +45,12 @@ pub enum UupFetchError {
 
     #[error("UUP aria2 manifest from '{url}' was empty")]
     EmptyAria2Manifest { url: String },
+
+    #[error("Malformed entry in UUP aria2 manifest: {details}")]
+    InvalidAria2ManifestEntry { details: String },
+
+    #[error("Unsafe output filename in UUP aria2 manifest: '{filename}'")]
+    InvalidAria2OutputFilename { filename: String },
 
     #[error("UUP package download via aria2c failed (exit code {exit_code:?}): {stderr}")]
     Aria2DownloadFailed {
@@ -92,6 +111,101 @@ pub fn detect_uupdump_error(aria2_manifest: &str) -> Option<String> {
     })
 }
 
+/// Pure validation ensuring an `aria2` `out=` filename is a single normal path component with no traversal.
+fn validate_safe_output_filename(filename: &str) -> Result<(), UupFetchError> {
+    let has_path_separator = filename.contains('/') || filename.contains('\\');
+    let components: Vec<Component<'_>> = Path::new(filename).components().collect();
+    let is_single_normal = !filename.is_empty()
+        && !has_path_separator
+        && matches!(components.as_slice(), [Component::Normal(_)]);
+
+    is_single_normal
+        .then_some(())
+        .ok_or_else(|| UupFetchError::InvalidAria2OutputFilename {
+            filename: filename.to_string(),
+        })
+}
+
+/// Pure parser extracting a normalized lowercase 40-hex SHA-1 digest from an `aria2` `checksum=` line.
+fn parse_sha1_checksum_line(trimmed_line: &str) -> Option<String> {
+    const SHA1_PREFIX: &str = "checksum=sha-1=";
+    let (prefix, digest) = trimmed_line.split_at_checked(SHA1_PREFIX.len())?;
+    (prefix.eq_ignore_ascii_case(SHA1_PREFIX)
+        && digest.len() == 40
+        && digest.chars().all(|character| character.is_ascii_hexdigit()))
+    .then(|| digest.to_ascii_lowercase())
+}
+
+/// Pure parser splitting an `aria2` download manifest into validated, structured entries.
+pub fn parse_aria2_manifest_entries(
+    aria2_manifest: &str,
+) -> Result<Vec<Aria2ManifestEntry>, UupFetchError> {
+    let grouped_blocks: Vec<Vec<&str>> = aria2_manifest.lines().fold(
+        Vec::new(),
+        |mut blocks, raw_line| {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                blocks
+            } else {
+                let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
+                if is_indented {
+                    if let Some(current_block) = blocks.last_mut() {
+                        current_block.push(raw_line);
+                    } else {
+                        blocks.push(vec![raw_line]);
+                    }
+                } else {
+                    blocks.push(vec![raw_line]);
+                }
+                blocks
+            }
+        },
+    );
+
+    grouped_blocks
+        .into_iter()
+        .map(|block_lines| {
+            let output_filename = block_lines
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("out="))
+                .map(str::trim)
+                .ok_or_else(|| UupFetchError::InvalidAria2ManifestEntry {
+                    details: format!(
+                        "Entry missing 'out=' directive: {}",
+                        block_lines.first().copied().unwrap_or("<empty>")
+                    ),
+                })?;
+
+            validate_safe_output_filename(output_filename)?;
+
+            let sha1 = block_lines
+                .iter()
+                .find_map(|line| parse_sha1_checksum_line(line.trim()));
+
+            Ok(Aria2ManifestEntry {
+                output_filename: output_filename.to_string(),
+                sha1,
+                raw_block: block_lines.join("\n"),
+            })
+        })
+        .collect()
+}
+
+/// Pure rewriter replacing the `out=` directive inside a single `aria2` manifest entry block.
+pub fn rewrite_aria2_block_output_filename(raw_block: &str, new_output_filename: &str) -> String {
+    raw_block
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("out=") {
+                format!("  out={new_output_filename}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
 /// Verifies that a file contains a valid ISO 9660 (`CD001`) or UDF (`BEA01`) volume descriptor
 /// signature at byte offset `0x8001` (sector 16 + 1).
 pub fn verify_iso_signature(iso_path: &Path) -> Result<(), UupFetchError> {
@@ -122,7 +236,8 @@ pub fn verify_iso_signature(iso_path: &Path) -> Result<(), UupFetchError> {
         })
 }
 
-/// Internalized UUP dump fetcher orchestrating `curl`, `aria2c`, and the pinned `uup-converter` package.
+/// Internalized UUP dump fetcher orchestrating `curl`, `aria2c`, a content-addressed SHA-1 blob cache
+/// under `$XDG_CACHE_HOME/onehost/uup/sha1`, ephemeral `/tmp` conversion scratch, and `uup-converter`.
 #[derive(Debug, Clone)]
 pub struct UupIsoFetcher<'a> {
     pub storage: &'a QemuImgStorage,
@@ -130,6 +245,7 @@ pub struct UupIsoFetcher<'a> {
     pub aria2c_binary_path: PathBuf,
     pub converter_binary_path: PathBuf,
     pub scratch_parent_dir: Option<PathBuf>,
+    pub uup_cache_dir: Option<PathBuf>,
 }
 
 impl<'a> UupIsoFetcher<'a> {
@@ -141,6 +257,7 @@ impl<'a> UupIsoFetcher<'a> {
             aria2c_binary_path: PathBuf::from("aria2c"),
             converter_binary_path: PathBuf::from("uup-converter"),
             scratch_parent_dir: None,
+            uup_cache_dir: None,
         }
     }
 
@@ -172,6 +289,14 @@ impl<'a> UupIsoFetcher<'a> {
     pub fn with_scratch_parent_dir(self, directory: impl Into<PathBuf>) -> Self {
         Self {
             scratch_parent_dir: Some(directory.into()),
+            ..self
+        }
+    }
+
+    /// Functional builder: overrides the UUP blob cache root (defaults to `$XDG_CACHE_HOME/onehost/uup`).
+    pub fn with_cache_dir(self, directory: impl Into<PathBuf>) -> Self {
+        Self {
+            uup_cache_dir: Some(directory.into()),
             ..self
         }
     }
@@ -211,6 +336,16 @@ impl<'a> UupIsoFetcher<'a> {
         }
     }
 
+    fn resolve_sha1_cache_dir(&self) -> Result<PathBuf, UupFetchError> {
+        let uup_cache_root = match self.uup_cache_dir {
+            Some(ref custom_cache_dir) => custom_cache_dir.clone(),
+            None => XdgBaseDirectories::from_process_environment()
+                .onehost_cache_directory()?
+                .join("uup"),
+        };
+        Ok(uup_cache_root.join("sha1"))
+    }
+
     fn fetch_and_promote_iso<W: Write + Send>(
         &self,
         depot_iso_dir: &Path,
@@ -218,6 +353,9 @@ impl<'a> UupIsoFetcher<'a> {
         final_iso_path: PathBuf,
         progress_sink: &mut W,
     ) -> Result<UupFetchOutcome, UupFetchError> {
+        let sha1_cache_dir = self.resolve_sha1_cache_dir()?;
+        fs::create_dir_all(&sha1_cache_dir)?;
+
         let scratch_workspace = match self.scratch_parent_dir {
             Some(ref parent_dir) => {
                 fs::create_dir_all(parent_dir)?;
@@ -228,6 +366,11 @@ impl<'a> UupIsoFetcher<'a> {
             None => tempfile::Builder::new().prefix("onehost-uup-").tempdir()?,
         };
         let scratch_path = scratch_workspace.path();
+        let staging_dir = scratch_path.join("staging");
+        let uups_dir = scratch_path.join("UUPs");
+        fs::create_dir_all(&staging_dir)?;
+        fs::create_dir_all(&uups_dir)?;
+
         let aria2_script_path = scratch_path.join("aria2_script.txt");
         let aria2_url = build_uup_aria2_script_url(image_tag);
 
@@ -257,45 +400,127 @@ impl<'a> UupIsoFetcher<'a> {
                 reason,
             });
         }
-        (!aria2_manifest_contents.trim().is_empty())
+
+        let entries = parse_aria2_manifest_entries(&aria2_manifest_contents)?;
+        (!entries.is_empty())
             .then_some(())
             .ok_or(UupFetchError::EmptyAria2Manifest { url: aria2_url })?;
 
-        // 2. Download Microsoft UUP packages via aria2c with live progress streaming
+        // 2. Partition manifest entries against content-addressed SHA-1 blob cache
+        let (cached_count, hashed_pending_blocks, unhashed_pending_blocks) = entries.iter().fold(
+            (0usize, BTreeMap::<String, String>::new(), Vec::<String>::new()),
+            |(cached, mut hashed_pending, mut unhashed_pending), entry| match entry.sha1 {
+                Some(ref sha1) => {
+                    if is_non_empty_file(&sha1_cache_dir.join(sha1)) {
+                        (cached + 1, hashed_pending, unhashed_pending)
+                    } else {
+                        hashed_pending.entry(sha1.clone()).or_insert_with(|| {
+                            rewrite_aria2_block_output_filename(&entry.raw_block, sha1)
+                        });
+                        (cached, hashed_pending, unhashed_pending)
+                    }
+                }
+                None => {
+                    unhashed_pending.push(entry.raw_block.clone());
+                    (cached, hashed_pending, unhashed_pending)
+                }
+            },
+        );
+
+        let total_pending = hashed_pending_blocks.len() + unhashed_pending_blocks.len();
         tracing::info!(
             tag = %image_tag,
-            "Downloading Microsoft UUP packages via aria2c"
+            total = entries.len(),
+            cached = cached_count,
+            pending = total_pending,
+            cache_dir = %sha1_cache_dir.display(),
+            "Resolved UUP packages against SHA-1 blob cache"
         );
-        let mut aria2_command = Command::new(&self.aria2c_binary_path);
-        aria2_command
-            .args([
-                "--no-conf",
-                "--console-log-level=notice",
-                "--summary-interval=15",
-                "--log-level=info",
-                "--log=aria2_download.log",
-                "-x16",
-                "-s16",
-                "-j5",
-                "-c",
-                "-R",
-                "-d",
-                "UUPs",
-                "-i",
-            ])
-            .arg(&aria2_script_path)
-            .current_dir(scratch_path);
 
-        let (aria2_status, aria2_stderr) =
-            run_streaming_command(&mut aria2_command, "aria2c", "[uup]", progress_sink)?;
-        (aria2_status.success())
-            .then_some(())
-            .ok_or_else(|| UupFetchError::Aria2DownloadFailed {
-                exit_code: aria2_status.code(),
-                stderr: aria2_stderr,
-            })?;
+        // 3a. Download missing SHA-1-checksummed blobs into ephemeral /tmp staging, then promote verified blobs
+        if !hashed_pending_blocks.is_empty() {
+            let pending_manifest_path = scratch_path.join("aria2_hashed_pending.txt");
+            let pending_manifest_body = hashed_pending_blocks
+                .values()
+                .cloned()
+                .collect::<Vec<String>>()
+                .join("\n\n");
+            fs::write(&pending_manifest_path, pending_manifest_body)?;
 
-        // 3. Convert downloaded UUP packages into a bootable ISO via pinned uup-converter
+            tracing::info!(
+                tag = %image_tag,
+                missing_blobs = hashed_pending_blocks.len(),
+                "Downloading missing UUP blobs via aria2c"
+            );
+
+            let (aria2_status, aria2_stderr) = self.run_aria2c_download(
+                scratch_path,
+                &staging_dir,
+                &pending_manifest_path,
+                progress_sink,
+            )?;
+
+            // Promote any completed, SHA-1-verified blobs (no .aria2 sidecar) even if a sibling download failed
+            let promotion_result = hashed_pending_blocks
+                .keys()
+                .try_fold((), |(), sha1| {
+                    let staged_blob = staging_dir.join(sha1);
+                    let aria2_sidecar = staging_dir.join(format!("{sha1}.aria2"));
+                    if is_non_empty_file(&staged_blob) && !aria2_sidecar.exists() {
+                        self.storage
+                            .move_file_safely(&staged_blob, &sha1_cache_dir.join(sha1))
+                            .map_err(UupFetchError::from)
+                    } else {
+                        Ok(())
+                    }
+                });
+
+            (aria2_status.success())
+                .then_some(())
+                .ok_or_else(|| UupFetchError::Aria2DownloadFailed {
+                    exit_code: aria2_status.code(),
+                    stderr: aria2_stderr,
+                })?;
+
+            promotion_result?;
+        }
+
+        // 3b. Download any unhashed entries directly into ephemeral UUPs/ (never placed into SHA-1 cache)
+        if !unhashed_pending_blocks.is_empty() {
+            let unhashed_manifest_path = scratch_path.join("aria2_unhashed_pending.txt");
+            fs::write(&unhashed_manifest_path, unhashed_pending_blocks.join("\n\n"))?;
+
+            tracing::info!(
+                tag = %image_tag,
+                unhashed_files = unhashed_pending_blocks.len(),
+                "Downloading unhashed UUP entries via aria2c"
+            );
+
+            let (aria2_status, aria2_stderr) = self.run_aria2c_download(
+                scratch_path,
+                &uups_dir,
+                &unhashed_manifest_path,
+                progress_sink,
+            )?;
+            (aria2_status.success())
+                .then_some(())
+                .ok_or_else(|| UupFetchError::Aria2DownloadFailed {
+                    exit_code: aria2_status.code(),
+                    stderr: aria2_stderr,
+                })?;
+        }
+
+        // 4. Materialize hermetic per-release UUPs/ directory via zero-copy hardlinks (with EXDEV copy fallback)
+        entries.iter().try_fold((), |(), entry| match entry.sha1 {
+            Some(ref sha1) => {
+                let cached_blob = sha1_cache_dir.join(sha1);
+                let target_file = uups_dir.join(&entry.output_filename);
+                link_or_copy_file(&cached_blob, &target_file).map_err(UupFetchError::from)
+            }
+            None => Ok(()),
+        })?;
+
+        // 5. Convert materialized UUP packages into a bootable ISO via pinned uup-converter
         tracing::info!(
             tag = %image_tag,
             "Converting UUP packages into Windows installation ISO via uup-converter"
@@ -318,7 +543,7 @@ impl<'a> UupIsoFetcher<'a> {
                 stderr: converter_stderr,
             })?;
 
-        // 4. Locate and verify generated ISO inside scratch workspace
+        // 6. Locate and verify generated ISO inside scratch workspace
         let generated_iso_path = find_generated_iso(scratch_path, 2)?.ok_or_else(|| {
             UupFetchError::GeneratedIsoNotFound {
                 scratch_dir: scratch_path.to_path_buf(),
@@ -326,7 +551,7 @@ impl<'a> UupIsoFetcher<'a> {
         })?;
         verify_iso_signature(&generated_iso_path)?;
 
-        // 5. Atomic .tmp staging and promotion into depot_iso_dir
+        // 7. Atomic .tmp staging and promotion into depot_iso_dir
         tracing::info!(
             destination = %final_iso_path.display(),
             "Verifying and promoting Windows installation ISO to depot cache"
@@ -356,6 +581,52 @@ impl<'a> UupIsoFetcher<'a> {
         Ok(UupFetchOutcome::Fetched {
             iso_path: final_iso_path,
         })
+    }
+
+    fn run_aria2c_download<W: Write + Send>(
+        &self,
+        working_dir: &Path,
+        destination_dir: &Path,
+        manifest_path: &Path,
+        progress_sink: &mut W,
+    ) -> Result<(std::process::ExitStatus, String), UupFetchError> {
+        let mut aria2_command = Command::new(&self.aria2c_binary_path);
+        aria2_command
+            .args([
+                "--no-conf",
+                "--console-log-level=notice",
+                "--summary-interval=15",
+                "--log-level=info",
+                "--log=aria2_download.log",
+                "--auto-file-renaming=false",
+                "-x16",
+                "-s16",
+                "-j5",
+                "-c",
+                "-R",
+                "-d",
+            ])
+            .arg(destination_dir)
+            .arg("-i")
+            .arg(manifest_path)
+            .current_dir(working_dir);
+
+        run_streaming_command(&mut aria2_command, "aria2c", "[uup]", progress_sink)
+    }
+}
+
+fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+    match fs::hard_link(source, destination) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let is_cross_device =
+                error.kind() == io::ErrorKind::CrossesDevices || error.raw_os_error() == Some(18);
+            if is_cross_device {
+                fs::copy(source, destination).map(|_| ())
+            } else {
+                Err(error)
+            }
+        }
     }
 }
 
