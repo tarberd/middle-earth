@@ -8,7 +8,6 @@ use crate::storage::QemuImgStorage;
 #[derive(Debug, Clone, Default)]
 pub struct DestroyOptions {
     pub force: bool,
-    pub delete_disk: bool,
 }
 
 /// Destroyer handling safe deprovisioning of managed domain instances.
@@ -61,18 +60,12 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
             Err(error) => Err(error),
         }?;
 
-        // Delete volatile instance CoW overlay if requested
-        options
-            .delete_disk
-            .then(|| {
-                let overlay_path = ContentAddressedImageResolver::resolve_instance_overlay_path(
-                    &target_pool_directory,
-                    instance_name,
-                );
-
-                self.storage.delete_image(&overlay_path)
-            })
-            .transpose()?;
+        // Consistently unlink volatile instance CoW overlay disk
+        let overlay_path = ContentAddressedImageResolver::resolve_instance_overlay_path(
+            &target_pool_directory,
+            instance_name,
+        );
+        self.storage.delete_image(&overlay_path)?;
 
         // Refresh storage pool volume inventory
         self.hypervisor.pool_refresh(effective_pool)?;

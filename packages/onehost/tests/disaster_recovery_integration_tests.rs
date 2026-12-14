@@ -267,10 +267,7 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
     assert!(storage.check_image(&archive_path).is_ok());
 
     // 3. Simulate disaster: destroy instance and wipe its overlay disk
-    let destroy_options = DestroyOptions {
-        delete_disk: true,
-        ..Default::default()
-    };
+    let destroy_options = DestroyOptions::default();
 
     destroyer
         .destroy("win11-gollum", &manifest, &destroy_options)
@@ -410,10 +407,7 @@ fn test_end_to_end_disaster_recovery_round_trip_online() {
     assert!(nvram_path.exists(), "backup nvram must exist on disk");
 
     // Simulate disaster: destroy instance with delete_disk
-    let destroy_options = DestroyOptions {
-        delete_disk: true,
-        force: true,
-    };
+    let destroy_options = DestroyOptions { force: true };
     destroyer
         .destroy("win11-gollum", &manifest, &destroy_options)
         .expect("destroy instance");
@@ -516,10 +510,7 @@ fn test_end_to_end_disaster_recovery_with_real_qemu_img_toolchain() {
     assert_eq!(backup_manifest.disks.len(), 1);
 
     // 3. Simulate disaster: destroy VM and delete overlay from disk
-    let destroy_options = DestroyOptions {
-        delete_disk: true,
-        ..Default::default()
-    };
+    let destroy_options = DestroyOptions::default();
     destroyer
         .destroy("win11-gollum", &manifest, &destroy_options)
         .expect("destroy instance");
@@ -603,10 +594,7 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
         .destroy(
             "win11-gollum",
             &manifest,
-            &DestroyOptions {
-                delete_disk: true,
-                ..Default::default()
-            },
+            &DestroyOptions::default(),
         )
         .expect("destroy instance");
 
@@ -722,10 +710,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
         .destroy(
             "win11-gollum",
             &manifest,
-            &DestroyOptions {
-                delete_disk: true,
-                ..Default::default()
-            },
+            &DestroyOptions::default(),
         )
         .expect("destroy instance");
 
@@ -931,10 +916,7 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
         .destroy(
             "win11-gollum",
             &manifest,
-            &DestroyOptions {
-                delete_disk: true,
-                ..Default::default()
-            },
+            &DestroyOptions::default(),
         )
         .expect("destroy instance");
 

@@ -164,13 +164,22 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
             InstancePlanAction::Delete {
                 instance_name,
                 target_pool,
+                overlay_path,
             } => {
                 match self.hypervisor.undefine_domain(instance_name, true) {
                     Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
                     Err(error) => Err(error),
                 }?;
 
-                self.hypervisor.pool_refresh(target_pool)?;
+                overlay_path
+                    .as_deref()
+                    .map(|path| self.storage.delete_image(path))
+                    .transpose()?;
+
+                target_pool
+                    .as_deref()
+                    .map(|pool_name| self.hypervisor.pool_refresh(pool_name))
+                    .transpose()?;
                 Ok(())
             }
 

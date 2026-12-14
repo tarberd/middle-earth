@@ -10,6 +10,7 @@ use crate::backup::{
 use crate::config::loader::{ManifestLoadError, ManifestLoader};
 use crate::config::model::OnehostManifest;
 use crate::config::validation::ManifestValidationError;
+use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
@@ -90,10 +91,6 @@ pub struct ApplyArgs {
 pub struct DestroyArgs {
     /// Target instance name to deprovision
     pub instance: String,
-
-    /// Delete the instance copy-on-write overlay disk from storage pool
-    #[arg(long)]
-    pub delete_disk: bool,
 
     /// Immediately force power off (virsh destroy) instead of graceful ACPI shutdown
     #[arg(short, long)]
@@ -181,10 +178,30 @@ pub struct StatusArgs {
     pub instance: Option<String>,
 }
 
+/// Classification of how a hypervisor domain relates to the declarative manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainManagementKind {
+    Declared,
+    Orphan,
+    Unmanaged,
+}
+
+impl DomainManagementKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Declared => "declared",
+            Self::Orphan => "orphan",
+            Self::Unmanaged => "unmanaged",
+        }
+    }
+}
+
 /// Structured report of an individual instance's live operational status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStatusReport {
     pub instance_name: String,
+    pub management: DomainManagementKind,
     pub domain_state: Option<String>,
     pub vcpus: Option<u32>,
     pub memory_kib: Option<u64>,
@@ -361,14 +378,14 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
     )
 }
 
-/// Collects live status reports across all instances declared in the manifest.
+/// Collects live status reports across declared instances and any additional hypervisor domains.
 pub fn collect_status_reports<H: Hypervisor>(
     manifest: &OnehostManifest,
     hypervisor: &H,
     storage: &QemuImgStorage,
     filter_instance: Option<&str>,
 ) -> Result<Vec<InstanceStatusReport>, CliError> {
-    manifest
+    let declared_reports: Vec<InstanceStatusReport> = manifest
         .instances
         .iter()
         .filter(|(instance_name, _)| {
@@ -383,16 +400,7 @@ pub fn collect_status_reports<H: Hypervisor>(
             let inspection = storage.inspect_image(&overlay_path).ok();
             let overlay_exists = inspection.is_some();
 
-            let domain_state = domain_info.as_ref().map(|info| match info.state {
-                DomainState::Running => "running".to_string(),
-                DomainState::Shutoff => "shutoff".to_string(),
-                DomainState::Paused => "paused".to_string(),
-                DomainState::Crashed => "crashed".to_string(),
-                DomainState::Blocked => "blocked".to_string(),
-                DomainState::Pmsuspended => "pmsuspended".to_string(),
-                DomainState::Unknown => "unknown".to_string(),
-            });
-
+            let domain_state = domain_info.as_ref().map(|info| format_domain_state(info.state));
             let vcpus = domain_info.as_ref().and_then(|info| info.vcpu_count);
             let memory_kib = domain_info.as_ref().and_then(|info| info.memory_kib);
             let virtual_size_bytes = inspection.as_ref().map(|info| info.virtual_size_bytes);
@@ -401,6 +409,7 @@ pub fn collect_status_reports<H: Hypervisor>(
 
             Ok(InstanceStatusReport {
                 instance_name: instance_name.clone(),
+                management: DomainManagementKind::Declared,
                 domain_state,
                 vcpus,
                 memory_kib,
@@ -412,16 +421,87 @@ pub fn collect_status_reports<H: Hypervisor>(
                 backing_file,
             })
         })
-        .collect()
+        .collect::<Result<Vec<InstanceStatusReport>, CliError>>()?;
+
+    let extra_reports: Vec<InstanceStatusReport> = hypervisor
+        .list_domains()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|domain_name| {
+            !manifest.instances.contains_key(domain_name)
+                && filter_instance.is_none_or(|target_name| domain_name.as_str() == target_name)
+        })
+        .map(|domain_name| {
+            let domain_info = hypervisor.domain_info(&domain_name).ok();
+            let management = hypervisor
+                .dump_xml(&domain_name, true)
+                .ok()
+                .and_then(|xml| DomainTemplateEngine::is_onehost_managed_domain(&xml).ok())
+                .filter(|is_managed| *is_managed)
+                .map_or(DomainManagementKind::Unmanaged, |_| {
+                    DomainManagementKind::Orphan
+                });
+
+            let overlay_path = hypervisor
+                .list_block_devices(&domain_name)
+                .ok()
+                .and_then(|devices| {
+                    devices
+                        .into_iter()
+                        .find(|device| {
+                            device.target_device == "sda" || device.device_type == "disk"
+                        })
+                        .and_then(|device| device.source_file)
+                })
+                .unwrap_or_default();
+
+            let inspection = (!overlay_path.as_os_str().is_empty())
+                .then(|| storage.inspect_image(&overlay_path).ok())
+                .flatten();
+            let overlay_exists = inspection.is_some();
+
+            InstanceStatusReport {
+                instance_name: domain_name,
+                management,
+                domain_state: domain_info.as_ref().map(|info| format_domain_state(info.state)),
+                vcpus: domain_info.as_ref().and_then(|info| info.vcpu_count),
+                memory_kib: domain_info.as_ref().and_then(|info| info.memory_kib),
+                declared_pool: "-".to_string(),
+                overlay_path,
+                overlay_exists,
+                virtual_size_bytes: inspection.as_ref().map(|info| info.virtual_size_bytes),
+                actual_size_bytes: inspection.as_ref().map(|info| info.actual_size_bytes),
+                backing_file: inspection.and_then(|info| info.backing_file),
+            }
+        })
+        .collect();
+
+    Ok(declared_reports
+        .into_iter()
+        .chain(extra_reports)
+        .collect())
+}
+
+fn format_domain_state(state: DomainState) -> String {
+    match state {
+        DomainState::Running => "running",
+        DomainState::Shutoff => "shutoff",
+        DomainState::Paused => "paused",
+        DomainState::Crashed => "crashed",
+        DomainState::Blocked => "blocked",
+        DomainState::Pmsuspended => "pmsuspended",
+        DomainState::Unknown => "unknown",
+    }
+    .to_string()
 }
 
 /// Formats a human-readable table of instance status reports.
 pub fn format_status_table(reports: &[InstanceStatusReport]) -> String {
     let header = format!(
-        "{:<16} {:<10} {:<6} {:<10} {:<10} {:<10} {}",
-        "INSTANCE", "STATE", "VCPUS", "MEM(MiB)", "POOL", "DISK", "BACKING"
+        "{:<16} {:<10} {:<10} {:<6} {:<10} {:<10} {:<10} {}",
+        "INSTANCE", "MANAGEMENT", "STATE", "VCPUS", "MEM(MiB)", "POOL", "DISK", "BACKING"
     );
-    let separator = "-".repeat(80);
+    let separator = "-".repeat(92);
 
     let rows = reports
         .iter()
@@ -447,8 +527,9 @@ pub fn format_status_table(reports: &[InstanceStatusReport]) -> String {
                 .unwrap_or("-");
 
             format!(
-                "{:<16} {:<10} {:<6} {:<10} {:<10} {:<10} {}",
+                "{:<16} {:<10} {:<10} {:<6} {:<10} {:<10} {:<10} {}",
                 report.instance_name,
+                report.management.as_str(),
                 state,
                 vcpus,
                 memory_mib,
@@ -540,17 +621,14 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let destroyer = DomainLifecycleDestroyer::new(hypervisor, storage);
-            let destroy_options = DestroyOptions {
-                delete_disk: args.delete_disk,
-                force: args.force,
-            };
+            let destroy_options = DestroyOptions { force: args.force };
 
             destroyer.destroy(&args.instance, &manifest, &destroy_options)?;
 
             writeln!(
                 output,
-                "Instance '{}' successfully deprovisioned (delete_disk: {}).",
-                args.instance, args.delete_disk
+                "Instance '{}' successfully deprovisioned.",
+                args.instance
             )?;
             drop(lock_guard);
 

@@ -4,9 +4,9 @@
 
 **Blocked by:** 03: Libvirt Domain Metadata Tagging and Hypervisor Quiescence Check
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `onehost plan` identifies domains bearing onehost metadata not declared in the manifest as orphan domains scheduled for deprovisioning.
-- [ ] `onehost apply` undefines orphan domains with `--nvram` and unlinks their copy-on-write overlay disks from storage.
-- [ ] `onehost destroy` consistently unlinks the overlay disk along with undefining the domain.
-- [ ] `onehost status` displays non-managed hypervisor domains informatively without treating them as an error.
+- [x] `onehost plan` identifies domains bearing onehost metadata not declared in the manifest as orphan domains scheduled for deprovisioning.
+- [x] `onehost apply` undefines orphan domains with `--nvram` and unlinks their copy-on-write overlay disks from storage.
+- [x] `onehost destroy` consistently unlinks the overlay disk along with undefining the domain.
+- [x] `onehost status` displays non-managed hypervisor domains informatively without treating them as an error.

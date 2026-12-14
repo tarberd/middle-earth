@@ -424,7 +424,8 @@ fn test_apply_delete_action_deprovisions() {
     let delete_plan = OnehostPlan {
         actions: vec![InstancePlanAction::Delete {
             instance_name: "win11-gollum".to_string(),
-            target_pool: "default".to_string(),
+            target_pool: Some("default".to_string()),
+            overlay_path: None,
         }],
         dangling_snapshots: Vec::new(),
     };
@@ -481,25 +482,18 @@ fn verify_destroyer_shutdown_and_undefine(force: bool) {
 
     let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
     destroyer
-        .destroy(
-            "win11-gollum",
-            &manifest,
-            &DestroyOptions {
-                force,
-                delete_disk: false,
-            },
-        )
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force })
         .expect("destroy should succeed");
 
     assert!(
-        overlay_path.exists(),
-        "overlay disk must be physically preserved when delete_disk is false"
+        !overlay_path.exists(),
+        "overlay disk must always be physically unlinked on destroy"
     );
-    let post_inspection = storage
-        .inspect_image(&overlay_path)
-        .expect("inspect preserved overlay");
-    assert_eq!(post_inspection.backing_file, Some(base_image_path));
-    assert!(storage.check_image(&overlay_path).is_ok());
+    assert!(
+        base_image_path.exists(),
+        "base image must be preserved after overlay is unlinked"
+    );
+    assert!(storage.check_image(&base_image_path).is_ok());
 
     let snapshot = hypervisor.snapshot();
     assert!(!snapshot.domains.contains_key("win11-gollum"));
@@ -516,7 +510,7 @@ fn test_destroyer_force_cuts_power_when_force_flag_is_set() {
 }
 
 #[test]
-fn test_destroyer_deletes_cow_overlay_when_delete_disk_is_true() {
+fn test_destroyer_unlinks_cow_overlay_consistently() {
     let pool_directory = tempdir().expect("create tempdir");
     let pool_path = pool_directory.path();
     let base_image_path = pool_path.join("base.qcow2");
@@ -557,15 +551,8 @@ fn test_destroyer_deletes_cow_overlay_when_delete_disk_is_true() {
 
     let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
     destroyer
-        .destroy(
-            "win11-gollum",
-            &manifest,
-            &DestroyOptions {
-                force: false,
-                delete_disk: true,
-            },
-        )
-        .expect("destroy with delete_disk should succeed");
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force: false })
+        .expect("destroy should succeed");
 
     assert!(
         !overlay_path.exists(),

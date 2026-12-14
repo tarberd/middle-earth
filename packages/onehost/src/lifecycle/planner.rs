@@ -61,7 +61,8 @@ pub enum InstancePlanAction {
     },
     Delete {
         instance_name: String,
-        target_pool: String,
+        target_pool: Option<String>,
+        overlay_path: Option<PathBuf>,
     },
     NoOp {
         instance_name: String,
@@ -134,7 +135,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             })
             .collect::<Result<Vec<(InstancePlanAction, Vec<DanglingSnapshotAlert>)>, LifecycleError>>()?;
 
-        let (actions, dangling_snapshots) = planned_instances.into_iter().fold(
+        let (declared_actions, dangling_snapshots) = planned_instances.into_iter().fold(
             (Vec::new(), Vec::new()),
             |(mut accumulated_actions, mut accumulated_alerts), (action, alerts)| {
                 accumulated_actions.push(action);
@@ -143,10 +144,62 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             },
         );
 
+        let orphan_actions = self.plan_orphan_domains(manifest)?;
+        let actions: Vec<InstancePlanAction> = declared_actions
+            .into_iter()
+            .chain(orphan_actions)
+            .collect();
+
         Ok(OnehostPlan {
             actions,
             dangling_snapshots,
         })
+    }
+
+    fn plan_orphan_domains(
+        &self,
+        manifest: &OnehostManifest,
+    ) -> Result<Vec<InstancePlanAction>, LifecycleError> {
+        let defined_domains = self.hypervisor.list_domains()?;
+        defined_domains
+            .into_iter()
+            .filter(|domain_name| !manifest.instances.contains_key(domain_name))
+            .map(|domain_name| match self.hypervisor.dump_xml(&domain_name, true) {
+                Ok(domain_xml) => {
+                    let is_managed = DomainTemplateEngine::is_onehost_managed_domain(&domain_xml)
+                        .unwrap_or(false);
+                    if is_managed {
+                        let attached_devices = self.hypervisor.list_block_devices(&domain_name)?;
+                        let overlay_path = attached_devices
+                            .iter()
+                            .find(|device| {
+                                device.target_device == "sda" || device.device_type == "disk"
+                            })
+                            .and_then(|device| device.source_file.clone());
+                        let target_pool = overlay_path
+                            .as_deref()
+                            .and_then(Path::parent)
+                            .and_then(|directory| {
+                                self.hypervisor
+                                    .resolve_pool_name_by_path(directory)
+                                    .ok()
+                                    .flatten()
+                            });
+
+                        Ok(Some(InstancePlanAction::Delete {
+                            instance_name: domain_name,
+                            target_pool,
+                            overlay_path,
+                        }))
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
+                Err(error) => Err(LifecycleError::from(error)),
+            })
+            .collect::<Result<Vec<Option<InstancePlanAction>>, LifecycleError>>()
+            .map(|items| items.into_iter().flatten().collect())
     }
 
     fn plan_instance(

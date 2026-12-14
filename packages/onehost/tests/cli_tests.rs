@@ -316,7 +316,6 @@ fn test_cli_destroy_deprovisions_instance() {
         json: false,
         command: Commands::Destroy(DestroyArgs {
             instance: "win-workstation".to_string(),
-            delete_disk: true,
             force: true,
             auto_approve: true,
         }),

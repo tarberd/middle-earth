@@ -183,7 +183,6 @@ fn test_mutating_commands_fail_immediately_when_lock_is_held() {
         }),
         Commands::Destroy(DestroyArgs {
             instance: "win-lock-test".to_string(),
-            delete_disk: true,
             force: true,
             auto_approve: true,
         }),

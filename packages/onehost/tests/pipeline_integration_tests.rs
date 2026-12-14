@@ -540,11 +540,8 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
     );
     assert!(storage.check_image(&overlay_path).is_ok());
 
-    // 1. Destroy instance with delete_disk
-    let destroy_options = DestroyOptions {
-        delete_disk: true,
-        ..Default::default()
-    };
+    // 1. Destroy instance (consistently unlinks overlay)
+    let destroy_options = DestroyOptions::default();
     destroyer
         .destroy("win11-gollum", &manifest, &destroy_options)
         .expect("destroy instance must succeed");
