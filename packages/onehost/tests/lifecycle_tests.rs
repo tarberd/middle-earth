@@ -71,6 +71,7 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
     let hypervisor = FakeHypervisor::new().with_pool_xml("default", pool_xml);
 
     let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::Create {
             instance_name: "win11-gollum".to_string(),
             concrete_xml: CONCRETE_XML.to_string(),
@@ -157,6 +158,7 @@ fn test_apply_update_domain_xml_redefines_domain() {
 
     let updated_xml = "<domain><name>win11-gollum</name><vcpu>32</vcpu></domain>";
     let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::UpdateDomainXml {
             instance_name: "win11-gollum".to_string(),
             concrete_xml: updated_xml.to_string(),
@@ -228,6 +230,7 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
         .with_domain(domain_info, CONCRETE_XML);
 
     let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::Recreate {
             instance_name: "win11-gollum".to_string(),
             reason: "Base image changed (forces replacement)".to_string(),
@@ -342,6 +345,7 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
         .with_domain(domain_info, CONCRETE_XML);
 
     let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::RelocateStoragePool {
             instance_name: "win11-gollum".to_string(),
             source_pool: "default".to_string(),
@@ -422,6 +426,7 @@ fn test_apply_delete_action_deprovisions() {
     let storage = QemuImgStorage::new();
 
     let delete_plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::Delete {
             instance_name: "win11-gollum".to_string(),
             target_pool: Some("default".to_string()),

@@ -1,31 +1,86 @@
+use crate::config::model::OnehostManifest;
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
-use crate::lifecycle::{LifecycleError, ensure_hypervisor_quiescent};
+use crate::image::builder::{ImageBuildOptions, ImageBuilder};
+use crate::image::uup::UupIsoFetcher;
 use crate::lifecycle::planner::{InstancePlanAction, OnehostPlan};
+use crate::lifecycle::{LifecycleError, ensure_hypervisor_quiescent};
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Applier reconciling the execution plan against hypervisor and storage infrastructure.
 pub struct DomainLifecycleApplier<'a, H: Hypervisor> {
     pub hypervisor: &'a H,
     pub storage: &'a QemuImgStorage,
+    pub image_builder: ImageBuilder<'a>,
 }
 
 impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
-    /// Creates a new DomainLifecycleApplier.
+    /// Creates a new DomainLifecycleApplier configured with the internalized UUP ISO fetcher.
     pub fn new(hypervisor: &'a H, storage: &'a QemuImgStorage) -> Self {
         Self {
             hypervisor,
             storage,
+            image_builder: ImageBuilder::new(storage).with_uup_fetcher(UupIsoFetcher::new(storage)),
         }
     }
 
-    /// Executes the planned reconciliation actions sequentially after verifying hypervisor quiescence.
+    /// Functional builder: configures a custom `ImageBuilder` for prerequisite base image builds.
+    pub fn with_image_builder(self, image_builder: ImageBuilder<'a>) -> Self {
+        Self {
+            image_builder,
+            ..self
+        }
+    }
+
+    /// Executes planned instance reconciliation actions after verifying hypervisor quiescence.
+    /// Fails if prerequisite base image builds are required (call `apply_with_manifest` instead).
     pub fn apply(&self, plan: &OnehostPlan) -> Result<(), LifecycleError> {
+        plan.prerequisite_image_builds
+            .is_empty()
+            .then_some(())
+            .ok_or_else(|| LifecycleError::ConfigurationError {
+                details: "Execution plan requires prerequisite base image builds; supply manifest via apply_with_manifest".to_string(),
+            })?;
+
         ensure_hypervisor_quiescent(
             self.hypervisor,
             plan.actions
                 .iter()
                 .map(|action| action.instance_name().to_string()),
         )?;
+
+        plan.actions
+            .iter()
+            .try_fold((), |(), action| self.apply_action(action))
+    }
+
+    /// Executes the full unified plan: quiescence verification, prerequisite base image builds
+    /// (including missing UUP ISO fetches), and instance reconciliation actions.
+    pub fn apply_with_manifest(
+        &self,
+        plan: &OnehostPlan,
+        manifest: &OnehostManifest,
+    ) -> Result<(), LifecycleError> {
+        ensure_hypervisor_quiescent(
+            self.hypervisor,
+            manifest
+                .instances
+                .keys()
+                .cloned()
+                .chain(
+                    plan.actions
+                        .iter()
+                        .map(|action| action.instance_name().to_string()),
+                ),
+        )?;
+
+        plan.prerequisite_image_builds
+            .iter()
+            .try_fold((), |(), prerequisite| {
+                self.image_builder
+                    .build_image(manifest, &prerequisite.image_tag, &ImageBuildOptions::default())
+                    .map(|_| ())
+                    .map_err(LifecycleError::from)
+            })?;
 
         plan.actions
             .iter()

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::model::{InstanceConfiguration, OnehostManifest};
@@ -6,11 +7,21 @@ use crate::domain::template::{DomainTemplateEngine, DomainTemplateInjectionParam
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
 use crate::image::tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
+    ImageTagSpecification,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle::LifecycleError;
 use crate::storage::{QemuImgStorage, StorageError};
+
+/// Prerequisite action to build an unbuilt Base Image in the depot store before instance reconciliation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrerequisiteImageBuildAction {
+    pub image_tag: ImageTagSpecification,
+    pub golden_master_path: PathBuf,
+    pub depot_iso_path: PathBuf,
+    pub iso_fetch_required: bool,
+}
 
 /// Alert describing a dangling snapshot from an interrupted backup that needs recovery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,13 +91,58 @@ impl InstancePlanAction {
             | Self::NoOp { instance_name } => instance_name,
         }
     }
+
+    pub fn required_golden_master_path(&self) -> Option<&Path> {
+        match self {
+            Self::Create {
+                golden_master_path, ..
+            }
+            | Self::Recreate {
+                golden_master_path, ..
+            }
+            | Self::RelocateStoragePool {
+                golden_master_path, ..
+            } => Some(golden_master_path.as_path()),
+            Self::UpdateDomainXml { .. } | Self::Delete { .. } | Self::NoOp { .. } => None,
+        }
+    }
 }
 
 /// Structured execution plan comparing declared manifest state against live infrastructure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnehostPlan {
+    #[serde(default)]
+    pub prerequisite_image_builds: Vec<PrerequisiteImageBuildAction>,
     pub actions: Vec<InstancePlanAction>,
     pub dangling_snapshots: Vec<DanglingSnapshotAlert>,
+}
+
+impl OnehostPlan {
+    /// Returns a new plan restricted to a single target instance and its required prerequisite image builds.
+    pub fn filter_for_instance(self, target_instance: &str) -> Self {
+        let filtered_actions: Vec<InstancePlanAction> = self
+            .actions
+            .into_iter()
+            .filter(|action| action.instance_name() == target_instance)
+            .collect();
+
+        let required_masters: Vec<PathBuf> = filtered_actions
+            .iter()
+            .filter_map(|action| action.required_golden_master_path().map(Path::to_path_buf))
+            .collect();
+
+        let filtered_prerequisites: Vec<PrerequisiteImageBuildAction> = self
+            .prerequisite_image_builds
+            .into_iter()
+            .filter(|prereq| required_masters.contains(&prereq.golden_master_path))
+            .collect();
+
+        Self {
+            prerequisite_image_builds: filtered_prerequisites,
+            actions: filtered_actions,
+            dangling_snapshots: self.dangling_snapshots,
+        }
+    }
 }
 
 /// Type alias for custom template content resolver function.
@@ -133,16 +189,34 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             .map(|(instance_name, instance_configuration)| {
                 self.plan_instance(instance_name, instance_configuration, manifest)
             })
-            .collect::<Result<Vec<(InstancePlanAction, Vec<DanglingSnapshotAlert>)>, LifecycleError>>()?;
+            .collect::<Result<
+                Vec<(
+                    Option<PrerequisiteImageBuildAction>,
+                    InstancePlanAction,
+                    Vec<DanglingSnapshotAlert>,
+                )>,
+                LifecycleError,
+            >>()?;
 
-        let (declared_actions, dangling_snapshots) = planned_instances.into_iter().fold(
-            (Vec::new(), Vec::new()),
-            |(mut accumulated_actions, mut accumulated_alerts), (action, alerts)| {
-                accumulated_actions.push(action);
-                accumulated_alerts.extend(alerts);
-                (accumulated_actions, accumulated_alerts)
-            },
-        );
+        let (deduplicated_prerequisites, declared_actions, dangling_snapshots) =
+            planned_instances.into_iter().fold(
+                (
+                    BTreeMap::<PathBuf, PrerequisiteImageBuildAction>::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                |(mut prereqs, mut accumulated_actions, mut accumulated_alerts),
+                 (maybe_prereq, action, alerts)| {
+                    if let Some(prereq) = maybe_prereq {
+                        prereqs
+                            .entry(prereq.golden_master_path.clone())
+                            .or_insert(prereq);
+                    }
+                    accumulated_actions.push(action);
+                    accumulated_alerts.extend(alerts);
+                    (prereqs, accumulated_actions, accumulated_alerts)
+                },
+            );
 
         let orphan_actions = self.plan_orphan_domains(manifest)?;
         let actions: Vec<InstancePlanAction> = declared_actions
@@ -151,6 +225,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             .collect();
 
         Ok(OnehostPlan {
+            prerequisite_image_builds: deduplicated_prerequisites.into_values().collect(),
             actions,
             dangling_snapshots,
         })
@@ -207,7 +282,14 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
         instance_name: &str,
         instance_configuration: &InstanceConfiguration,
         manifest: &OnehostManifest,
-    ) -> Result<(InstancePlanAction, Vec<DanglingSnapshotAlert>), LifecycleError> {
+    ) -> Result<
+        (
+            Option<PrerequisiteImageBuildAction>,
+            InstancePlanAction,
+            Vec<DanglingSnapshotAlert>,
+        ),
+        LifecycleError,
+    > {
         let effective_pool = instance_configuration.effective_pool(instance_name)?;
         let target_pool_directory = self.hypervisor.resolve_pool_path(effective_pool)?;
 
@@ -270,7 +352,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             &injection_parameters,
         )?;
 
-        match self.hypervisor.domain_info(instance_name) {
+        let (action, dangling_snapshot_alerts) = match self.hypervisor.domain_info(instance_name) {
             Err(HypervisorError::DomainNotFound { .. }) => {
                 let create_action = InstancePlanAction::Create {
                     instance_name: instance_name.to_string(),
@@ -278,13 +360,13 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     target_pool: effective_pool.to_string(),
                     overlay_path,
                     base_cache_path,
-                    golden_master_path,
+                    golden_master_path: golden_master_path.clone(),
                     nvram_path,
                     nvram_template_path: manifest.storage.nvram_template.clone(),
                 };
-                Ok((create_action, Vec::new()))
+                (create_action, Vec::new())
             }
-            Err(hypervisor_failure) => Err(LifecycleError::from(hypervisor_failure)),
+            Err(hypervisor_failure) => return Err(LifecycleError::from(hypervisor_failure)),
             Ok(_) => {
                 let attached_devices = self.hypervisor.list_block_devices(instance_name)?;
 
@@ -398,8 +480,30 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     },
                 };
 
-                Ok((action, dangling_snapshot_alerts))
+                (action, dangling_snapshot_alerts)
             }
-        }
+        };
+
+        let prerequisite_build = action
+            .required_golden_master_path()
+            .filter(|required_master| self.storage.inspect_image(required_master).is_err())
+            .map(|required_master| {
+                let depot_iso_path = ContentAddressedImageResolver::resolve_depot_iso_path(
+                    &manifest.storage.depot_iso_dir,
+                    &instance_configuration.image,
+                );
+                let iso_fetch_required = !std::fs::metadata(&depot_iso_path)
+                    .map(|metadata| metadata.is_file() && metadata.len() > 0)
+                    .unwrap_or(false);
+
+                PrerequisiteImageBuildAction {
+                    image_tag: instance_configuration.image.clone(),
+                    golden_master_path: required_master.to_path_buf(),
+                    depot_iso_path,
+                    iso_fetch_required,
+                }
+            });
+
+        Ok((prerequisite_build, action, dangling_snapshot_alerts))
     }
 }

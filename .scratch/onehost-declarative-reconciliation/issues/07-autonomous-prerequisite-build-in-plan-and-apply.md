@@ -4,10 +4,10 @@
 
 **Blocked by:** 02: Advisory Host File Locking for Mutating Commands, 04: Stateless Orphan Domain Discovery and Purging, 05: Deterministic Extra ISO Mounting and Sanitized Guest Serial Streaming, 06: Internalized UUP ISO Fetcher Toolchain
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `OnehostPlan` separates execution into a de-duplicated prerequisite image build phase followed by instance reconciliation actions.
-- [ ] Shared base images referenced by multiple instances are scheduled for build only once in the plan.
-- [ ] `onehost apply` executes required image builds prior to creating instance copy-on-write overlays.
-- [ ] Overlay disks are provisioned backed by newly built or existing golden master base images with read-only permissions (`0444`).
-- [ ] End-to-end reconciliation succeeds from a clean depot without requiring manual pre-build commands.
+- [x] `OnehostPlan` separates execution into a de-duplicated prerequisite image build phase followed by instance reconciliation actions.
+- [x] Shared base images referenced by multiple instances are scheduled for build only once in the plan.
+- [x] `onehost apply` executes required image builds prior to creating instance copy-on-write overlays.
+- [x] Overlay disks are provisioned backed by newly built or existing golden master base images with read-only permissions (`0444`).
+- [x] End-to-end reconciliation succeeds from a clean depot without requiring manual pre-build commands.

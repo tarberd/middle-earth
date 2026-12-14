@@ -5,6 +5,7 @@ use crate::config::validation::ManifestValidationError;
 use crate::domain::diff::DomainXmlDiffError;
 use crate::domain::template::{DomainTemplateEngine, DomainTemplateSynthesisError};
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
+use crate::image::builder::ImageBuilderError;
 use crate::image::tag::{FlavorResolutionError, ImageTagParseError};
 use crate::storage::StorageError;
 
@@ -16,7 +17,7 @@ pub use applier::DomainLifecycleApplier;
 pub use destroyer::{DestroyOptions, DomainLifecycleDestroyer};
 pub use planner::{
     DanglingSnapshotAlert, DomainLifecyclePlanner, InstancePlanAction, OnehostPlan,
-    TemplateResolver,
+    PrerequisiteImageBuildAction, TemplateResolver,
 };
 
 /// Enumerates errors that can occur during domain lifecycle planning, application, or destruction.
@@ -80,6 +81,12 @@ pub enum LifecycleError {
         "Hypervisor is not quiescent: managed domain(s) {active_domains:?} must be shut off before planning or applying changes"
     )]
     HypervisorNotQuiescent { active_domains: Vec<String> },
+
+    #[error("Image build error: {source}")]
+    ImageBuilderError {
+        #[from]
+        source: ImageBuilderError,
+    },
 
     #[error("I/O error during lifecycle management: {source}")]
     IoError {

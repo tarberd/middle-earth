@@ -299,53 +299,68 @@ fn resolve_manifest_path_with_xdg(
 
 /// Formats a human-readable OpenTofu-style execution plan diff.
 pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
-    let actions_output = plan
-        .actions
-        .iter()
-        .map(|action| match action {
-            InstancePlanAction::Create {
-                instance_name,
-                target_pool,
-                golden_master_path,
-                ..
-            } => {
-                format!(
-                    "  + create instance '{instance_name}' in pool '{target_pool}' (base: {})",
-                    golden_master_path.display()
-                )
-            }
-            InstancePlanAction::UpdateDomainXml {
-                instance_name,
-                diff_summary,
-                ..
-            } => {
-                format!("  ~ update instance '{instance_name}' domain XML\n{diff_summary}")
-            }
-            InstancePlanAction::Recreate {
-                instance_name,
-                reason,
-                ..
-            } => {
-                format!("  ! recreate instance '{instance_name}': {reason}")
-            }
-            InstancePlanAction::RelocateStoragePool {
-                instance_name,
-                source_pool,
-                target_pool,
-                ..
-            } => {
-                format!("  > relocate instance '{instance_name}' storage from '{source_pool}' -> '{target_pool}'")
-            }
-            InstancePlanAction::Delete { instance_name, .. } => {
-                format!("  - destroy instance '{instance_name}'")
-            }
-            InstancePlanAction::NoOp { instance_name } => {
-                format!("  <= no-op instance '{instance_name}' (matches declared state)")
-            }
-        })
+    let prerequisite_lines = plan.prerequisite_image_builds.iter().map(|prereq| {
+        let fetch_suffix = if prereq.iso_fetch_required {
+            " (will fetch missing UUP ISO)"
+        } else {
+            ""
+        };
+        format!(
+            "  * build base image '{}' -> {}{}",
+            prereq.image_tag,
+            prereq.golden_master_path.display(),
+            fetch_suffix
+        )
+    });
+
+    let action_lines = plan.actions.iter().map(|action| match action {
+        InstancePlanAction::Create {
+            instance_name,
+            target_pool,
+            golden_master_path,
+            ..
+        } => {
+            format!(
+                "  + create instance '{instance_name}' in pool '{target_pool}' (base: {})",
+                golden_master_path.display()
+            )
+        }
+        InstancePlanAction::UpdateDomainXml {
+            instance_name,
+            diff_summary,
+            ..
+        } => {
+            format!("  ~ update instance '{instance_name}' domain XML\n{diff_summary}")
+        }
+        InstancePlanAction::Recreate {
+            instance_name,
+            reason,
+            ..
+        } => {
+            format!("  ! recreate instance '{instance_name}': {reason}")
+        }
+        InstancePlanAction::RelocateStoragePool {
+            instance_name,
+            source_pool,
+            target_pool,
+            ..
+        } => {
+            format!("  > relocate instance '{instance_name}' storage from '{source_pool}' -> '{target_pool}'")
+        }
+        InstancePlanAction::Delete { instance_name, .. } => {
+            format!("  - destroy instance '{instance_name}'")
+        }
+        InstancePlanAction::NoOp { instance_name } => {
+            format!("  <= no-op instance '{instance_name}' (matches declared state)")
+        }
+    });
+
+    let actions_output = prerequisite_lines
+        .chain(action_lines)
         .collect::<Vec<_>>()
         .join("\n");
 
+    let count_builds = plan.prerequisite_image_builds.len();
     let count_creates = plan
         .actions
         .iter()
@@ -373,9 +388,15 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
         .filter(|action| matches!(action, InstancePlanAction::Delete { .. }))
         .count();
 
+    let build_prefix = if count_builds > 0 {
+        format!("{count_builds} to build, ")
+    } else {
+        String::new()
+    };
+
     format!(
-        "Onehost Execution Plan\n\n{}\n\nPlan: {} to add, {} to change, {} to recreate, {} to destroy.",
-        actions_output, count_creates, count_updates, count_recreates, count_destroys
+        "Onehost Execution Plan\n\n{}\n\nPlan: {}{} to add, {} to change, {} to recreate, {} to destroy.",
+        actions_output, build_prefix, count_creates, count_updates, count_recreates, count_destroys
     )
 }
 
@@ -571,12 +592,11 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let planner = DomainLifecyclePlanner::new(hypervisor, storage);
-            let mut plan = planner.plan(&manifest)?;
-
-            if let Some(ref target_name) = args.instance {
-                plan.actions
-                    .retain(|action| action.instance_name() == target_name);
-            }
+            let raw_plan = planner.plan(&manifest)?;
+            let plan = match args.instance {
+                Some(ref target_name) => raw_plan.filter_for_instance(target_name),
+                None => raw_plan,
+            };
 
             if cli.json {
                 let serialized = serde_json::to_string_pretty(&plan)?;
@@ -596,15 +616,14 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let planner = DomainLifecyclePlanner::new(hypervisor, storage);
-            let mut plan = planner.plan(&manifest)?;
-
-            if let Some(ref target_name) = args.instance {
-                plan.actions
-                    .retain(|action| action.instance_name() == target_name);
-            }
+            let raw_plan = planner.plan(&manifest)?;
+            let plan = match args.instance {
+                Some(ref target_name) => raw_plan.filter_for_instance(target_name),
+                None => raw_plan,
+            };
 
             let applier = DomainLifecycleApplier::new(hypervisor, storage);
-            applier.apply(&plan)?;
+            applier.apply_with_manifest(&plan, &manifest)?;
 
             writeln!(
                 output,

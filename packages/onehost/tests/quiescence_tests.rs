@@ -292,6 +292,7 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
     let nvram_path = fixture.nvram_dir.join("win11-gollum_VARS.fd");
 
     let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::Create {
             instance_name: "win11-gollum".to_string(),
             concrete_xml: "<domain type='kvm'><name>win11-gollum</name></domain>".to_string(),
