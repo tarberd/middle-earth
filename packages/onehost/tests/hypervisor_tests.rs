@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use onehost::hypervisor::{
-    BlockDeviceInfo, DomainState, HypervisorError, parse_domblklist_output, parse_dominfo_output,
-    parse_pool_target_path,
+    BlockDeviceInfo, DomainState, HypervisorError, parse_domain_list_output,
+    parse_domblklist_output, parse_dominfo_output, parse_pool_target_path,
 };
 
 const SAMPLE_POOL_XML: &str = r#"
@@ -142,5 +142,19 @@ fn test_virsh_parsing_domblklist() {
             source_file: Some(PathBuf::from("/data/kvm/data.qcow2")),
             device_type: "disk".to_string(),
         }
+    );
+}
+
+#[test]
+fn test_virsh_parsing_domain_list() {
+    let raw = "win11-gollum\n  win11-beruthiel  \n\nlegacy-linux\n";
+    let domains = parse_domain_list_output(raw);
+    assert_eq!(
+        domains,
+        vec![
+            "win11-gollum".to_string(),
+            "win11-beruthiel".to_string(),
+            "legacy-linux".to_string()
+        ]
     );
 }

@@ -147,6 +147,16 @@ pub fn parse_dominfo_output(
     Ok(parsed_info)
 }
 
+/// Pure parser: parses `virsh list --all --name` stdout into domain names.
+pub fn parse_domain_list_output(raw_output: &str) -> Vec<String> {
+    raw_output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
 /// Pure parser: parses `virsh domblklist <domain> --details` stdout into BlockDeviceInfo entries.
 pub fn parse_domblklist_output(raw_output: &str) -> Result<Vec<BlockDeviceInfo>, HypervisorError> {
     Ok(raw_output
@@ -346,5 +356,10 @@ impl Hypervisor for VirshHypervisor {
             .filter(|line| !line.is_empty())
             .map(ToString::to_string)
             .collect())
+    }
+
+    fn list_domains(&self) -> Result<Vec<String>, HypervisorError> {
+        let raw_output = self.execute_command(&["list", "--all", "--name"])?;
+        Ok(parse_domain_list_output(&raw_output))
     }
 }

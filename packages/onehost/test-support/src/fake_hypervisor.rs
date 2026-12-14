@@ -588,4 +588,18 @@ impl Hypervisor for FakeHypervisor {
             .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
         Ok(locked_state.storage_pools.keys().cloned().collect())
     }
+
+    fn list_domains(&self) -> Result<Vec<String>, HypervisorError> {
+        let locked_state = self
+            .state
+            .lock()
+            .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
+        Ok(locked_state
+            .domains
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect())
+    }
 }

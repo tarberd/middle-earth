@@ -4,9 +4,9 @@
 
 **Blocked by:** 01: Manifest Schema Simplification, Canonical Release Tuple, and Dynamic Content Hashing
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Synthesized concrete domain XML includes the `<metadata><onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true"/></metadata>` block.
-- [ ] Generated domain XML with metadata conforms to libvirt schema requirements.
-- [ ] Hypervisor abstraction provides domain enumeration across all defined domains on the host.
-- [ ] Planning or applying against a hypervisor where any declared instance or onehost-tagged domain is running or paused halts immediately with a hypervisor quiescence error.
+- [x] Synthesized concrete domain XML includes the `<metadata><onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true"/></metadata>` block.
+- [x] Generated domain XML with metadata conforms to libvirt schema requirements.
+- [x] Hypervisor abstraction provides domain enumeration across all defined domains on the host.
+- [x] Planning or applying against a hypervisor where any declared instance or onehost-tagged domain is running or paused halts immediately with a hypervisor quiescence error.

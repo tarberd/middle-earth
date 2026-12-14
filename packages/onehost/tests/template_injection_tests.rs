@@ -77,10 +77,22 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
     assert!(synthesized_xml.contains("dev='sda'") || synthesized_xml.contains("dev=\"sda\""));
     assert!(synthesized_xml.contains("bus='sata'") || synthesized_xml.contains("bus=\"sata\""));
 
-    // 4. Custom namespace and role attributes stripped cleanly
-    assert!(!synthesized_xml.contains("xmlns:onehost"));
+    // 4. Custom role attributes stripped cleanly, root xmlns:onehost removed, and metadata injected
     assert!(!synthesized_xml.contains("onehost:role"));
     assert!(!synthesized_xml.contains("os-disk"));
+    let root_opening_tag = synthesized_xml.lines().next().unwrap_or("");
+    assert!(
+        !root_opening_tag.contains("xmlns:onehost"),
+        "Root <domain> element must strip xmlns:onehost, got: {root_opening_tag}"
+    );
+    assert!(synthesized_xml.contains("<metadata>"));
+    assert!(synthesized_xml.contains("onehost:instance"));
+    assert!(synthesized_xml.contains("https://middle-earth.internal/onehost"));
+    assert!(synthesized_xml.contains("managed=\"true\""));
+    assert!(
+        DomainTemplateEngine::is_onehost_managed_domain(&synthesized_xml)
+            .expect("parse synthesized xml")
+    );
 
     // 5. Unmanaged data disk untouched
     assert!(synthesized_xml.contains("/data/games/data.qcow2"));
@@ -211,5 +223,77 @@ fn test_fails_when_uuid_element_missing() {
     assert_eq!(
         result,
         Err(DomainTemplateSynthesisError::MissingUuidElement)
+    );
+}
+
+#[test]
+fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_validate() {
+    let template_with_existing_metadata = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+  <name>TEMPLATE-PLACEHOLDER</name>
+  <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
+      <libosinfo:os id="http://microsoft.com/win/11"/>
+    </libosinfo:libosinfo>
+  </metadata>
+  <memory unit='KiB'>8388608</memory>
+  <vcpu placement='static'>4</vcpu>
+  <os>
+    <type arch='x86_64' machine='pc-q35-8.2'>hvm</type>
+    <loader readonly='yes' type='pflash'>/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd</loader>
+    <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd'>/placeholder/nvram.fd</nvram>
+  </os>
+  <devices>
+    <disk type='file' device='disk' onehost:role='os-disk'>
+      <target dev='sda' bus='sata'/>
+    </disk>
+  </devices>
+</domain>"#;
+
+    let parameters = DomainTemplateInjectionParameters {
+        instance_name: "win11-gollum",
+        instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
+        overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
+        instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
+        nvram_template_path: Some(Path::new("/run/libvirt/nix-ovmf/edk2-i386-vars.fd")),
+        ovmf_code_path: Some(Path::new(
+            "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd",
+        )),
+    };
+
+    let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
+        template_with_existing_metadata,
+        &parameters,
+    )
+    .expect("synthesize concrete domain xml");
+
+    assert!(synthesized_xml.contains("libosinfo:libosinfo"));
+    assert!(
+        DomainTemplateEngine::is_onehost_managed_domain(&synthesized_xml)
+            .expect("detect managed metadata")
+    );
+    assert!(
+        !DomainTemplateEngine::is_onehost_managed_domain(
+            "<domain type='kvm'><name>unmanaged</name></domain>"
+        )
+        .expect("detect unmanaged xml")
+    );
+
+    let temp_dir = tempfile::tempdir().expect("create tempdir");
+    let xml_file_path = temp_dir.path().join("domain.xml");
+    std::fs::write(&xml_file_path, &synthesized_xml).expect("write synthesized domain xml");
+
+    let validation_output = std::process::Command::new("virt-xml-validate")
+        .arg(&xml_file_path)
+        .arg("domain")
+        .output()
+        .expect("execute virt-xml-validate");
+
+    assert!(
+        validation_output.status.success(),
+        "virt-xml-validate failed:\nstdout: {}\nstderr: {}\nxml:\n{}",
+        String::from_utf8_lossy(&validation_output.stdout),
+        String::from_utf8_lossy(&validation_output.stderr),
+        synthesized_xml
     );
 }

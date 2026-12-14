@@ -18,6 +18,11 @@ pub enum DomainState {
 }
 
 impl DomainState {
+    /// Returns `true` only when the domain is cleanly shut off and safe for lifecycle mutations.
+    pub fn is_quiescent(self) -> bool {
+        matches!(self, Self::Shutoff)
+    }
+
     /// Parses domain state from `virsh dominfo` state string.
     pub fn from_virsh_state(raw_state: &str) -> Self {
         let normalized = raw_state.trim().to_lowercase();
@@ -179,6 +184,9 @@ pub trait Hypervisor: Send + Sync {
 
     /// Lists names of all storage pools known to the hypervisor.
     fn list_storage_pools(&self) -> Result<Vec<String>, HypervisorError>;
+
+    /// Lists names of all domains defined on the hypervisor (active and inactive).
+    fn list_domains(&self) -> Result<Vec<String>, HypervisorError>;
 
     /// Resolves the storage pool name whose target path matches `target_path`.
     fn resolve_pool_name_by_path(

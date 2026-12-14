@@ -216,7 +216,7 @@ fn test_plan_emits_noop_when_live_state_matches_declared_state() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -281,7 +281,7 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -351,7 +351,7 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -429,7 +429,7 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -604,7 +604,7 @@ fn test_plan_detects_dangling_snapshot_from_interrupted_backup() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,

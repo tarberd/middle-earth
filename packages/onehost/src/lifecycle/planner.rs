@@ -121,6 +121,11 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
 
     /// Evaluates the declared manifest against live hypervisor and storage state.
     pub fn plan(&self, manifest: &OnehostManifest) -> Result<OnehostPlan, LifecycleError> {
+        crate::lifecycle::ensure_hypervisor_quiescent(
+            self.hypervisor,
+            manifest.instances.keys().cloned(),
+        )?;
+
         let planned_instances = manifest
             .instances
             .iter()

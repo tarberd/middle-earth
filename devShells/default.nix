@@ -16,6 +16,7 @@ mkFlakeModule { } {
         pkgs.clippy
         pkgs.gcc
         pkgs.qemu-utils
+        pkgs.libvirt
       ];
     };
   };

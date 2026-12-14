@@ -145,7 +145,7 @@ fn test_apply_update_domain_xml_redefines_domain() {
     );
     let initial_domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -217,7 +217,7 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,
@@ -325,7 +325,7 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
 
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: false,
@@ -411,7 +411,7 @@ fn test_apply_delete_action_deprovisions() {
     );
     let domain_info = DomainInfo {
         name: "win11-gollum".to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(16),
         memory_kib: Some(16777216),
         autostart: true,

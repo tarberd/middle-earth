@@ -26,7 +26,10 @@ mkFlakeModule { } (
     };
     cargoLock.lockFile = ./Cargo.lock;
     nativeBuildInputs = [ pkgs.makeWrapper ];
-    nativeCheckInputs = [ pkgs.qemu-utils ];
+    nativeCheckInputs = [
+      pkgs.qemu-utils
+      pkgs.libvirt
+    ];
     postInstall = ''
       wrapProgram $out/bin/onehost \
         --prefix PATH : ${

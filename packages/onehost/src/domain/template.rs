@@ -3,6 +3,9 @@ use thiserror::Error;
 
 use super::element::{DomainXmlElement, DomainXmlParseError};
 
+/// XML namespace URI identifying Onehost-managed domain metadata.
+pub const ONEHOST_METADATA_NAMESPACE: &str = "https://middle-earth.internal/onehost";
+
 /// Enumerates errors that can occur during domain template XML synthesis.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum DomainTemplateSynthesisError {
@@ -101,14 +104,24 @@ impl DomainTemplateEngine {
             })
             .collect();
 
+        let has_metadata = children.iter().any(|child| child.tag_name == "metadata");
+
         let transformed_children: Vec<DomainXmlElement> = children
             .into_iter()
-            .map(|child| match child.tag_name.as_str() {
-                "name" => child.with_replaced_text(injection_parameters.instance_name),
-                "uuid" => child.with_replaced_text(injection_parameters.instance_uuid),
-                "os" => Self::transform_os_node(child, injection_parameters),
-                "devices" => Self::transform_devices_node(child, injection_parameters),
-                _ => child,
+            .flat_map(|child| match child.tag_name.as_str() {
+                "name" => vec![child.with_replaced_text(injection_parameters.instance_name)],
+                "uuid" => {
+                    let updated_uuid = child.with_replaced_text(injection_parameters.instance_uuid);
+                    if has_metadata {
+                        vec![updated_uuid]
+                    } else {
+                        vec![updated_uuid, Self::build_metadata_element()]
+                    }
+                }
+                "metadata" => vec![Self::inject_onehost_metadata(child)],
+                "os" => vec![Self::transform_os_node(child, injection_parameters)],
+                "devices" => vec![Self::transform_devices_node(child, injection_parameters)],
+                _ => vec![child],
             })
             .collect();
 
@@ -117,6 +130,39 @@ impl DomainTemplateEngine {
             .with_children(transformed_children);
 
         Ok(transformed_domain.to_xml_string(0))
+    }
+
+    /// Inspects domain XML and returns `true` when it carries the Onehost managed metadata marker.
+    pub fn is_onehost_managed_domain(domain_xml: &str) -> Result<bool, DomainXmlParseError> {
+        let root = DomainXmlElement::parse(domain_xml)?;
+        let is_managed = root
+            .find_child_by_tag("metadata")
+            .is_some_and(|metadata| {
+                metadata.children.iter().any(|child| {
+                    child.tag_name == "onehost:instance"
+                        && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
+                        && child.has_attribute_value("managed", "true")
+                })
+            });
+        Ok(is_managed)
+    }
+
+    fn build_onehost_instance_marker() -> DomainXmlElement {
+        DomainXmlElement::new("onehost:instance")
+            .with_attribute("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
+            .with_attribute("managed", "true")
+    }
+
+    fn build_metadata_element() -> DomainXmlElement {
+        DomainXmlElement::new("metadata").with_child(Self::build_onehost_instance_marker())
+    }
+
+    fn inject_onehost_metadata(metadata_node: DomainXmlElement) -> DomainXmlElement {
+        metadata_node
+            .transform_children(|child| {
+                (child.tag_name != "onehost:instance").then_some(child)
+            })
+            .with_child(Self::build_onehost_instance_marker())
     }
 
     fn is_designated_os_disk(element: &DomainXmlElement) -> bool {

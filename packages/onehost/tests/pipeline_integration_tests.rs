@@ -231,7 +231,10 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
         format!(r#"<source file="{}"/>"#, expected_overlay_path.display());
     assert!(registered_xml.contains(&expected_overlay_fragment));
     assert!(!registered_xml.contains("onehost:role"));
-    assert!(!registered_xml.contains("xmlns:onehost"));
+    let root_opening_tag = registered_xml.lines().next().unwrap_or("");
+    assert!(!root_opening_tag.contains("xmlns:onehost"));
+    assert!(registered_xml.contains("<metadata>"));
+    assert!(registered_xml.contains("onehost:instance"));
 
     assert!(expected_overlay_path.exists());
     let overlay_inspection = storage

@@ -1,5 +1,5 @@
-use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
-use crate::lifecycle::LifecycleError;
+use crate::hypervisor::traits::{Hypervisor, HypervisorError};
+use crate::lifecycle::{LifecycleError, ensure_hypervisor_quiescent};
 use crate::lifecycle::planner::{InstancePlanAction, OnehostPlan};
 use crate::storage::{QemuImgStorage, StorageError};
 
@@ -18,8 +18,15 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
         }
     }
 
-    /// Executes the planned reconciliation actions sequentially.
+    /// Executes the planned reconciliation actions sequentially after verifying hypervisor quiescence.
     pub fn apply(&self, plan: &OnehostPlan) -> Result<(), LifecycleError> {
+        ensure_hypervisor_quiescent(
+            self.hypervisor,
+            plan.actions
+                .iter()
+                .map(|action| action.instance_name().to_string()),
+        )?;
+
         plan.actions
             .iter()
             .try_fold((), |(), action| self.apply_action(action))
@@ -79,13 +86,6 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 nvram_template_path,
                 ..
             } => {
-                // Graceful shutdown if running
-                self.hypervisor
-                    .domain_info(instance_name)
-                    .is_ok_and(|domain_info| domain_info.state == DomainState::Running)
-                    .then(|| self.hypervisor.shutdown_domain(instance_name))
-                    .transpose()?;
-
                 // Undefine domain and clean up NVRAM (idempotent if already not defined)
                 match self.hypervisor.undefine_domain(instance_name, true) {
                     Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
@@ -125,7 +125,6 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
             }
 
             InstancePlanAction::RelocateStoragePool {
-                instance_name,
                 source_pool,
                 target_pool,
                 source_overlay_path,
@@ -133,14 +132,8 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 target_base_cache_path,
                 golden_master_path,
                 concrete_xml,
+                ..
             } => {
-                // Ensure VM is shut off before disk move
-                self.hypervisor
-                    .domain_info(instance_name)
-                    .is_ok_and(|domain_info| domain_info.state == DomainState::Running)
-                    .then(|| self.hypervisor.shutdown_domain(instance_name))
-                    .transpose()?;
-
                 // Ensure golden master base image is cached in target pool
                 self.storage
                     .inspect_image(target_base_cache_path)
@@ -172,12 +165,6 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                 instance_name,
                 target_pool,
             } => {
-                self.hypervisor
-                    .domain_info(instance_name)
-                    .is_ok_and(|domain_info| domain_info.state == DomainState::Running)
-                    .then(|| self.hypervisor.shutdown_domain(instance_name))
-                    .transpose()?;
-
                 match self.hypervisor.undefine_domain(instance_name, true) {
                     Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
                     Err(error) => Err(error),
