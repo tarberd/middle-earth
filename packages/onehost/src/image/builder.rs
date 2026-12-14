@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use thiserror::Error;
@@ -64,6 +66,9 @@ pub enum ImageBuilderError {
     #[error("OEMDRV derivation path '{path}' does not exist on host filesystem")]
     OemdrvNotFound { path: PathBuf },
 
+    #[error("Declared extra ISO '{key}' at '{path}' does not exist on host filesystem")]
+    ExtraIsoNotFound { key: String, path: PathBuf },
+
     #[error("TPM emulator (swtpm) failed: {details}")]
     SwtpmError { details: String },
 
@@ -80,9 +85,109 @@ pub enum ImageBuilderError {
     StorageError(#[from] StorageError),
 
     #[error("I/O error during image build: {0}")]
-    IoError(#[from] std::io::Error),
+    IoError(#[from] io::Error),
 }
 
+
+#[derive(Clone, Copy)]
+enum AnsiSanitizerState {
+    Normal,
+    Escape,
+    Csi,
+    Osc,
+    OscEscape,
+}
+
+/// Pure sanitizer that strips ANSI CSI/OSC/ESC terminal reset sequences and raw control characters
+/// from a guest serial (`COM1`) line so host terminal state cannot be corrupted.
+pub fn sanitize_guest_serial_line(raw_line: &str) -> String {
+    let (_, sanitized) = raw_line.chars().fold(
+        (AnsiSanitizerState::Normal, String::with_capacity(raw_line.len())),
+        |(state, mut buffer), character| match state {
+            AnsiSanitizerState::Normal => match character {
+                '\x1b' => (AnsiSanitizerState::Escape, buffer),
+                '\r' => (AnsiSanitizerState::Normal, buffer),
+                '\t' => {
+                    buffer.push('\t');
+                    (AnsiSanitizerState::Normal, buffer)
+                }
+                ch if !ch.is_control() => {
+                    buffer.push(ch);
+                    (AnsiSanitizerState::Normal, buffer)
+                }
+                _ => (AnsiSanitizerState::Normal, buffer),
+            },
+            AnsiSanitizerState::Escape => match character {
+                '[' => (AnsiSanitizerState::Csi, buffer),
+                ']' => (AnsiSanitizerState::Osc, buffer),
+                ' '..='/' => (AnsiSanitizerState::Escape, buffer),
+                _ => (AnsiSanitizerState::Normal, buffer),
+            },
+            AnsiSanitizerState::Csi => match character {
+                '@'..='~' => (AnsiSanitizerState::Normal, buffer),
+                _ => (AnsiSanitizerState::Csi, buffer),
+            },
+            AnsiSanitizerState::Osc => match character {
+                '\x07' => (AnsiSanitizerState::Normal, buffer),
+                '\x1b' => (AnsiSanitizerState::OscEscape, buffer),
+                _ => (AnsiSanitizerState::Osc, buffer),
+            },
+            AnsiSanitizerState::OscEscape => match character {
+                '\\' => (AnsiSanitizerState::Normal, buffer),
+                _ => (AnsiSanitizerState::Osc, buffer),
+            },
+        },
+    );
+    sanitized
+}
+
+/// Streams guest serial lines in real time to `writer`, sanitizing escape sequences and prefixing
+/// each non-empty line with `[guest-serial] `.
+pub fn stream_guest_serial<R: BufRead, W: Write>(reader: R, writer: &mut W) -> io::Result<()> {
+    reader.lines().try_fold((), |(), line_result| {
+        let raw_line = line_result?;
+        let sanitized = sanitize_guest_serial_line(&raw_line);
+        if !sanitized.is_empty() {
+            writeln!(writer, "[guest-serial] {sanitized}")?;
+            writer.flush()?;
+        }
+        Ok(())
+    })
+}
+
+fn build_cdrom_arguments(cdrom_paths: &[&Path]) -> Vec<String> {
+    const PORTS_PER_AHCI_CONTROLLER: usize = 6;
+    let controller_count = cdrom_paths.len().div_ceil(PORTS_PER_AHCI_CONTROLLER);
+
+    let controller_args = (0..controller_count).flat_map(|controller_index| {
+        [
+            "-device".to_string(),
+            format!("ahci,id=ahci{controller_index}"),
+        ]
+    });
+
+    let drive_and_device_args =
+        cdrom_paths
+            .iter()
+            .enumerate()
+            .flat_map(|(drive_index, iso_path)| {
+                let controller_index = drive_index / PORTS_PER_AHCI_CONTROLLER;
+                let port_index = drive_index % PORTS_PER_AHCI_CONTROLLER;
+                [
+                    "-drive".to_string(),
+                    format!(
+                        "id=cdrom-{drive_index},if=none,media=cdrom,readonly=on,file={}",
+                        iso_path.display()
+                    ),
+                    "-device".to_string(),
+                    format!(
+                        "ide-cd,drive=cdrom-{drive_index},bus=ahci{controller_index}.{port_index}"
+                    ),
+                ]
+            });
+
+    controller_args.chain(drive_and_device_args).collect()
+}
 
 /// Orchestrates unattended installation of Windows golden master images using headless QEMU, swtpm, and OEMDRV media.
 #[derive(Debug, Clone)]
@@ -154,12 +259,14 @@ impl<'a> ImageBuilder<'a> {
         }
     }
 
-    /// Executes QEMU installation VM with background swtpm emulator, ensuring swtpm child process is killed and reaped.
-    fn execute_qemu_with_swtpm(
+    /// Executes QEMU installation VM with background swtpm emulator, streaming sanitized guest serial (`COM1`)
+    /// output in real time and ensuring swtpm child process is killed and reaped.
+    fn execute_qemu_with_swtpm<W: Write>(
         &self,
         swtpm_directory: &Path,
         swtpm_socket_path: &Path,
-        qemu_arguments: &[&str],
+        qemu_arguments: &[String],
+        serial_sink: &mut W,
     ) -> Result<(), ImageBuilderError> {
         std::fs::create_dir_all(swtpm_directory)?;
         let swtpm_state_arg = format!("dir={}", swtpm_directory.display());
@@ -185,9 +292,45 @@ impl<'a> ImageBuilder<'a> {
                 ),
             })?;
 
-        let qemu_result = Command::new(&self.qemu_binary_path)
-            .args(qemu_arguments)
-            .output();
+        let qemu_execution_result = (|| -> Result<(std::process::ExitStatus, String), io::Error> {
+            let mut qemu_child = Command::new(&self.qemu_binary_path)
+                .args(qemu_arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+
+            let maybe_stdout = qemu_child.stdout.take();
+            let maybe_stderr = qemu_child.stderr.take();
+
+            let (serial_result, stderr_text) = std::thread::scope(|scope| {
+                let stderr_handle = scope.spawn(move || {
+                    maybe_stderr
+                        .map(|mut stderr_pipe| {
+                            let mut captured = String::new();
+                            stderr_pipe.read_to_string(&mut captured).map(|_| captured)
+                        })
+                        .transpose()
+                        .map(Option::unwrap_or_default)
+                });
+
+                let stream_outcome = maybe_stdout
+                    .map(|stdout_pipe| stream_guest_serial(BufReader::new(stdout_pipe), serial_sink))
+                    .transpose()
+                    .map(|_| ());
+
+                let captured_stderr = stderr_handle
+                    .join()
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                (stream_outcome, captured_stderr)
+            });
+
+            let exit_status = qemu_child.wait()?;
+            serial_result?;
+            Ok((exit_status, stderr_text))
+        })();
 
         if let Err(kill_error) = swtpm_child.kill() {
             tracing::debug!(
@@ -202,13 +345,13 @@ impl<'a> ImageBuilder<'a> {
             );
         }
 
-        let qemu_output = qemu_result.map_err(ImageBuilderError::IoError)?;
+        let (exit_status, stderr_text) = qemu_execution_result.map_err(ImageBuilderError::IoError)?;
 
-        (qemu_output.status.success())
+        (exit_status.success())
             .then_some(())
             .ok_or_else(|| ImageBuilderError::QemuExecutionFailed {
-                exit_code: qemu_output.status.code(),
-                stderr: String::from_utf8_lossy(&qemu_output.stderr).to_string(),
+                exit_code: exit_status.code(),
+                stderr: stderr_text,
             })
     }
 
@@ -229,12 +372,26 @@ impl<'a> ImageBuilder<'a> {
             })
     }
 
-    /// Builds a content-addressed golden master image according to the specified image tag and options.
+    /// Builds a content-addressed golden master image according to the specified image tag and options,
+    /// streaming sanitized guest serial output to stderr.
     pub fn build_image(
         &self,
         manifest: &OnehostManifest,
         image_tag: &ImageTagSpecification,
         options: &ImageBuildOptions,
+    ) -> Result<ImageBuildOutcome, ImageBuilderError> {
+        let mut stderr_sink = io::stderr();
+        self.build_image_with_serial_sink(manifest, image_tag, options, &mut stderr_sink)
+    }
+
+    /// Builds a content-addressed golden master image, writing sanitized guest serial (`COM1`) lines
+    /// to `serial_sink` in real time.
+    pub fn build_image_with_serial_sink<W: Write>(
+        &self,
+        manifest: &OnehostManifest,
+        image_tag: &ImageTagSpecification,
+        options: &ImageBuildOptions,
+        serial_sink: &mut W,
     ) -> Result<ImageBuildOutcome, ImageBuilderError> {
         // 1. Resolve flavor derivation metadata and content hash
         let flavor_config = manifest.flavors.get(&image_tag.flavor).ok_or_else(|| {
@@ -250,6 +407,23 @@ impl<'a> ImageBuilder<'a> {
             .then_some(())
             .ok_or_else(|| ImageBuilderError::OemdrvNotFound {
                 path: flavor_config.oemdrv_path.clone(),
+            })?;
+
+        let sorted_extra_isos: BTreeMap<&str, &PathBuf> = flavor_config
+            .extra_isos
+            .iter()
+            .map(|(iso_key, iso_path)| (iso_key.as_str(), iso_path))
+            .collect();
+
+        sorted_extra_isos
+            .iter()
+            .try_fold((), |(), (iso_key, iso_path)| {
+                iso_path.exists().then_some(()).ok_or_else(|| {
+                    ImageBuilderError::ExtraIsoNotFound {
+                        key: (*iso_key).to_string(),
+                        path: (*iso_path).clone(),
+                    }
+                })
             })?;
 
         let content_hash = self
@@ -332,13 +506,15 @@ impl<'a> ImageBuilder<'a> {
                 "file={},if=virtio,format=qcow2,cache=none",
                 scratch_disk_path.display()
             );
-            let win_iso_argument =
-                format!("file={},media=cdrom,readonly=on", win_iso_path.display());
-            let oemdrv_iso_argument =
-                format!("file={},media=cdrom,readonly=on", oemdrv_path.display());
             let monitor_argument = format!("unix:{},server,nowait", monitor_socket_path.display());
 
-            let qemu_arguments = [
+            let ordered_cdrom_paths: Vec<&Path> = [win_iso_path.as_path(), oemdrv_path.as_path()]
+                .into_iter()
+                .chain(sorted_extra_isos.values().map(|path| path.as_path()))
+                .collect();
+            let cdrom_arguments = build_cdrom_arguments(&ordered_cdrom_paths);
+
+            let qemu_arguments: Vec<String> = [
                 "-enable-kvm",
                 "-cpu",
                 "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
@@ -358,18 +534,27 @@ impl<'a> ImageBuilder<'a> {
                 "tpm-tis,tpmdev=tpm0",
                 "-drive",
                 &build_drive_argument,
-                "-drive",
-                &win_iso_argument,
-                "-drive",
-                &oemdrv_iso_argument,
-                "-net",
-                "nic,model=virtio",
-                "-net",
-                "user",
-                "-monitor",
-                &monitor_argument,
-                "-nographic",
-            ];
+            ]
+            .into_iter()
+            .map(ToString::to_string)
+            .chain(cdrom_arguments)
+            .chain(
+                [
+                    "-net",
+                    "nic,model=virtio",
+                    "-net",
+                    "user",
+                    "-monitor",
+                    &monitor_argument,
+                    "-display",
+                    "none",
+                    "-serial",
+                    "stdio",
+                ]
+                .into_iter()
+                .map(ToString::to_string),
+            )
+            .collect();
 
             let temporary_master_filename = format!("{golden_master_filename}.tmp");
             let temporary_master_path = manifest
@@ -391,6 +576,7 @@ impl<'a> ImageBuilder<'a> {
                     &swtpm_directory,
                     &swtpm_socket_path,
                     &qemu_arguments,
+                    serial_sink,
                 )?;
 
                 // 8. Atomic Master Promotion Sequence

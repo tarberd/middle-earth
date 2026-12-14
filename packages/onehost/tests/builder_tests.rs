@@ -6,6 +6,7 @@ use onehost::config::model::{
 };
 use onehost::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
+    sanitize_guest_serial_line,
 };
 use onehost::image::tag::{FlavorResolutionError, ImageTagSpecification};
 use onehost::storage::QemuImgStorage;
@@ -576,4 +577,155 @@ fn test_builder_swtpm_process_failure_aborts_and_cleans_up() {
     assert!(!fixture.golden_master_path().exists());
     assert!(!fixture.temporary_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
+}
+
+#[test]
+fn test_sanitize_guest_serial_line_strips_terminal_reset_and_csi_escape_sequences() {
+    assert_eq!(
+        sanitize_guest_serial_line("\x1b[2J\x1b[HWindows Setup Started\x1bc\r"),
+        "Windows Setup Started"
+    );
+    assert_eq!(
+        sanitize_guest_serial_line("\x1b[32m[1/4] Installing VirtIO\x1b[0m"),
+        "[1/4] Installing VirtIO"
+    );
+    assert_eq!(
+        sanitize_guest_serial_line("\x1b]0;Window Title\x07Sysprep complete"),
+        "Sysprep complete"
+    );
+}
+
+#[test]
+fn test_builder_mounts_extra_isos_in_alphabetical_order_and_streams_sanitized_serial() {
+    let mut fixture = BuilderTestFixture::new();
+    let base_path = fixture.temporary_directory.path();
+
+    let virtio_iso = base_path.join("virtio-win.iso");
+    let alpha_iso = base_path.join("alpha-drivers.iso");
+    let zebra_iso = base_path.join("zebra-tools.iso");
+    std::fs::write(&virtio_iso, "virtio-payload").expect("write virtio iso");
+    std::fs::write(&alpha_iso, "alpha-payload").expect("write alpha iso");
+    std::fs::write(&zebra_iso, "zebra-payload").expect("write zebra iso");
+
+    // Insert out of alphabetical order to verify deterministic sorting by key
+    let mut extra_isos = HashMap::new();
+    extra_isos.insert("zebra".to_string(), zebra_iso.clone());
+    extra_isos.insert("alpha".to_string(), alpha_iso.clone());
+    extra_isos.insert("virtio".to_string(), virtio_iso.clone());
+
+    fixture.manifest.flavors.insert(
+        "looking-glass".to_string(),
+        FlavorConfiguration::new(fixture.oemdrv_path.clone(), extra_isos.clone()),
+    );
+    let storage = QemuImgStorage::new();
+    fixture.content_hash = storage
+        .compute_content_hash(&fixture.oemdrv_path, &extra_isos)
+        .expect("recompute hash with extra isos");
+
+    let captured_args_path = fixture.scratch_directory.join("captured-qemu-args.txt");
+    let fake_qemu_script = fixture.scratch_directory.join("fake-qemu-extra-iso.sh");
+    let script_content = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$@" > "{}"
+printf '\033[2J\033[H==> [1/4] Installing VirtIO\r\n'
+printf '\033c==> [2/4] Sysprep complete\r\n'
+exit 0
+"#,
+        captured_args_path.display()
+    );
+    std::fs::write(&fake_qemu_script, script_content).expect("write fake qemu script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_qemu_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake qemu script");
+    }
+
+    let builder = fixture
+        .builder(&storage)
+        .with_qemu_binary(&fake_qemu_script);
+    let options = ImageBuildOptions {
+        scratch_dir: Some(fixture.scratch_directory.clone()),
+        ..Default::default()
+    };
+
+    let mut serial_output = Vec::new();
+    let outcome = builder
+        .build_image_with_serial_sink(
+            &fixture.manifest,
+            &fixture.image_tag,
+            &options,
+            &mut serial_output,
+        )
+        .expect("build with extra isos and serial sink succeeds");
+
+    assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
+
+    // 1. Verify QEMU received distinct CD-ROM drives with Windows ISO, OEMDRV, then alphabetically sorted extra ISOs
+    let captured_args =
+        std::fs::read_to_string(&captured_args_path).expect("read captured qemu args");
+    let cdrom_lines: Vec<&str> = captured_args
+        .lines()
+        .filter(|line| line.contains("media=cdrom") && line.contains("readonly=on"))
+        .collect();
+
+    assert_eq!(
+        cdrom_lines.len(),
+        5,
+        "Expected 5 distinct CD-ROM drives (Win ISO, OEMDRV, alpha, virtio, zebra), got: {cdrom_lines:?}"
+    );
+    assert!(cdrom_lines[0].contains(&fixture.iso_path.display().to_string()));
+    assert!(cdrom_lines[1].contains(&fixture.oemdrv_path.display().to_string()));
+    assert!(cdrom_lines[2].contains(&alpha_iso.display().to_string()));
+    assert!(cdrom_lines[3].contains(&virtio_iso.display().to_string()));
+    assert!(cdrom_lines[4].contains(&zebra_iso.display().to_string()));
+
+    // Verify distinct drive IDs / device attachments for all 5 CD-ROM drives
+    let ide_cd_lines: Vec<&str> = captured_args
+        .lines()
+        .filter(|line| line.starts_with("ide-cd,"))
+        .collect();
+    assert_eq!(ide_cd_lines.len(), 5);
+
+    // 2. Verify guest serial output streamed with [guest-serial] prefix and escape sequences stripped
+    let serial_text = String::from_utf8(serial_output).expect("valid utf8 serial output");
+    assert!(
+        serial_text.contains("[guest-serial] ==> [1/4] Installing VirtIO\n"),
+        "missing first serial line: {serial_text:?}"
+    );
+    assert!(
+        serial_text.contains("[guest-serial] ==> [2/4] Sysprep complete\n"),
+        "missing second serial line: {serial_text:?}"
+    );
+    assert!(
+        !serial_text.contains('\x1b'),
+        "terminal escape codes must be sanitized: {serial_text:?}"
+    );
+}
+
+#[test]
+fn test_builder_missing_extra_iso_fails_fast() {
+    let mut fixture = BuilderTestFixture::new();
+    let missing_iso = fixture.temporary_directory.path().join("missing-virtio.iso");
+
+    let mut extra_isos = HashMap::new();
+    extra_isos.insert("virtio".to_string(), missing_iso.clone());
+    fixture.manifest.flavors.insert(
+        "looking-glass".to_string(),
+        FlavorConfiguration::new(fixture.oemdrv_path.clone(), extra_isos),
+    );
+
+    let storage = QemuImgStorage::new();
+    let builder = fixture.builder(&storage);
+    let options = ImageBuildOptions::default();
+
+    let error = builder
+        .build_image(&fixture.manifest, &fixture.image_tag, &options)
+        .expect_err("must fail fast when an extra ISO is missing");
+
+    assert!(matches!(
+        error,
+        ImageBuilderError::ExtraIsoNotFound { ref key, ref path }
+            if key == "virtio" && *path == missing_iso
+    ));
 }
