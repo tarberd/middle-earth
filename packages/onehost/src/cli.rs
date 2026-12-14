@@ -16,9 +16,10 @@ use crate::image::builder::{
 };
 use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
 use crate::lifecycle::{
-    DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer,
-    DomainLifecyclePlanner, InstancePlanAction, LifecycleError, OnehostPlan,
+    DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
+    InstancePlanAction, LifecycleError, OnehostPlan,
 };
+use crate::lock::{ProcessLockError, ProcessLockGuard};
 use crate::storage::{QemuImgStorage, StorageError};
 use crate::xdg::XdgBaseDirectories;
 
@@ -235,24 +236,32 @@ pub enum CliError {
 
     #[error("Image tag parsing error: {0}")]
     TagError(#[from] ImageTagParseError),
+
+    #[error("Process lock error: {0}")]
+    ProcessLockError(#[from] ProcessLockError),
 }
 
 /// Resolves the effective manifest path from explicit argument, current directory, or XDG config directory.
 pub fn resolve_manifest_path(explicit_path: Option<&Path>) -> Result<PathBuf, CliError> {
+    let xdg_directories = XdgBaseDirectories::from_process_environment();
+    resolve_manifest_path_with_xdg(explicit_path, &xdg_directories)
+}
+
+fn resolve_manifest_path_with_xdg(
+    explicit_path: Option<&Path>,
+    xdg_directories: &XdgBaseDirectories,
+) -> Result<PathBuf, CliError> {
     match explicit_path {
-        Some(path) => {
-            (path.exists())
-                .then(|| path.to_path_buf())
-                .ok_or_else(|| CliError::ManifestNotFound {
-                    path: path.to_path_buf(),
-                })
-        }
+        Some(path) => (path.exists())
+            .then(|| path.to_path_buf())
+            .ok_or_else(|| CliError::ManifestNotFound {
+                path: path.to_path_buf(),
+            }),
         None => {
             let current_dir_manifest = PathBuf::from("onehost.json");
             if current_dir_manifest.exists() {
                 Ok(current_dir_manifest)
             } else {
-                let xdg_directories = XdgBaseDirectories::from_process_environment();
                 let xdg_manifest = xdg_directories
                     .onehost_configuration_directory()
                     .map(|configuration_directory| configuration_directory.join("onehost.json"))
@@ -454,16 +463,29 @@ pub fn format_status_table(reports: &[InstanceStatusReport]) -> String {
     format!("{}\n{}\n{}", header, separator, rows)
 }
 
-/// Dispatches a parsed CLI command to the appropriate imperative lifecycle shell.
+/// Dispatches a parsed CLI command using the process XDG environment.
 pub fn dispatch<H: Hypervisor, W: Write>(
     cli: Cli,
     hypervisor: &H,
     storage: &QemuImgStorage,
     output: &mut W,
 ) -> Result<i32, CliError> {
+    let xdg_directories = XdgBaseDirectories::from_process_environment();
+    dispatch_with_xdg(cli, hypervisor, storage, &xdg_directories, output)
+}
+
+/// Dispatches a parsed CLI command to the appropriate imperative lifecycle shell with an explicit XDG directory resolver.
+pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
+    cli: Cli,
+    hypervisor: &H,
+    storage: &QemuImgStorage,
+    xdg_directories: &XdgBaseDirectories,
+    output: &mut W,
+) -> Result<i32, CliError> {
     match cli.command {
         Commands::Plan(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref())?;
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let planner = DomainLifecyclePlanner::new(hypervisor, storage);
@@ -486,7 +508,9 @@ pub fn dispatch<H: Hypervisor, W: Write>(
         }
 
         Commands::Apply(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref())?;
+            let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let planner = DomainLifecyclePlanner::new(hypervisor, storage);
@@ -504,12 +528,15 @@ pub fn dispatch<H: Hypervisor, W: Write>(
                 output,
                 "Apply complete! All planned actions successfully reconciled."
             )?;
+            drop(lock_guard);
 
             Ok(0)
         }
 
         Commands::Destroy(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref())?;
+            let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let destroyer = DomainLifecycleDestroyer::new(hypervisor, storage);
@@ -525,12 +552,14 @@ pub fn dispatch<H: Hypervisor, W: Write>(
                 "Instance '{}' successfully deprovisioned (delete_disk: {}).",
                 args.instance, args.delete_disk
             )?;
+            drop(lock_guard);
 
             Ok(0)
         }
 
         Commands::Backup(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref()).ok();
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
             let manifest = match manifest_path {
                 Some(ref path) => Some(ManifestLoader::load_from_path(path)?),
                 None => None,
@@ -583,7 +612,8 @@ pub fn dispatch<H: Hypervisor, W: Write>(
         }
 
         Commands::Restore(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref()).ok();
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
             let manifest = match manifest_path {
                 Some(ref path) => Some(ManifestLoader::load_from_path(path)?),
                 None => None,
@@ -618,7 +648,9 @@ pub fn dispatch<H: Hypervisor, W: Write>(
 
         Commands::Image(ImageCommand { action }) => match action {
             ImageSubcommands::Build(args) => {
-                let manifest_path = resolve_manifest_path(cli.manifest.as_deref())?;
+                let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+                let manifest_path =
+                    resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
                 let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
                 let image_tag: ImageTagSpecification = args.tag.parse()?;
@@ -655,13 +687,15 @@ pub fn dispatch<H: Hypervisor, W: Write>(
                         )?;
                     }
                 }
+                drop(lock_guard);
 
                 Ok(0)
             }
         },
 
         Commands::Status(args) => {
-            let manifest_path = resolve_manifest_path(cli.manifest.as_deref())?;
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
             let reports =

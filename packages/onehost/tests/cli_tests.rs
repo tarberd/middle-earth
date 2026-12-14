@@ -15,6 +15,7 @@ use onehost::hypervisor::traits::{DomainInfo, DomainState};
 use onehost_test_support::FakeHypervisor;
 use onehost::lifecycle::planner::OnehostPlan;
 use onehost::storage::QemuImgStorage;
+use onehost::xdg::XdgBaseDirectories;
 
 pub struct CliTestFixture {
     pub temporary_directory: tempfile::TempDir,
@@ -162,6 +163,25 @@ impl CliTestFixture {
     fn template_xml_content(&self) -> String {
         std::fs::read_to_string(&self.template_xml_path).expect("read template xml")
     }
+
+    fn xdg(&self) -> XdgBaseDirectories {
+        let state_home = self
+            .temporary_directory
+            .path()
+            .join("xdg-state")
+            .to_string_lossy()
+            .to_string();
+        let home_dir = self
+            .temporary_directory
+            .path()
+            .to_string_lossy()
+            .to_string();
+        XdgBaseDirectories::from_environment_lookup(move |key| match key {
+            "XDG_STATE_HOME" => Some(state_home.clone()),
+            "HOME" => Some(home_dir.clone()),
+            _ => None,
+        })
+    }
 }
 
 #[test]
@@ -258,8 +278,14 @@ fn test_cli_apply_reconciles_infrastructure() {
     };
 
     let mut output_buffer = Vec::new();
-    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
-        .expect("dispatch apply succeeds");
+    let exit_code = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    )
+    .expect("dispatch apply succeeds");
 
     assert_eq!(exit_code, 0);
 
@@ -297,8 +323,14 @@ fn test_cli_destroy_deprovisions_instance() {
     };
 
     let mut output_buffer = Vec::new();
-    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
-        .expect("dispatch destroy succeeds");
+    let exit_code = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    )
+    .expect("dispatch destroy succeeds");
 
     assert_eq!(exit_code, 0);
 
@@ -522,8 +554,14 @@ fn test_cli_image_build_when_master_exists() {
     };
 
     let mut output_buffer = Vec::new();
-    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
-        .expect("dispatch image build succeeds");
+    let exit_code = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    )
+    .expect("dispatch image build succeeds");
 
     assert_eq!(exit_code, 0);
 
@@ -592,7 +630,13 @@ fn test_cli_image_build_rejects_informal_build_tags() {
     };
 
     let mut output_buffer = Vec::new();
-    let result = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer);
+    let result = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    );
     let err = result.expect_err("Expected image build with informal tag to be rejected");
     assert!(matches!(
         err,

@@ -5,5 +5,6 @@ pub mod domain;
 pub mod hypervisor;
 pub mod image;
 pub mod lifecycle;
+pub mod lock;
 pub mod storage;
 pub mod xdg;
