@@ -677,7 +677,8 @@ impl<'a> BaseIsoBuilder<'a> {
         fs::write(&slipstream_cmd_path, slipstream_cmd_body)?;
         fs::write(&diskpart_txt_path, WINPE_DISKPART_SCRIPT)?;
 
-        // Inject startnet.cmd & diskpart.txt into boot.wim Index 1 and mark Index 1 bootable
+        // Inject startnet.cmd & diskpart.txt into boot.wim Index 1 (wimlib-imagex accepts one --command per invocation)
+        let boot_wim_arg = winpe_boot_wim.display().to_string();
         let update_cmd_1 = format!(
             "add {} /Windows/System32/startnet.cmd",
             slipstream_cmd_path.display()
@@ -687,21 +688,18 @@ impl<'a> BaseIsoBuilder<'a> {
             diskpart_txt_path.display()
         );
         self.run_wimlib(
-            "update boot.wim",
-            &[
-                "update",
-                &winpe_boot_wim.display().to_string(),
-                "1",
-                "--command",
-                &update_cmd_1,
-                "--command",
-                &update_cmd_2,
-            ],
+            "inject startnet.cmd into boot.wim",
+            &["update", &boot_wim_arg, "1", "--command", &update_cmd_1],
+            progress_sink,
+        )?;
+        self.run_wimlib(
+            "inject diskpart.txt into boot.wim",
+            &["update", &boot_wim_arg, "1", "--command", &update_cmd_2],
             progress_sink,
         )?;
         self.run_wimlib(
             "mark boot.wim index 1 bootable",
-            &["info", &winpe_boot_wim.display().to_string(), "1", "--boot"],
+            &["info", &boot_wim_arg, "1", "--boot"],
             progress_sink,
         )?;
 
