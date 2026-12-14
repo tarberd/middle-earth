@@ -21,11 +21,26 @@ let
     sha256 = "02db2f5f2caf742daa6aeaa189d9af27775e8457db48fadd8d71bb1be5982eae";
   };
 
+  # Bundle downloaded UUP cumulative/enablement updates into ISODIR/uup-updates/
+  # so Windows guest provisioning can integrate them natively via DISM.exe.
+  bundleUpdatesSnippet = ''
+    uupUpdateFiles=$(find "$uupDir" -type f \( -iname "*.msu" -o -iname "*windows1*-kb*.cab" -o -iname "ssu-*.cab" \) | sort)
+    if [ -n "$uupUpdateFiles" ]; then
+      echo -e "$infoColor""Bundling UUP update packages into /uup-updates...""$resetColor"
+      mkdir -p ISODIR/uup-updates
+      while IFS= read -r updateFile; do
+        [ -n "$updateFile" ] && { ln "$updateFile" ISODIR/uup-updates/ 2>/dev/null || cp "$updateFile" ISODIR/uup-updates/; }
+      done <<< "$uupUpdateFiles"
+    fi
+
+    echo -e "$infoColor""Creating ISO image...""$resetColor"
+  '';
+
   runtimeDeps = [
     pkgs.aria2
     pkgs.bash
     pkgs.cabextract
-    pkgs.cdrkit
+    pkgs.cdrtools
     pkgs.chntpw
     pkgs.coreutils
     pkgs.findutils
@@ -55,6 +70,11 @@ mkFlakeModule { } (
       chmod 0755 "$out/libexec/uup-converter/convert.sh"
       chmod 0644 "$out/libexec/uup-converter/convert_ve_plugin" "$out/libexec/uup-converter/convert_config_linux"
 
+      substituteInPlace "$out/libexec/uup-converter/convert.sh" \
+        --replace-fail \
+          'echo -e "$infoColor""Creating ISO image...""$resetColor"' \
+          ${lib.escapeShellArg bundleUpdatesSnippet}
+
       patchShebangs "$out/libexec/uup-converter/convert.sh"
 
       cat > "$out/bin/uup-converter" <<EOF
@@ -68,7 +88,7 @@ mkFlakeModule { } (
     '';
 
     meta = {
-      description = "UUP dump Linux ISO converter script wrapped with its conversion toolchain";
+      description = "UUP dump Linux ISO converter script wrapped with cdrtools and /uup-updates bundling";
       homepage = "https://git.uupdump.net/uup-dump/converter";
       mainProgram = "uup-converter";
       platforms = lib.platforms.linux;

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use onehost::config::model::{
     FlavorConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
@@ -10,6 +10,28 @@ use onehost::image::builder::{
 };
 use onehost::image::tag::{FlavorResolutionError, ImageTagSpecification};
 use onehost::storage::QemuImgStorage;
+
+fn write_executable_script(path: &Path, content: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("sh")
+        .args(["-c", r#"cat > "$1" && chmod 0755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn sh to write executable script");
+
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(content.as_bytes())
+        .expect("write script body");
+
+    let status = child.wait().expect("wait for script writer");
+    assert!(status.success(), "failed to write executable script");
+}
 
 pub struct BuilderTestFixture {
     pub temporary_directory: tempfile::TempDir,
@@ -67,19 +89,10 @@ if [ -n "$SOCK_PATH" ]; then
 fi
 exec sleep 60
 "#;
-        std::fs::write(&swtpm_script_path, swtpm_content).expect("write fake swtpm script");
+        write_executable_script(&swtpm_script_path, swtpm_content);
 
         let qemu_content = "#!/bin/sh\nexit 0\n";
-        std::fs::write(&qemu_script_path, qemu_content).expect("write fake qemu script");
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&swtpm_script_path, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod swtpm script");
-            std::fs::set_permissions(&qemu_script_path, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod qemu script");
-        }
+        write_executable_script(&qemu_script_path, qemu_content);
 
         let storage_config = StorageDirectoriesConfiguration::new(
             depot_store_directory.clone(),
@@ -473,13 +486,7 @@ fi
 exec "{qemu_img_bin}" "$@"
 "#
     );
-    std::fs::write(&wrapper_script, script_content).expect("write fake qemu-img wrapper");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&wrapper_script, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod wrapper script");
-    }
+    write_executable_script(&wrapper_script, &script_content);
 
     let storage = QemuImgStorage::new().with_executable(&wrapper_script);
     let builder = fixture.builder(&storage);
@@ -519,13 +526,7 @@ fn test_builder_qemu_process_failure_aborts_and_cleans_up() {
 
     let failing_qemu_script = fixture.scratch_directory.join("failing-qemu.sh");
     let script_content = "#!/bin/sh\necho \"KVM hardware virtualization unavailable\" >&2\nexit 1\n";
-    std::fs::write(&failing_qemu_script, script_content).expect("write failing qemu script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&failing_qemu_script, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod failing qemu script");
-    }
+    write_executable_script(&failing_qemu_script, script_content);
 
     let storage = QemuImgStorage::new();
     let builder = fixture.builder(&storage).with_qemu_binary(&failing_qemu_script);
@@ -660,13 +661,7 @@ exit 0
 "#,
         captured_args_path.display()
     );
-    std::fs::write(&fake_qemu_script, script_content).expect("write fake qemu script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_qemu_script, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake qemu script");
-    }
+    write_executable_script(&fake_qemu_script, &script_content);
 
     let builder = fixture
         .builder(&storage)
@@ -778,17 +773,10 @@ fn test_builder_premature_swtpm_exit_aborts_before_qemu_and_cleans_up() {
     let storage = QemuImgStorage::new();
 
     let crashing_swtpm = fixture.scratch_directory.join("crashing-swtpm.sh");
-    std::fs::write(
+    write_executable_script(
         &crashing_swtpm,
         "#!/bin/sh\necho 'swtpm: socket path too long' >&2\nexit 7\n",
-    )
-    .expect("write crashing swtpm");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&crashing_swtpm, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod crashing swtpm");
-    }
+    );
 
     let builder = fixture
         .builder(&storage)
@@ -823,20 +811,13 @@ fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit()
         .join("captured-default-scratch-args.txt");
 
     let fake_qemu = fixture.temporary_directory.path().join("capture-qemu.sh");
-    std::fs::write(
+    write_executable_script(
         &fake_qemu,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexit 0\n",
             captured_args_path.display()
         ),
-    )
-    .expect("write capture qemu");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_qemu, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod capture qemu");
-    }
+    );
 
     let builder = fixture.builder(&storage).with_qemu_binary(&fake_qemu);
     let outcome = builder
@@ -876,7 +857,7 @@ fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit()
     );
 
     // Owned scratch workspace must be cleaned up automatically after build completes
-    let scratch_parent = std::path::Path::new(monitor_sock_path)
+    let scratch_parent = Path::new(monitor_sock_path)
         .parent()
         .expect("monitor parent dir");
     assert!(
