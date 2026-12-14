@@ -12,5 +12,6 @@ mkFlakeModule {
     ./storage.nix
     ./network.nix
     ./backup.nix
+    ./samba.nix
   ];
 } { }

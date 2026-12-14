@@ -20,6 +20,7 @@ mkFlakeModule.withNixosModule { } (
       super.virtualization.kvm
       super.virtualization.container
       super.backup
+      super.samba
       logseq-db.nixosModules.default
     ];
 

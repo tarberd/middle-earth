@@ -155,6 +155,7 @@ mkFlakeModule.withNixosModule { } (
           services = [
             "mdns"
             "ssh"
+            "samba"
           ];
           ports = [
             {
