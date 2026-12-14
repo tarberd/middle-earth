@@ -253,26 +253,6 @@
         "type": "github"
       }
     },
-    "logseq-db": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796332393,
-        "narHash": "sha256-de8+jpkfYkOj8ZQOPJ1yhN7sJj+pe2c92I9cg+FUcmE=",
-        "owner": "prithvihv",
-        "repo": "logseq-db-nix",
-        "rev": "e094524bdda16ca4c71ddc02f09e1da7295296cc",
-        "type": "github"
-      },
-      "original": {
-        "owner": "prithvihv",
-        "repo": "logseq-db-nix",
-        "type": "github"
-      }
-    },
     "nixos-artifacts": {
       "inputs": {
         "flake-parts": "flake-parts",
@@ -425,7 +405,6 @@
         "disko": "disko",
         "flake-modules": "flake-modules",
         "home-manager": "home-manager",
-        "logseq-db": "logseq-db",
         "nixos-artifacts": "nixos-artifacts",
         "nixos-artifacts-agenix": "nixos-artifacts-agenix",
         "nixpkgs": "nixpkgs",

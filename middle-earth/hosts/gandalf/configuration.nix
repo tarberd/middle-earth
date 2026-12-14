@@ -2,7 +2,6 @@
   mkFlakeModule,
   super,
   antigravity-nix,
-  logseq-db,
   ...
 }@inputs:
 mkFlakeModule.withNixosModule { } (
@@ -21,7 +20,6 @@ mkFlakeModule.withNixosModule { } (
       super.virtualization.container
       super.backup
       super.samba
-      logseq-db.nixosModules.default
     ];
 
     boot.loader.systemd-boot.enable = true;
@@ -142,17 +140,6 @@ mkFlakeModule.withNixosModule { } (
       alsa.enable = true;
       alsa.support32Bit = true;
       pulse.enable = true;
-    };
-
-    services.logseq-db = {
-      syncServer = {
-        enable = true;
-        openFirewall = true;
-      };
-      webApp = {
-        enable = true;
-        openFirewall = true;
-      };
     };
 
     programs.firefox.enable = true;
