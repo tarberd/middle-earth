@@ -375,9 +375,9 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
 
                 let primary_disk = find_primary_disk_path(&attached_devices);
 
-                let live_xml = self.hypervisor.dump_xml(instance_name, false)?;
+                let current_xml = self.hypervisor.dump_xml(instance_name)?;
                 let domain_diff_result =
-                    DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &live_xml)?;
+                    DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &current_xml)?;
 
                 let storage_reconciliation_action: Option<InstancePlanAction> = primary_disk
                     .as_ref()

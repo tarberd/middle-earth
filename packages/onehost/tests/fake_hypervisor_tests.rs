@@ -313,7 +313,7 @@ fn test_fake_hypervisor_define_domain_and_block_device_extraction() {
     assert_eq!(&queried_devices, devices);
 
     let dumped_xml = fake
-        .dump_xml("win-workstation", true)
+        .dump_xml("win-workstation")
         .expect("dump_xml should succeed");
     assert_eq!(dumped_xml, domain_xml);
 }
@@ -522,14 +522,9 @@ fn test_fake_hypervisor_injected_errors_and_failures() {
         Err(HypervisorError::CommandExecutionFailed { stderr, .. }) if stderr.contains("Simulated domain failure")
     ));
     assert!(matches!(
-        fake.dump_xml("failing-vm", true),
+        fake.dump_xml("failing-vm"),
         Err(HypervisorError::CommandExecutionFailed { command, stderr, .. })
             if command.contains("--inactive") && stderr.contains("Simulated domain failure")
-    ));
-    assert!(matches!(
-        fake.dump_xml("failing-vm", false),
-        Err(HypervisorError::CommandExecutionFailed { command, stderr, .. })
-            if !command.contains("--inactive") && stderr.contains("Simulated domain failure")
     ));
     assert!(matches!(
         fake.undefine_domain("failing-vm", true),
@@ -572,7 +567,7 @@ fn test_fake_hypervisor_domain_not_found_errors() {
         Err(HypervisorError::DomainNotFound { .. })
     ));
     assert!(matches!(
-        fake.dump_xml("nonexistent", false),
+        fake.dump_xml("nonexistent"),
         Err(HypervisorError::DomainNotFound { .. })
     ));
     assert!(matches!(

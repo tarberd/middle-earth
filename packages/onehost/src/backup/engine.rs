@@ -66,7 +66,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             }),
         }?;
 
-        let raw_domain_xml = self.hypervisor.dump_xml(instance_name, true)?;
+        let raw_domain_xml = self.hypervisor.dump_xml(instance_name)?;
         self.storage
             .write_file(&target_backup_directory.join("domain.xml"), &raw_domain_xml)?;
 

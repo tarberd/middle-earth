@@ -199,20 +199,15 @@ impl Hypervisor for FakeHypervisor {
         }
     }
 
-    fn dump_xml(&self, domain_name: &str, inactive: bool) -> Result<String, HypervisorError> {
+    fn dump_xml(&self, domain_name: &str) -> Result<String, HypervisorError> {
         let locked_state = self
             .state
             .lock()
             .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
 
         if let Some(error_details) = locked_state.injected_domain_errors.get(domain_name) {
-            let command = if inactive {
-                format!("virsh dumpxml {domain_name} --inactive")
-            } else {
-                format!("virsh dumpxml {domain_name}")
-            };
             Err(HypervisorError::CommandExecutionFailed {
-                command,
+                command: format!("virsh dumpxml --inactive {domain_name}"),
                 exit_code: Some(1),
                 stderr: error_details.clone(),
             })

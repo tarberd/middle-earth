@@ -116,22 +116,14 @@ pub fn find_primary_disk_path(attached_devices: &[BlockDeviceInfo]) -> Option<Pa
         .and_then(|device| device.source_file.clone())
 }
 
-/// Checks whether a hypervisor domain carries the Onehost managed metadata marker,
-/// handling transient domains where `--inactive` XML is unavailable.
+/// Checks whether a hypervisor domain carries the Onehost managed metadata marker.
 pub fn is_hypervisor_domain_managed<H: Hypervisor>(
     hypervisor: &H,
     domain_name: &str,
 ) -> Result<bool, LifecycleError> {
-    let maybe_xml = match hypervisor.dump_xml(domain_name, true) {
+    let maybe_xml = match hypervisor.dump_xml(domain_name) {
         Ok(xml) => Ok(Some(xml)),
         Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-        Err(HypervisorError::CommandExecutionFailed { .. }) => {
-            match hypervisor.dump_xml(domain_name, false) {
-                Ok(active_xml) => Ok(Some(active_xml)),
-                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-                Err(error) => Err(LifecycleError::from(error)),
-            }
-        }
         Err(error) => Err(LifecycleError::from(error)),
     }?;
 

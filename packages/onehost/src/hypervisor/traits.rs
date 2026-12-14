@@ -119,8 +119,8 @@ pub trait Hypervisor: Send + Sync {
     /// Retrieves current runtime status of a domain.
     fn domain_info(&self, domain_name: &str) -> Result<DomainInfo, HypervisorError>;
 
-    /// Dumps active or inactive XML configuration of a domain.
-    fn dump_xml(&self, domain_name: &str, inactive: bool) -> Result<String, HypervisorError>;
+    /// Dumps the persistent (`--inactive`) XML configuration of a domain.
+    fn dump_xml(&self, domain_name: &str) -> Result<String, HypervisorError>;
 
     /// Defines a domain in Libvirt from concrete XML.
     fn define_domain(&self, domain_xml: &str) -> Result<(), HypervisorError>;

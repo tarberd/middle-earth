@@ -189,14 +189,8 @@ impl Hypervisor for VirshHypervisor {
         parse_dominfo_output(&raw_output, domain_name)
     }
 
-    fn dump_xml(&self, domain_name: &str, inactive: bool) -> Result<String, HypervisorError> {
-        let inactive_flag = inactive.then_some("--inactive");
-        let arguments: Vec<&str> = ["dumpxml"]
-            .into_iter()
-            .chain(inactive_flag)
-            .chain([domain_name])
-            .collect();
-        self.execute_command(&arguments)
+    fn dump_xml(&self, domain_name: &str) -> Result<String, HypervisorError> {
+        self.execute_command(&["dumpxml", "--inactive", domain_name])
     }
 
     fn define_domain(&self, domain_xml: &str) -> Result<(), HypervisorError> {
