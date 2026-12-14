@@ -29,7 +29,7 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::FAILURE,
         },
         Err(cli_error) => {
-            tracing::error!("{cli_error}");
+            eprintln!("Error: {cli_error}");
             ExitCode::FAILURE
         }
     }
