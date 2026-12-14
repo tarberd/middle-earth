@@ -9,9 +9,7 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
   uupConverter = flake.packages.${system}.uup-converter;
-in
-mkFlakeModule { } (
-  pkgs.rustPlatform.buildRustPackage {
+  onehostPkg = pkgs.rustPlatform.buildRustPackage {
     pname = "onehost";
     version = "0.1.0";
     # Only what cargo needs, so that editing this file does not rebuild the package
@@ -49,5 +47,7 @@ mkFlakeModule { } (
           ]
         }
     '';
-  }
-)
+    passthru.nixosModule = import ./module.nix { defaultPackage = onehostPkg; };
+  };
+in
+mkFlakeModule { } onehostPkg

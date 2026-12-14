@@ -75,7 +75,10 @@ mkFlakeModule.withNixosModule { } (
 
   in
   {
-    imports = [ nixvirt.nixosModules.default ];
+    imports = [
+      nixvirt.nixosModules.default
+      flake.packages.x86_64-linux.onehost.nixosModule
+    ];
 
     boot.extraModulePackages = [ config.boot.kernelPackages.kvmfr ];
     boot.initrd.kernelModules = [ "kvmfr" ];
@@ -178,22 +181,9 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    systemd.services.libvirt-backup-vms = {
-      description = "Nightly staging backup for Libvirt KVM Windows VMs";
-      serviceConfig = {
-        Type = "oneshot";
-        User = "root";
-        ExecStart = "${flake.middle-earth.hosts.gandalf.virtualization.onehost.apps.backup}/bin/onehost-backup all";
-      };
-    };
-
-    systemd.timers.libvirt-backup-vms = {
-      description = "Nightly staging backup timer for Libvirt Windows VMs";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "01:00";
-        Persistent = true;
-      };
+    services.onehost.backup = {
+      enable = true;
+      manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
     };
   }
 )
