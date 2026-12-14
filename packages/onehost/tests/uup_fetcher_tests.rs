@@ -434,6 +434,9 @@ fn test_pure_uup_metadata_parser_and_winpe_script_generator() {
         .find("Windows11.0-KB5121794-x64.cab")
         .expect("ekb present");
     assert!(pos_ssu < pos_chk && pos_chk < pos_lcu && pos_lcu < pos_ekb);
+    assert!(script.contains("PortName /t REG_SZ /d COM1"));
+    assert!(script.contains("pnputil /restart-device \"ACPI\\PNP0501\\1\""));
+    assert!(script.contains("mode COM1: baud=115200 parity=n data=8 stop=1"));
     assert!(script.contains("/StartComponentCleanup /ResetBase"));
     assert!(script.contains("W:\\slipstream.ok"));
     assert!(script.contains("wpeutil shutdown"));

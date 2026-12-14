@@ -195,6 +195,11 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
                         "echo --^> Exit code for {name}: !RC! > COM1\r\n",
                         "if \"!RC!\"==\"-2146498530\" set WINRE_CABS=!WINRE_CABS! {name}\r\n",
                         "if \"!RC!\"==\"2148468766\" set WINRE_CABS=!WINRE_CABS! {name}\r\n",
+                        "if not \"!RC!\"==\"0\" if not \"!RC!\"==\"3010\" if not \"!RC!\"==\"-2146498530\" if not \"!RC!\"==\"2148468766\" (\r\n",
+                        "  echo [ERROR] DISM Add-Package failed for {name} with !RC! > COM1\r\n",
+                        "  wpeutil shutdown\r\n",
+                        "  exit /b 1\r\n",
+                        ")\r\n",
                     ),
                     name = filename
                 )
@@ -205,6 +210,11 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
                         "dism /Image:W:\\os /Add-Package /PackagePath:%PAYLOAD_DRV%\\uup-updates\\{name} /ScratchDir:W:\\scratch > COM1 2>&1\r\n",
                         "set RC=!errorlevel!\r\n",
                         "echo --^> Exit code for {name}: !RC! > COM1\r\n",
+                        "if not \"!RC!\"==\"0\" if not \"!RC!\"==\"3010\" if not \"!RC!\"==\"-2146498530\" if not \"!RC!\"==\"2148468766\" (\r\n",
+                        "  echo [ERROR] DISM Add-Package failed for {name} with !RC! > COM1\r\n",
+                        "  wpeutil shutdown\r\n",
+                        "  exit /b 1\r\n",
+                        ")\r\n",
                     ),
                     name = filename
                 )
@@ -218,6 +228,9 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
             "setlocal EnableDelayedExpansion\r\n",
             "set SystemRoot=X:\\Windows\r\n",
             "set PATH=X:\\Windows\\System32;X:\\Windows;%PATH%\r\n",
+            "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ACPI\\PNP0501\\1\\Device Parameters\" /v PortName /t REG_SZ /d COM1 /f > nul 2>&1\r\n",
+            "pnputil /restart-device \"ACPI\\PNP0501\\1\" > nul 2>&1\r\n",
+            "mode COM1: baud=115200 parity=n data=8 stop=1 > nul 2>&1\r\n",
             "echo ==^> [0/6] Initializing WinPE scratch disk W:... > COM1\r\n",
             "diskpart /s X:\\Windows\\System32\\diskpart.txt > COM1 2>&1\r\n",
             "if errorlevel 1 (\r\n",
@@ -226,7 +239,7 @@ pub fn generate_winpe_slipstream_script(update_filenames: &[String], edition_nam
             "  exit /b 1\r\n",
             ")\r\n",
             "set PAYLOAD_DRV=\r\n",
-            "for %%d in (D E F G H I J) do (\r\n",
+            "for %%d in (C D E F G H I J) do (\r\n",
             "  if exist %%d:\\sources\\install.wim if exist %%d:\\uup-updates (\r\n",
             "    set PAYLOAD_DRV=%%d:\r\n",
             "  )\r\n",
@@ -678,13 +691,15 @@ impl<'a> BaseIsoBuilder<'a> {
         let winpe_boot_wim = winpe_boot_sources.join("boot.wim");
         let boot_wim_arg = winpe_boot_wim.display().to_string();
 
-        // Export ONLY Index 1 (plain WinPE) as the sole bootable image
+        // Export ONLY Index 2 (unpatched SystemRoot=X:\Windows; convert.sh patches Index 1's
+        // SOFTWARE hive to X:\$Windows.~bt\Windows, which aborts WinPE boot if booted directly).
+        // Injecting winpeshl.ini overrides setup.exe and launches slipstream.cmd directly.
         self.run_wimlib(
-            "export WinPE index 1 to temporary boot.wim",
+            "export WinPE index 2 to temporary boot.wim",
             &[
                 "export",
                 &seed_boot_wim.display().to_string(),
-                "1",
+                "2",
                 &boot_wim_arg,
                 "--boot",
             ],
