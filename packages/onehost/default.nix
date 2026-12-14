@@ -37,6 +37,19 @@ mkFlakeModule { } (
             pkgs.libvirt
             pkgs.qemu_kvm
             pkgs.swtpm
+            pkgs.aria2
+            pkgs.wimlib
+            pkgs.cabextract
+            pkgs.chntpw
+            pkgs.cdrkit
+            pkgs.curl
+            pkgs.unzip
+            pkgs.bash
+            pkgs.coreutils
+            pkgs.gnused
+            pkgs.gnugrep
+            pkgs.gawk
+            pkgs.findutils
           ]
         }
     '';

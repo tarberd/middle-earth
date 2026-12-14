@@ -9,6 +9,7 @@ use crate::image::tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagParseError, ImageTagSpecification,
 };
+use crate::image::uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher};
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Configuration options controlling the image build process.
@@ -80,6 +81,9 @@ pub enum ImageBuilderError {
 
     #[error("Integrity check failed on staged golden master '{path}': {details}")]
     PromotionIntegrityCheckFailed { path: PathBuf, details: String },
+
+    #[error("UUP ISO fetch failed: {0}")]
+    UupFetchError(#[from] UupFetchError),
 
     #[error("Storage error during image build: {0}")]
     StorageError(#[from] StorageError),
@@ -195,6 +199,7 @@ pub struct ImageBuilder<'a> {
     pub storage: &'a QemuImgStorage,
     pub swtpm_binary_path: PathBuf,
     pub qemu_binary_path: PathBuf,
+    pub uup_fetcher: Option<UupIsoFetcher<'a>>,
 }
 
 impl<'a> ImageBuilder<'a> {
@@ -204,6 +209,7 @@ impl<'a> ImageBuilder<'a> {
             storage,
             swtpm_binary_path: PathBuf::from("swtpm"),
             qemu_binary_path: PathBuf::from("qemu-system-x86_64"),
+            uup_fetcher: None,
         }
     }
 
@@ -223,7 +229,15 @@ impl<'a> ImageBuilder<'a> {
         }
     }
 
-    /// Resolves the Windows installation ISO path.
+    /// Functional builder: enables internalized UUP ISO fetching when the raw ISO is missing from depot.
+    pub fn with_uup_fetcher(self, fetcher: UupIsoFetcher<'a>) -> Self {
+        Self {
+            uup_fetcher: Some(fetcher),
+            ..self
+        }
+    }
+
+    /// Resolves the Windows installation ISO path, invoking the UUP fetcher when configured and missing.
     fn resolve_iso_path(
         &self,
         manifest: &OnehostManifest,
@@ -250,6 +264,11 @@ impl<'a> ImageBuilder<'a> {
 
             if self.storage.inspect_image(&candidate_path).is_ok() {
                 Ok(candidate_path)
+            } else if let Some(ref fetcher) = self.uup_fetcher {
+                match fetcher.ensure_iso(&manifest.storage.depot_iso_dir, image_tag)? {
+                    UupFetchOutcome::AlreadyExists { iso_path }
+                    | UupFetchOutcome::Fetched { iso_path } => Ok(iso_path),
+                }
             } else {
                 Err(ImageBuilderError::IsoNotFound {
                     iso_directory: manifest.storage.depot_iso_dir.clone(),

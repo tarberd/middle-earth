@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Manifest Schema Simplification, Canonical Release Tuple, and Dynamic Content Hashing
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Missing raw installation ISOs are detected at `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso`.
-- [ ] Toolchain downloads UUP dump packages into an isolated temporary scratch directory using `aria2`.
-- [ ] Toolchain converts downloaded packages into a standard bootable ISO using `wimlib` and `cabextract`.
-- [ ] Built ISO is atomically staged and promoted to `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso`.
-- [ ] Failures during download or conversion clean up scratch files and do not leave corrupted files in the depot ISO directory.
+- [x] Missing raw installation ISOs are detected at `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso`.
+- [x] Toolchain downloads UUP dump packages into an isolated temporary scratch directory using `aria2`.
+- [x] Toolchain converts downloaded packages into a standard bootable ISO using `wimlib` and `cabextract`.
+- [x] Built ISO is atomically staged and promoted to `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso`.
+- [x] Failures during download or conversion clean up scratch files and do not leave corrupted files in the depot ISO directory.

@@ -1,8 +1,10 @@
 pub mod builder;
 pub mod tag;
+pub mod uup;
 
 pub use builder::{ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError};
 pub use tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagParseError, ImageTagSpecification,
 };
+pub use uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_download_url};
