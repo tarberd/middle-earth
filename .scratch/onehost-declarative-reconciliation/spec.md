@@ -1,6 +1,6 @@
 # Onehost Declarative Windows KVM Reconciliation
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

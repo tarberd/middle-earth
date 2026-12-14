@@ -6,7 +6,7 @@ use onehost::config::model::{
 };
 use onehost::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
-    sanitize_guest_serial_line,
+    sanitize_guest_serial_line, stream_guest_serial,
 };
 use onehost::image::tag::{FlavorResolutionError, ImageTagSpecification};
 use onehost::storage::QemuImgStorage;
@@ -593,6 +593,20 @@ fn test_sanitize_guest_serial_line_strips_terminal_reset_and_csi_escape_sequence
         sanitize_guest_serial_line("\x1b]0;Window Title\x07Sysprep complete"),
         "Sysprep complete"
     );
+}
+
+#[test]
+fn test_stream_guest_serial_tolerates_non_utf8_firmware_bytes() {
+    let raw_serial: &[u8] = b"\xff\xfeBIOS\x1b[2J Boot\r\nValid line\n";
+    let mut sink = Vec::new();
+    stream_guest_serial(std::io::BufReader::new(raw_serial), &mut sink)
+        .expect("non-utf8 serial bytes must not abort streaming");
+
+    let rendered = String::from_utf8(sink).expect("valid utf8 output");
+    assert!(rendered.contains("[guest-serial] "));
+    assert!(rendered.contains("BIOS Boot\n"));
+    assert!(rendered.contains("[guest-serial] Valid line\n"));
+    assert!(!rendered.contains('\x1b'));
 }
 
 #[test]

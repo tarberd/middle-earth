@@ -1,6 +1,6 @@
 use std::ffi::OsString;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,6 +35,9 @@ pub enum UupFetchError {
     #[error("UUP dump archive unpacked into '{scratch_dir}' did not contain uup_download_linux.sh")]
     MissingConverterScript { scratch_dir: PathBuf },
 
+    #[error("Failed to construct toolchain PATH including '{directory}': {details}")]
+    InvalidToolchainPath { directory: PathBuf, details: String },
+
     #[error("UUP download and ISO conversion failed (exit code {exit_code:?}): {stderr}")]
     ConversionFailed {
         exit_code: Option<i32>,
@@ -44,6 +47,9 @@ pub enum UupFetchError {
     #[error("UUP converter succeeded in '{scratch_dir}' but no non-empty ISO file was produced")]
     GeneratedIsoNotFound { scratch_dir: PathBuf },
 
+    #[error("Generated ISO at '{path}' failed ISO 9660/UDF signature verification: {details}")]
+    InvalidIsoArchive { path: PathBuf, details: String },
+
     #[error("Storage error during UUP ISO promotion: {0}")]
     StorageError(#[from] StorageError),
 
@@ -51,12 +57,49 @@ pub enum UupFetchError {
     IoError(#[from] io::Error),
 }
 
+/// Returns `true` when `path` exists as a regular non-empty file.
+pub fn is_non_empty_file(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|metadata| metadata.is_file() && metadata.len() > 0)
+        .unwrap_or(false)
+}
+
 /// Pure URL constructor for retrieving a UUP dump Linux converter package for a Release Tuple.
 pub fn build_uup_download_url(image_tag: &ImageTagSpecification) -> String {
     format!(
-        "https://uupdump.net/get.php?id={}&pack={}&edition={}&autodl=2",
+        "https://uupdump.net/get.php?id={}&pack={}&edition={}",
         image_tag.uup_id, image_tag.language, image_tag.edition
     )
+}
+
+/// Verifies that a file contains a valid ISO 9660 (`CD001`) or UDF (`BEA01`) volume descriptor
+/// signature at byte offset `0x8001` (sector 16 + 1).
+pub fn verify_iso_signature(iso_path: &Path) -> Result<(), UupFetchError> {
+    const ISO_DESCRIPTOR_MAGIC_OFFSET: u64 = 0x8001;
+    let mut file = File::open(iso_path)?;
+    file.seek(SeekFrom::Start(ISO_DESCRIPTOR_MAGIC_OFFSET))
+        .map_err(|io_error| UupFetchError::InvalidIsoArchive {
+            path: iso_path.to_path_buf(),
+            details: format!("ISO shorter than primary volume descriptor header: {io_error}"),
+        })?;
+
+    let mut signature = [0u8; 5];
+    file.read_exact(&mut signature)
+        .map_err(|io_error| UupFetchError::InvalidIsoArchive {
+            path: iso_path.to_path_buf(),
+            details: format!("Failed to read ISO 9660/UDF volume descriptor signature: {io_error}"),
+        })?;
+
+    let is_valid_signature = &signature == b"CD001" || &signature == b"BEA01";
+    is_valid_signature
+        .then_some(())
+        .ok_or_else(|| UupFetchError::InvalidIsoArchive {
+            path: iso_path.to_path_buf(),
+            details: format!(
+                "Expected 'CD001' (ISO 9660) or 'BEA01' (UDF) at 0x8001, found {:?}",
+                String::from_utf8_lossy(&signature)
+            ),
+        })
 }
 
 /// Internalized UUP dump fetcher and ISO converter orchestrating `curl`, `unzip`, `aria2`, `wimlib`, and `cabextract`.
@@ -124,7 +167,7 @@ impl<'a> UupIsoFetcher<'a> {
     }
 
     /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, fetching and converting
-    /// official Microsoft UUP packages into an atomically staged ISO when missing.
+    /// official Microsoft UUP packages into a verified, atomically staged ISO when missing.
     pub fn ensure_iso(
         &self,
         depot_iso_dir: &Path,
@@ -133,16 +176,21 @@ impl<'a> UupIsoFetcher<'a> {
         let final_iso_path =
             ContentAddressedImageResolver::resolve_depot_iso_path(depot_iso_dir, image_tag);
 
-        let already_exists = fs::metadata(&final_iso_path)
-            .map(|metadata| metadata.is_file() && metadata.len() > 0)
-            .unwrap_or(false);
-
-        if already_exists {
-            return Ok(UupFetchOutcome::AlreadyExists {
+        if is_non_empty_file(&final_iso_path) {
+            Ok(UupFetchOutcome::AlreadyExists {
                 iso_path: final_iso_path,
-            });
+            })
+        } else {
+            self.fetch_and_promote_iso(depot_iso_dir, image_tag, final_iso_path)
         }
+    }
 
+    fn fetch_and_promote_iso(
+        &self,
+        depot_iso_dir: &Path,
+        image_tag: &ImageTagSpecification,
+        final_iso_path: PathBuf,
+    ) -> Result<UupFetchOutcome, UupFetchError> {
         let scratch_workspace = match self.scratch_parent_dir {
             Some(ref parent_dir) => {
                 fs::create_dir_all(parent_dir)?;
@@ -156,9 +204,17 @@ impl<'a> UupIsoFetcher<'a> {
         let uup_zip_path = scratch_path.join("uup.zip");
         let download_url = build_uup_download_url(image_tag);
 
-        // 1. Download UUP dump converter package
+        // 1. Download UUP dump converter package via HTTP POST (required by uupdump.net/get.php)
         let curl_output = Command::new(&self.curl_binary_path)
-            .args(["-sSfL", &download_url, "-o"])
+            .args([
+                "-sSfL",
+                "-X",
+                "POST",
+                "-d",
+                "autodl=2&updates=1&cleanup=1&netfx=1&esd=0",
+                &download_url,
+                "-o",
+            ])
             .arg(&uup_zip_path)
             .output()?;
 
@@ -199,7 +255,7 @@ impl<'a> UupIsoFetcher<'a> {
             .arg(&converter_script_path)
             .current_dir(scratch_path);
         if let Some(ref extra_bin_dir) = self.toolchain_bin_dir {
-            let effective_path = build_prepended_path(extra_bin_dir);
+            let effective_path = build_prepended_path(extra_bin_dir)?;
             converter_command.env("PATH", effective_path);
         }
 
@@ -212,12 +268,13 @@ impl<'a> UupIsoFetcher<'a> {
                 stderr: String::from_utf8_lossy(&conversion_output.stderr).to_string(),
             })?;
 
-        // 4. Locate generated non-empty ISO inside scratch workspace
+        // 4. Locate and verify generated ISO inside scratch workspace
         let generated_iso_path = find_generated_iso(scratch_path, 2)?.ok_or_else(|| {
             UupFetchError::GeneratedIsoNotFound {
                 scratch_dir: scratch_path.to_path_buf(),
             }
         })?;
+        verify_iso_signature(&generated_iso_path)?;
 
         // 5. Atomic .tmp staging and promotion into depot_iso_dir
         fs::create_dir_all(depot_iso_dir)?;
@@ -227,9 +284,9 @@ impl<'a> UupIsoFetcher<'a> {
         let promotion_result = (|| -> Result<(), UupFetchError> {
             self.storage
                 .move_file_safely(&generated_iso_path, &staging_tmp_path)?;
+            verify_iso_signature(&staging_tmp_path)?;
             self.storage
                 .move_file_safely(&staging_tmp_path, &final_iso_path)?;
-            self.storage.set_readonly(&final_iso_path)?;
             Ok(())
         })();
 
@@ -243,41 +300,42 @@ impl<'a> UupIsoFetcher<'a> {
     }
 }
 
-fn build_prepended_path(extra_bin_dir: &Path) -> OsString {
+fn build_prepended_path(extra_bin_dir: &Path) -> Result<OsString, UupFetchError> {
     let existing = std::env::var_os("PATH").unwrap_or_default();
     let paths: Vec<PathBuf> = std::iter::once(extra_bin_dir.to_path_buf())
         .chain(std::env::split_paths(&existing))
         .collect();
-    std::env::join_paths(paths).unwrap_or_else(|_| extra_bin_dir.as_os_str().to_os_string())
+    std::env::join_paths(paths).map_err(|join_error| UupFetchError::InvalidToolchainPath {
+        directory: extra_bin_dir.to_path_buf(),
+        details: join_error.to_string(),
+    })
 }
 
 fn find_generated_iso(directory: &Path, max_depth: usize) -> io::Result<Option<PathBuf>> {
     if max_depth == 0 {
-        return Ok(None);
-    }
-
-    let entries: Vec<PathBuf> = fs::read_dir(directory)?
-        .map(|entry| entry.map(|item| item.path()))
-        .collect::<io::Result<Vec<PathBuf>>>()?;
-
-    let direct_iso = entries.iter().find(|path| {
-        path.is_file()
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("iso"))
-            && fs::metadata(path).map(|meta| meta.len() > 0).unwrap_or(false)
-    });
-
-    if let Some(found) = direct_iso {
-        Ok(Some(found.clone()))
+        Ok(None)
     } else {
-        entries
-            .iter()
-            .filter(|path| path.is_dir())
-            .try_fold(None, |found, subdirectory| match found {
-                Some(existing) => Ok(Some(existing)),
-                None => find_generated_iso(subdirectory, max_depth - 1),
-            })
+        let entries: Vec<PathBuf> = fs::read_dir(directory)?
+            .map(|entry| entry.map(|item| item.path()))
+            .collect::<io::Result<Vec<PathBuf>>>()?;
+
+        let direct_iso = entries.iter().find(|path| {
+            is_non_empty_file(path)
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("iso"))
+        });
+
+        match direct_iso {
+            Some(found) => Ok(Some(found.clone())),
+            None => entries
+                .iter()
+                .filter(|path| path.is_dir())
+                .try_fold(None, |found, subdirectory| match found {
+                    Some(existing) => Ok(Some(existing)),
+                    None => find_generated_iso(subdirectory, max_depth - 1),
+                }),
+        }
     }
 }

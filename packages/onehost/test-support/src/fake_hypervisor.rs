@@ -115,13 +115,13 @@ impl FakeHypervisor {
                     name.clone(),
                     FakeDomainEntry {
                         info: DomainInfo {
-                            name,
+                            name: name.clone(),
                             state: DomainState::Shutoff,
                             vcpu_count: None,
                             memory_kib: None,
                             autostart: false,
                         },
-                        xml: String::new(),
+                        xml: format!("<domain type='kvm'><name>{name}</name></domain>"),
                         block_devices: devices,
                     },
                 );

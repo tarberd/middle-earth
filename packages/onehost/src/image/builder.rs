@@ -79,6 +79,12 @@ pub enum ImageBuilderError {
         stderr: String,
     },
 
+    #[error("QEMU child process did not expose piped {stream} stream")]
+    QemuStreamUnavailable { stream: &'static str },
+
+    #[error("Failed to read QEMU stderr stream: {details}")]
+    QemuStderrReadFailed { details: String },
+
     #[error("Integrity check failed on staged golden master '{path}': {details}")]
     PromotionIntegrityCheckFailed { path: PathBuf, details: String },
 
@@ -145,17 +151,29 @@ pub fn sanitize_guest_serial_line(raw_line: &str) -> String {
     sanitized
 }
 
-/// Streams guest serial lines in real time to `writer`, sanitizing escape sequences and prefixing
-/// each non-empty line with `[guest-serial] `.
-pub fn stream_guest_serial<R: BufRead, W: Write>(reader: R, writer: &mut W) -> io::Result<()> {
-    reader.lines().try_fold((), |(), line_result| {
-        let raw_line = line_result?;
-        let sanitized = sanitize_guest_serial_line(&raw_line);
-        if !sanitized.is_empty() {
-            writeln!(writer, "[guest-serial] {sanitized}")?;
-            writer.flush()?;
+/// Streams guest serial lines in real time to `writer`, tolerating arbitrary non-UTF-8 firmware/BIOS
+/// bytes via lossy UTF-8 decoding, sanitizing escape sequences, and prefixing each non-empty line with `[guest-serial] `.
+pub fn stream_guest_serial<R: BufRead, W: Write>(mut reader: R, writer: &mut W) -> io::Result<()> {
+    std::iter::repeat_with(|| {
+        let mut raw_bytes = Vec::new();
+        reader
+            .read_until(b'\n', &mut raw_bytes)
+            .map(|bytes_read| (bytes_read > 0).then_some(raw_bytes))
+    })
+    .take_while(|entry| !matches!(entry, Ok(None)))
+    .try_fold((), |(), entry| match entry {
+        Ok(Some(raw_bytes)) => {
+            let decoded = String::from_utf8_lossy(&raw_bytes);
+            let trimmed = decoded.trim_end_matches('\n');
+            let sanitized = sanitize_guest_serial_line(trimmed);
+            if !sanitized.is_empty() {
+                writeln!(writer, "[guest-serial] {sanitized}")?;
+                writer.flush()?;
+            }
+            Ok(())
         }
-        Ok(())
+        Ok(None) => Ok(()),
+        Err(io_error) => Err(io_error),
     })
 }
 
@@ -311,45 +329,55 @@ impl<'a> ImageBuilder<'a> {
                 ),
             })?;
 
-        let qemu_execution_result = (|| -> Result<(std::process::ExitStatus, String), io::Error> {
-            let mut qemu_child = Command::new(&self.qemu_binary_path)
-                .args(qemu_arguments)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
+        let qemu_execution_result =
+            (|| -> Result<(std::process::ExitStatus, String), ImageBuilderError> {
+                let mut qemu_child = Command::new(&self.qemu_binary_path)
+                    .args(qemu_arguments)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()?;
 
-            let maybe_stdout = qemu_child.stdout.take();
-            let maybe_stderr = qemu_child.stderr.take();
+                let stdout_pipe = qemu_child
+                    .stdout
+                    .take()
+                    .ok_or(ImageBuilderError::QemuStreamUnavailable { stream: "stdout" })?;
+                let mut stderr_pipe = qemu_child
+                    .stderr
+                    .take()
+                    .ok_or(ImageBuilderError::QemuStreamUnavailable { stream: "stderr" })?;
 
-            let (serial_result, stderr_text) = std::thread::scope(|scope| {
-                let stderr_handle = scope.spawn(move || {
-                    maybe_stderr
-                        .map(|mut stderr_pipe| {
-                            let mut captured = String::new();
-                            stderr_pipe.read_to_string(&mut captured).map(|_| captured)
-                        })
-                        .transpose()
-                        .map(Option::unwrap_or_default)
+                let (serial_result, stderr_result) = std::thread::scope(|scope| {
+                    let stderr_handle = scope.spawn(move || {
+                        let mut captured = String::new();
+                        stderr_pipe
+                            .read_to_string(&mut captured)
+                            .map(|_| captured)
+                            .map_err(|io_error| ImageBuilderError::QemuStderrReadFailed {
+                                details: io_error.to_string(),
+                            })
+                    });
+
+                    let stream_outcome =
+                        stream_guest_serial(BufReader::new(stdout_pipe), serial_sink)
+                            .map_err(ImageBuilderError::IoError);
+
+                    let joined_stderr = match stderr_handle.join() {
+                        Ok(read_outcome) => read_outcome,
+                        Err(_) => Err(ImageBuilderError::QemuStderrReadFailed {
+                            details: "QEMU stderr reader thread terminated unexpectedly"
+                                .to_string(),
+                        }),
+                    };
+
+                    (stream_outcome, joined_stderr)
                 });
 
-                let stream_outcome = maybe_stdout
-                    .map(|stdout_pipe| stream_guest_serial(BufReader::new(stdout_pipe), serial_sink))
-                    .transpose()
-                    .map(|_| ());
-
-                let captured_stderr = stderr_handle
-                    .join()
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default();
-                (stream_outcome, captured_stderr)
-            });
-
-            let exit_status = qemu_child.wait()?;
-            serial_result?;
-            Ok((exit_status, stderr_text))
-        })();
+                let exit_status = qemu_child.wait()?;
+                serial_result?;
+                let stderr_text = stderr_result?;
+                Ok((exit_status, stderr_text))
+            })();
 
         if let Err(kill_error) = swtpm_child.kill() {
             tracing::debug!(
@@ -364,7 +392,7 @@ impl<'a> ImageBuilder<'a> {
             );
         }
 
-        let (exit_status, stderr_text) = qemu_execution_result.map_err(ImageBuilderError::IoError)?;
+        let (exit_status, stderr_text) = qemu_execution_result?;
 
         (exit_status.success())
             .then_some(())

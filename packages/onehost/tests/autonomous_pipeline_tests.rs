@@ -135,7 +135,9 @@ set -e
 aria2c
 cabextract
 wimlib-imagex
-cat pkg.bin cab.bin wim.bin > win11.iso
+dd if=/dev/zero of=win11.iso bs=1 count=32769 2>/dev/null
+printf 'CD001' >> win11.iso
+cat pkg.bin cab.bin wim.bin >> win11.iso
 EOF
 chmod +x "$DEST/uup_download_linux.sh"
 exit 0

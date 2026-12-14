@@ -37,8 +37,8 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
         plan.prerequisite_image_builds
             .is_empty()
             .then_some(())
-            .ok_or_else(|| LifecycleError::ConfigurationError {
-                details: "Execution plan requires prerequisite base image builds; supply manifest via apply_with_manifest".to_string(),
+            .ok_or(LifecycleError::ManifestRequiredForPrerequisiteBuilds {
+                count: plan.prerequisite_image_builds.len(),
             })?;
 
         ensure_hypervisor_quiescent(

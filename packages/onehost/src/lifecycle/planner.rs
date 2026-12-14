@@ -9,9 +9,10 @@ use crate::image::tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagSpecification,
 };
+use crate::image::uup::is_non_empty_file;
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle::LifecycleError;
+use crate::lifecycle::{LifecycleError, find_primary_disk_path, is_hypervisor_domain_managed};
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Prerequisite action to build an unbuilt Base Image in the depot store before instance reconciliation.
@@ -239,39 +240,26 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
         defined_domains
             .into_iter()
             .filter(|domain_name| !manifest.instances.contains_key(domain_name))
-            .map(|domain_name| match self.hypervisor.dump_xml(&domain_name, true) {
-                Ok(domain_xml) => {
-                    let is_managed = DomainTemplateEngine::is_onehost_managed_domain(&domain_xml)
-                        .unwrap_or(false);
-                    if is_managed {
-                        let attached_devices = self.hypervisor.list_block_devices(&domain_name)?;
-                        let overlay_path = attached_devices
-                            .iter()
-                            .find(|device| {
-                                device.target_device == "sda" || device.device_type == "disk"
-                            })
-                            .and_then(|device| device.source_file.clone());
-                        let target_pool = overlay_path
-                            .as_deref()
-                            .and_then(Path::parent)
-                            .and_then(|directory| {
-                                self.hypervisor
-                                    .resolve_pool_name_by_path(directory)
-                                    .ok()
-                                    .flatten()
-                            });
+            .map(|domain_name| {
+                let is_managed = is_hypervisor_domain_managed(self.hypervisor, &domain_name)?;
+                if is_managed {
+                    let attached_devices = self.hypervisor.list_block_devices(&domain_name)?;
+                    let overlay_path = find_primary_disk_path(&attached_devices);
+                    let target_pool = overlay_path
+                        .as_deref()
+                        .and_then(Path::parent)
+                        .map(|directory| self.hypervisor.resolve_pool_name_by_path(directory))
+                        .transpose()?
+                        .flatten();
 
-                        Ok(Some(InstancePlanAction::Delete {
-                            instance_name: domain_name,
-                            target_pool,
-                            overlay_path,
-                        }))
-                    } else {
-                        Ok(None)
-                    }
+                    Ok(Some(InstancePlanAction::Delete {
+                        instance_name: domain_name,
+                        target_pool,
+                        overlay_path,
+                    }))
+                } else {
+                    Ok(None)
                 }
-                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-                Err(error) => Err(LifecycleError::from(error)),
             })
             .collect::<Result<Vec<Option<InstancePlanAction>>, LifecycleError>>()
             .map(|items| items.into_iter().flatten().collect())
@@ -364,9 +352,9 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     nvram_path,
                     nvram_template_path: manifest.storage.nvram_template.clone(),
                 };
-                (create_action, Vec::new())
+                Ok((create_action, Vec::new()))
             }
-            Err(hypervisor_failure) => return Err(LifecycleError::from(hypervisor_failure)),
+            Err(hypervisor_failure) => Err(LifecycleError::from(hypervisor_failure)),
             Ok(_) => {
                 let attached_devices = self.hypervisor.list_block_devices(instance_name)?;
 
@@ -385,16 +373,14 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     })
                     .collect();
 
-                let primary_disk = attached_devices
-                    .iter()
-                    .find(|device| device.target_device == "sda" || device.device_type == "disk")
-                    .and_then(|device| device.source_file.as_ref());
+                let primary_disk = find_primary_disk_path(&attached_devices);
 
                 let live_xml = self.hypervisor.dump_xml(instance_name, false)?;
                 let domain_diff_result =
                     DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &live_xml)?;
 
                 let storage_reconciliation_action: Option<InstancePlanAction> = primary_disk
+                    .as_ref()
                     .map(|active_disk_path| -> Result<Option<InstancePlanAction>, LifecycleError> {
                         match self.storage.inspect_image(active_disk_path) {
                             Ok(inspection_info) => {
@@ -480,9 +466,9 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     },
                 };
 
-                (action, dangling_snapshot_alerts)
+                Ok((action, dangling_snapshot_alerts))
             }
-        };
+        }?;
 
         let prerequisite_build = action
             .required_golden_master_path()
@@ -492,9 +478,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     &manifest.storage.depot_iso_dir,
                     &instance_configuration.image,
                 );
-                let iso_fetch_required = !std::fs::metadata(&depot_iso_path)
-                    .map(|metadata| metadata.is_file() && metadata.len() > 0)
-                    .unwrap_or(false);
+                let iso_fetch_required = !is_non_empty_file(&depot_iso_path);
 
                 PrerequisiteImageBuildAction {
                     image_tag: instance_configuration.image.clone(),

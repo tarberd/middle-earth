@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -10,7 +10,6 @@ use crate::backup::{
 use crate::config::loader::{ManifestLoadError, ManifestLoader};
 use crate::config::model::OnehostManifest;
 use crate::config::validation::ManifestValidationError;
-use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
@@ -19,7 +18,8 @@ use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
 use crate::image::uup::UupIsoFetcher;
 use crate::lifecycle::{
     DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
-    InstancePlanAction, LifecycleError, OnehostPlan,
+    InstancePlanAction, LifecycleError, OnehostPlan, find_primary_disk_path,
+    is_hypervisor_domain_managed,
 };
 use crate::lock::{ProcessLockError, ProcessLockGuard};
 use crate::storage::{QemuImgStorage, StorageError};
@@ -206,8 +206,8 @@ pub struct InstanceStatusReport {
     pub domain_state: Option<String>,
     pub vcpus: Option<u32>,
     pub memory_kib: Option<u64>,
-    pub declared_pool: String,
-    pub overlay_path: PathBuf,
+    pub declared_pool: Option<String>,
+    pub overlay_path: Option<PathBuf>,
     pub overlay_exists: bool,
     pub virtual_size_bytes: Option<u64>,
     pub actual_size_bytes: Option<u64>,
@@ -250,13 +250,16 @@ pub enum CliError {
     JsonError(#[from] serde_json::Error),
 
     #[error("I/O error: {0}")]
-    IoError(#[from] std::io::Error),
+    IoError(#[from] io::Error),
 
     #[error("Image tag parsing error: {0}")]
     TagError(#[from] ImageTagParseError),
 
     #[error("Process lock error: {0}")]
     ProcessLockError(#[from] ProcessLockError),
+
+    #[error("Operation cancelled by operator")]
+    OperationCancelled,
 }
 
 /// Resolves the effective manifest path from explicit argument, current directory, or XDG config directory.
@@ -435,8 +438,8 @@ pub fn collect_status_reports<H: Hypervisor>(
                 domain_state,
                 vcpus,
                 memory_kib,
-                declared_pool: effective_pool.to_string(),
-                overlay_path,
+                declared_pool: Some(effective_pool.to_string()),
+                overlay_path: Some(overlay_path),
                 overlay_exists,
                 virtual_size_bytes,
                 actual_size_bytes,
@@ -446,57 +449,51 @@ pub fn collect_status_reports<H: Hypervisor>(
         .collect::<Result<Vec<InstanceStatusReport>, CliError>>()?;
 
     let extra_reports: Vec<InstanceStatusReport> = hypervisor
-        .list_domains()
-        .unwrap_or_default()
+        .list_domains()?
         .into_iter()
         .filter(|domain_name| {
             !manifest.instances.contains_key(domain_name)
                 && filter_instance.is_none_or(|target_name| domain_name.as_str() == target_name)
         })
         .map(|domain_name| {
-            let domain_info = hypervisor.domain_info(&domain_name).ok();
-            let management = hypervisor
-                .dump_xml(&domain_name, true)
-                .ok()
-                .and_then(|xml| DomainTemplateEngine::is_onehost_managed_domain(&xml).ok())
-                .filter(|is_managed| *is_managed)
-                .map_or(DomainManagementKind::Unmanaged, |_| {
-                    DomainManagementKind::Orphan
-                });
+            let domain_info = match hypervisor.domain_info(&domain_name) {
+                Ok(info) => Ok(Some(info)),
+                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
+                Err(error) => Err(CliError::from(error)),
+            }?;
+            let is_managed = is_hypervisor_domain_managed(hypervisor, &domain_name)?;
+            let management = if is_managed {
+                DomainManagementKind::Orphan
+            } else {
+                DomainManagementKind::Unmanaged
+            };
 
-            let overlay_path = hypervisor
-                .list_block_devices(&domain_name)
-                .ok()
-                .and_then(|devices| {
-                    devices
-                        .into_iter()
-                        .find(|device| {
-                            device.target_device == "sda" || device.device_type == "disk"
-                        })
-                        .and_then(|device| device.source_file)
-                })
-                .unwrap_or_default();
+            let overlay_path = match hypervisor.list_block_devices(&domain_name) {
+                Ok(devices) => Ok(find_primary_disk_path(&devices)),
+                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
+                Err(error) => Err(CliError::from(error)),
+            }?;
 
-            let inspection = (!overlay_path.as_os_str().is_empty())
-                .then(|| storage.inspect_image(&overlay_path).ok())
-                .flatten();
+            let inspection = overlay_path
+                .as_deref()
+                .and_then(|path| storage.inspect_image(path).ok());
             let overlay_exists = inspection.is_some();
 
-            InstanceStatusReport {
+            Ok(InstanceStatusReport {
                 instance_name: domain_name,
                 management,
                 domain_state: domain_info.as_ref().map(|info| format_domain_state(info.state)),
                 vcpus: domain_info.as_ref().and_then(|info| info.vcpu_count),
                 memory_kib: domain_info.as_ref().and_then(|info| info.memory_kib),
-                declared_pool: "-".to_string(),
+                declared_pool: None,
                 overlay_path,
                 overlay_exists,
                 virtual_size_bytes: inspection.as_ref().map(|info| info.virtual_size_bytes),
                 actual_size_bytes: inspection.as_ref().map(|info| info.actual_size_bytes),
                 backing_file: inspection.and_then(|info| info.backing_file),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<InstanceStatusReport>, CliError>>()?;
 
     Ok(declared_reports
         .into_iter()
@@ -555,7 +552,7 @@ pub fn format_status_table(reports: &[InstanceStatusReport]) -> String {
                 state,
                 vcpus,
                 memory_mib,
-                report.declared_pool,
+                report.declared_pool.as_deref().unwrap_or("-"),
                 disk_size,
                 backing
             )
@@ -566,7 +563,22 @@ pub fn format_status_table(reports: &[InstanceStatusReport]) -> String {
     format!("{}\n{}\n{}", header, separator, rows)
 }
 
-/// Dispatches a parsed CLI command using the process XDG environment.
+fn confirm_operator_approval<R: BufRead, W: Write>(
+    prompt: &str,
+    input: &mut R,
+    output: &mut W,
+) -> Result<(), CliError> {
+    write!(output, "{prompt} [yes/no]: ")?;
+    output.flush()?;
+    let mut response = String::new();
+    input.read_line(&mut response)?;
+    let normalized = response.trim().to_ascii_lowercase();
+    (normalized == "yes" || normalized == "y")
+        .then_some(())
+        .ok_or(CliError::OperationCancelled)
+}
+
+/// Dispatches a parsed CLI command using the process XDG environment and stdin.
 pub fn dispatch<H: Hypervisor, W: Write>(
     cli: Cli,
     hypervisor: &H,
@@ -574,15 +586,29 @@ pub fn dispatch<H: Hypervisor, W: Write>(
     output: &mut W,
 ) -> Result<i32, CliError> {
     let xdg_directories = XdgBaseDirectories::from_process_environment();
-    dispatch_with_xdg(cli, hypervisor, storage, &xdg_directories, output)
+    let mut stdin_lock = io::stdin().lock();
+    dispatch_with_io(cli, hypervisor, storage, &xdg_directories, &mut stdin_lock, output)
 }
 
-/// Dispatches a parsed CLI command to the appropriate imperative lifecycle shell with an explicit XDG directory resolver.
+/// Dispatches a parsed CLI command with an explicit XDG directory resolver and process stdin.
 pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
     cli: Cli,
     hypervisor: &H,
     storage: &QemuImgStorage,
     xdg_directories: &XdgBaseDirectories,
+    output: &mut W,
+) -> Result<i32, CliError> {
+    let mut stdin_lock = io::stdin().lock();
+    dispatch_with_io(cli, hypervisor, storage, xdg_directories, &mut stdin_lock, output)
+}
+
+/// Dispatches a parsed CLI command to the appropriate imperative lifecycle shell with explicit XDG and I/O handles.
+pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
+    cli: Cli,
+    hypervisor: &H,
+    storage: &QemuImgStorage,
+    xdg_directories: &XdgBaseDirectories,
+    input: &mut R,
     output: &mut W,
 ) -> Result<i32, CliError> {
     match cli.command {
@@ -622,6 +648,22 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
                 None => raw_plan,
             };
 
+            let has_mutations = !plan.prerequisite_image_builds.is_empty()
+                || plan
+                    .actions
+                    .iter()
+                    .any(|action| !matches!(action, InstancePlanAction::NoOp { .. }));
+
+            if !args.auto_approve && has_mutations {
+                let formatted_plan = format_plan_human_readable(&plan);
+                writeln!(output, "{formatted_plan}\n")?;
+                confirm_operator_approval(
+                    "Do you want to perform these actions?",
+                    input,
+                    output,
+                )?;
+            }
+
             let applier = DomainLifecycleApplier::new(hypervisor, storage);
             applier.apply_with_manifest(&plan, &manifest)?;
 
@@ -639,6 +681,17 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
             let manifest_path =
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
+
+            if !args.auto_approve {
+                confirm_operator_approval(
+                    &format!(
+                        "Destroy instance '{}' (undefine domain with NVRAM cleanup and unlink overlay disk)?",
+                        args.instance
+                    ),
+                    input,
+                    output,
+                )?;
+            }
 
             let destroyer = DomainLifecycleDestroyer::new(hypervisor, storage);
             let destroy_options = DestroyOptions { force: args.force };

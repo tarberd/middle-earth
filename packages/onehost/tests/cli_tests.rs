@@ -645,3 +645,55 @@ fn test_cli_image_build_rejects_informal_build_tags() {
         }) if raw_tag == "win11/pro/en-us/looking-glass" && uup_id == "win11"
     ));
 }
+
+#[test]
+fn test_cli_apply_requires_confirmation_when_auto_approve_is_false() {
+    let fixture = CliTestFixture::new();
+    let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
+    let storage = QemuImgStorage::new();
+
+    // 1. Declining confirmation aborts with zero mutations
+    let declined_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Apply(ApplyArgs {
+            instance: None,
+            auto_approve: false,
+        }),
+    };
+    let mut decline_input = std::io::Cursor::new(b"no\n".to_vec());
+    let mut decline_output = Vec::new();
+    let decline_result = cli::dispatch_with_io(
+        declined_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut decline_input,
+        &mut decline_output,
+    );
+    assert!(matches!(decline_result, Err(cli::CliError::OperationCancelled)));
+    assert!(hypervisor.domain_info("win-workstation").is_err());
+
+    // 2. Typing "yes" proceeds and reconciles infrastructure
+    let approved_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Apply(ApplyArgs {
+            instance: None,
+            auto_approve: false,
+        }),
+    };
+    let mut approve_input = std::io::Cursor::new(b"yes\n".to_vec());
+    let mut approve_output = Vec::new();
+    let exit_code = cli::dispatch_with_io(
+        approved_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut approve_input,
+        &mut approve_output,
+    )
+    .expect("approved apply succeeds");
+    assert_eq!(exit_code, 0);
+    assert!(hypervisor.domain_info("win-workstation").is_ok());
+}

@@ -7,4 +7,7 @@ pub use tag::{
     ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
     ImageTagParseError, ImageTagSpecification,
 };
-pub use uup::{UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_download_url};
+pub use uup::{
+    UupFetchError, UupFetchOutcome, UupIsoFetcher, build_uup_download_url, is_non_empty_file,
+    verify_iso_signature,
+};

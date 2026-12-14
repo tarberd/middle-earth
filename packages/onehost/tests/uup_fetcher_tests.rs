@@ -61,15 +61,23 @@ impl UupFetcherFixture {
             &curl_script,
             r#"#!/bin/sh
 OUT=""
+METHOD="GET"
+DATA=""
 URL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT="$2"; shift 2 ;;
+    -X) METHOD="$2"; shift 2 ;;
+    -d) DATA="$2"; shift 2 ;;
     -*) shift ;;
     *) URL="$1"; shift ;;
   esac
 done
-printf '%s\n' "$URL" > "$OUT"
+if [ "$METHOD" != "POST" ]; then
+  echo "Expected HTTP POST for uupdump get.php, got $METHOD" >&2
+  exit 1
+fi
+printf '%s %s %s\n' "$METHOD" "$URL" "$DATA" > "$OUT"
 exit 0
 "#,
         );
@@ -91,7 +99,9 @@ set -e
 aria2c -x16 -s16
 cabextract package.cab
 wimlib-imagex capture
-cat uup-packages.dat cab-extracted.dat install.wim > 26300.9457_PRO_JA-JP.ISO
+dd if=/dev/zero of=26300.9457_PRO_JA-JP.ISO bs=1 count=32769 2>/dev/null
+printf 'CD001' >> 26300.9457_PRO_JA-JP.ISO
+cat uup-packages.dat cab-extracted.dat install.wim >> 26300.9457_PRO_JA-JP.ISO
 EOF
 chmod +x "$DEST/uup_download_linux.sh"
 exit 0
@@ -129,7 +139,7 @@ fn test_build_uup_download_url_formats_canonical_release_tuple() {
             .expect("valid tag");
     assert_eq!(
         build_uup_download_url(&tag),
-        "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional&autodl=2"
+        "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional"
     );
 }
 
@@ -184,10 +194,12 @@ fn test_uup_fetcher_downloads_converts_and_atomically_promotes_missing_iso() {
     );
     assert!(expected_iso.exists());
 
-    let iso_bytes = std::fs::read_to_string(&expected_iso).expect("read promoted iso");
-    assert!(iso_bytes.contains("aria2c downloaded packages"));
-    assert!(iso_bytes.contains("cabextract unpacked"));
-    assert!(iso_bytes.contains("wimlib built install.wim"));
+    let iso_bytes = std::fs::read(&expected_iso).expect("read promoted iso");
+    let iso_text = String::from_utf8_lossy(&iso_bytes);
+    assert!(iso_text.contains("CD001"));
+    assert!(iso_text.contains("aria2c downloaded packages"));
+    assert!(iso_text.contains("cabextract unpacked"));
+    assert!(iso_text.contains("wimlib built install.wim"));
 
     // Only final ISO remains in depot_iso_dir (no .tmp staging files)
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
@@ -348,4 +360,44 @@ fn test_image_builder_with_uup_fetcher_fetches_missing_iso_and_builds_master() {
 
     assert!(fixture.expected_iso_path().exists());
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
+}
+
+#[test]
+fn test_uup_fetcher_rejects_corrupt_non_iso_file_and_leaves_depot_clean() {
+    let fixture = UupFetcherFixture::new();
+    let corrupt_unzip = fixture.bin_dir.join("corrupt-unzip.sh");
+    write_executable_script(
+        &corrupt_unzip,
+        r#"#!/bin/sh
+DEST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) DEST="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat <<'EOF' > "$DEST/uup_download_linux.sh"
+#!/bin/sh
+printf 'not-a-valid-iso-file' > broken.iso
+EOF
+chmod +x "$DEST/uup_download_linux.sh"
+exit 0
+"#,
+    );
+
+    let storage = QemuImgStorage::new();
+    let fetcher = fixture
+        .fetcher(&storage)
+        .with_unzip_binary(&corrupt_unzip);
+
+    let error = fetcher
+        .ensure_iso(&fixture.depot_iso_dir, &fixture.image_tag)
+        .expect_err("corrupt ISO without CD001 signature must be rejected");
+
+    assert!(matches!(error, UupFetchError::InvalidIsoArchive { .. }));
+    let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_iso_dir)
+        .expect("read depot iso dir")
+        .map(|entry| entry.expect("dir entry").path())
+        .collect();
+    assert!(depot_entries.is_empty());
 }
