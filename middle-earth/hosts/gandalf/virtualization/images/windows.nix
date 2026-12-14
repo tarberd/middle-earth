@@ -129,15 +129,15 @@ let
               </RunSynchronousCommand>
               <RunSynchronousCommand wcm:action="add">
                 <Order>6</Order>
-                <Path>cmd /c for %d in (C D E F G H) do (if exist %d:\viostor\w11\amd64\viostor.inf drvload %d:\viostor\w11\amd64\viostor.inf &amp; if exist %d:\vioscsi\w11\amd64\vioscsi.inf drvload %d:\vioscsi\w11\amd64\vioscsi.inf &amp; if exist %d:\NetKVM\w11\amd64\netkvm.inf drvload %d:\NetKVM\w11\amd64\netkvm.inf)</Path>
+                <Path>cmd /c (for %d in (C D E F G H) do (if exist %d:\viostor\w11\amd64\viostor.inf drvload %d:\viostor\w11\amd64\viostor.inf &amp; if exist %d:\vioscsi\w11\amd64\vioscsi.inf drvload %d:\vioscsi\w11\amd64\vioscsi.inf &amp; if exist %d:\NetKVM\w11\amd64\netkvm.inf drvload %d:\NetKVM\w11\amd64\netkvm.inf)) &amp; exit /b 0</Path>
               </RunSynchronousCommand>
               <RunSynchronousCommand wcm:action="add">
                 <Order>7</Order>
-                <Path>cmd /c reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PNP0501\1\Device Parameters" /v PortName /t REG_SZ /d COM1 /f &amp; pnputil /restart-device "ACPI\PNP0501\1" &amp; mode COM1: baud=115200 parity=n data=8 stop=1 &amp; echo ==^&gt; [WinPE] VirtIO drivers loaded; starting unattended Windows 11 Setup... &gt; COM1</Path>
+                <Path>cmd /c reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PNP0501\1\Device Parameters" /v PortName /t REG_SZ /d COM1 /f &amp; pnputil /restart-device "ACPI\PNP0501\1" &amp; mode COM1: baud=115200 parity=n data=8 stop=1 &amp; echo ==^&gt; [WinPE] VirtIO drivers loaded; starting unattended Windows 11 Setup... &gt; COM1 &amp; exit /b 0</Path>
               </RunSynchronousCommand>
               <RunSynchronousCommand wcm:action="add">
                 <Order>8</Order>
-                <Path>cmd /c for %d in (D E F G H) do if exist %d:\ErrorHandler.cmd (mkdir C:\Windows\Setup\Scripts 2&gt;nul &amp; copy /y %d:\ErrorHandler.cmd C:\Windows\Setup\Scripts\ErrorHandler.cmd)</Path>
+                <Path>cmd /c (for %d in (D E F G H) do if exist %d:\ErrorHandler.cmd (mkdir C:\Windows\Setup\Scripts 2&gt;nul &amp; copy /y %d:\ErrorHandler.cmd C:\Windows\Setup\Scripts\ErrorHandler.cmd)) &amp; exit /b 0</Path>
               </RunSynchronousCommand>
             </RunSynchronous>
           </component>
