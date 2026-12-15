@@ -415,6 +415,7 @@ fn test_cli_restore_restores_from_staged_directory() {
             "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
             fixture.content_hash
         )),
+        golden_master_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2.thin".to_string(),

@@ -124,6 +124,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                 .map(ToString::to_string),
         };
 
+        let golden_master_sha256 = disk_entries
+            .iter()
+            .find_map(|disk| disk.backing_file.as_deref())
+            .map(|backing_path| self.storage.compute_file_sha256(backing_path))
+            .transpose()?;
+
         let storage_pool = instance_declaration
             .and_then(|declaration| declaration.effective_pool(instance_name).ok().map(ToString::to_string));
 
@@ -141,6 +147,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             base_image_tag,
             base_image_hash,
             golden_master_filename,
+            golden_master_sha256,
             disks: disk_entries,
             domain_xml_filename: "domain.xml".to_string(),
             nvram_filename: "nvram.fd".to_string(),

@@ -64,13 +64,31 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
 
         let pool_directory_path = self.hypervisor.resolve_pool_path(target_pool)?;
 
+        let verify_checksum = |candidate_path: &Path| -> Result<(), RestoreError> {
+            match manifest.golden_master_sha256.as_deref() {
+                Some(expected_sha256) => {
+                    let actual_sha256 = self.storage.compute_file_sha256(candidate_path)?;
+                    (actual_sha256 == expected_sha256)
+                        .then_some(())
+                        .ok_or_else(|| RestoreError::BaseImageChecksumMismatch {
+                            path: candidate_path.to_path_buf(),
+                            expected: expected_sha256.to_string(),
+                            actual: actual_sha256,
+                        })
+                }
+                None => Ok(()),
+            }
+        };
+
         let maybe_base_cache_path = if let Some(ref golden_master_filename) =
             manifest.golden_master_filename
         {
             let base_cache_path = pool_directory_path.join(golden_master_filename);
 
             let is_already_cached = self.storage.inspect_image(&base_cache_path).is_ok();
-            if !is_already_cached {
+            if is_already_cached {
+                verify_checksum(&base_cache_path)?;
+            } else {
                 let depot_store_directory = options.depot_store_dir.as_deref().or_else(|| {
                     manifest_config.map(|config| config.storage.depot_store_dir.as_path())
                 });
@@ -87,6 +105,8 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                         path: depot_master_path.clone(),
                     }
                 })?;
+
+                verify_checksum(&depot_master_path)?;
 
                 self.storage
                     .copy_base_image(&depot_master_path, &base_cache_path)?;

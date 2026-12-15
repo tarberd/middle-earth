@@ -556,6 +556,14 @@ impl QemuImgStorage {
         Ok(())
     }
 
+    /// Computes the full lowercase hexadecimal SHA-256 digest of a file by streaming its contents.
+    pub fn compute_file_sha256(&self, file_path: &Path) -> Result<String, StorageError> {
+        use sha2::{Digest, Sha256};
+
+        let final_hasher = stream_file_to_hasher(Sha256::new(), file_path)?;
+        Ok(format!("{:x}", Digest::finalize(final_hasher)))
+    }
+
     /// Computes the dynamic SHA-256 Content Hash across OEMDRV and alphabetically sorted extra ISOs,
     /// returning the first 12 hexadecimal characters.
     pub fn compute_content_hash(
