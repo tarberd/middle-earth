@@ -321,6 +321,20 @@ let
       nvram_template = "/run/libvirt/nix-ovmf/edk2-i386-vars.fd";
       ovmf_code = "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd";
     };
+    isos = [
+      {
+        uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
+        edition = "professional";
+        language = "en-us";
+        revision = 1;
+      }
+      {
+        uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
+        edition = "professional";
+        language = "ja-jp";
+        revision = 1;
+      }
+    ];
     flavors = lib.mapAttrs (_name: oemdrv: {
       oemdrv_path = "${oemdrv}";
       extra_isos = {

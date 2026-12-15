@@ -149,12 +149,8 @@ pub enum ImageSubcommands {
 
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct ImageBuildArgs {
-    /// Canonical Release Tuple (<uup_id>/<edition>/<language>/<flavor>)
+    /// Canonical Stage 2 image tag (<uup_id>/<edition>/<language>/<flavor>/r<rev>)
     pub tag: String,
-
-    /// Force rebuild even if golden master already exists in depot store
-    #[arg(short, long)]
-    pub force: bool,
 
     /// Custom scratch directory for build artifacts
     #[arg(long)]
@@ -804,7 +800,6 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
 
                 let image_tag: ImageTagSpecification = args.tag.parse()?;
                 let build_options = ImageBuildOptions {
-                    force: args.force,
                     scratch_dir: args.scratch_dir,
                     iso_path: args.iso,
                     memory_mb: args.memory,

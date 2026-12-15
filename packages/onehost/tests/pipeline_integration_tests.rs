@@ -93,7 +93,7 @@ impl TestWorkspace {
             .expect("compute content hash");
 
         let initial_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
             content_hash
         ));
         storage
@@ -112,6 +112,9 @@ impl TestWorkspace {
     "nvram_template": "{}",
     "ovmf_code": "/run/libvirt/nix-ovmf/code.fd"
   }},
+  "isos": [
+    "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+  ],
   "flavors": {{
     "looking-glass": {{
       "oemdrv_path": "{}",
@@ -122,7 +125,7 @@ impl TestWorkspace {
     "win11-gollum": {{
       "uuid": "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
       "template_xml": "{}",
-      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass",
+      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
       "pool": "default"
     }}
   }}
@@ -242,7 +245,7 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
         .expect("overlay image must exist and be valid qcow2");
     assert_eq!(overlay_inspection.format, "qcow2");
     let expected_base_cache_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         workspace.content_hash
     ));
     assert_eq!(
@@ -387,7 +390,7 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
         .inspect_image(&expected_new_overlay)
         .expect("inspect rebased image");
     let expected_new_base = workspace.nvme_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         workspace.content_hash
     ));
     assert_eq!(rebased_inspection.backing_file, Some(expected_new_base));
@@ -452,7 +455,7 @@ fn test_end_to_end_recreate_pipeline() {
         .expect("compute new hash");
 
     let new_golden_master = workspace.depot_store_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         new_hash
     ));
     storage
@@ -489,7 +492,7 @@ fn test_end_to_end_recreate_pipeline() {
         .inspect_image(&overlay_path)
         .expect("inspect recreated overlay");
     let expected_new_base = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         new_hash
     ));
     assert_eq!(overlay_inspection.backing_file, Some(expected_new_base));
@@ -531,7 +534,7 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
         .expect("inspect overlay before destroy");
     assert_eq!(pre_destroy_inspection.format, "qcow2");
     let expected_base_cache_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         workspace.content_hash
     ));
     assert_eq!(

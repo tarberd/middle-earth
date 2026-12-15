@@ -20,6 +20,9 @@ const SAMPLE_MANIFEST_JSON: &str = r#"{
     "nvram_template": "/run/libvirt/nix-ovmf/edk2-i386-vars.fd",
     "ovmf_code": "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd"
   },
+  "isos": [
+    "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+  ],
   "flavors": {
     "looking-glass": {
       "oemdrv_path": "/nix/store/ba6eafb712345678-oemdrv-looking-glass",
@@ -30,7 +33,7 @@ const SAMPLE_MANIFEST_JSON: &str = r#"{
     "win11-gollum": {
       "uuid": "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
       "template_xml": "/nix/store/7q8w9e12345678-win11-template.xml",
-      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass",
+      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
       "pool": "default"
     }
   }

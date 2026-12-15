@@ -79,6 +79,12 @@ impl PlannerTestFixture {
             ovmf_code,
         );
 
+        let isos = vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+                .parse()
+                .expect("valid iso tag"),
+        ];
+
         let mut flavors = HashMap::new();
         flavors.insert(
             "looking-glass".to_string(),
@@ -93,14 +99,14 @@ impl PlannerTestFixture {
                     .parse()
                     .expect("valid uuid"),
                 PathBuf::from("/nix/store/7q8w9e12345678-win11-template.xml"),
-                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass"
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1"
                     .parse()
                     .expect("valid image tag"),
                 "default",
             ),
         );
 
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, instances)
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, instances)
             .expect("manifest validation succeeds");
 
         Self {
@@ -165,14 +171,14 @@ fn test_plan_creates_new_domain_when_unregistered_in_hypervisor() {
             assert_eq!(
                 base_cache_path,
                 &fixture.pool_directory.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
                     fixture.content_hash
                 ))
             );
             assert_eq!(
                 golden_master_path,
                 &fixture.depot_store_dir.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
                     fixture.content_hash
                 ))
             );
@@ -223,7 +229,7 @@ fn test_plan_emits_noop_when_live_state_matches_declared_state() {
     };
 
     let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
@@ -288,7 +294,7 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
     };
 
     let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
@@ -410,8 +416,13 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
 fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical_hash() {
     let fixture = PlannerTestFixture::new();
     let mut manifest = fixture.manifest.clone();
+    manifest.isos.push(
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/enterprise/en-us/r1"
+            .parse()
+            .expect("enterprise iso tag"),
+    );
     if let Some(instance) = manifest.instances.get_mut("win11-gollum") {
-        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/enterprise/en-us/looking-glass"
+        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/enterprise/en-us/looking-glass/r1"
             .parse()
             .expect("image tag parsing");
     }
@@ -436,7 +447,7 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical
     };
 
     let old_pro_base_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
@@ -517,7 +528,7 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
     };
 
     let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
@@ -570,14 +581,14 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
             assert_eq!(
                 target_base_cache_path,
                 &fixture.bulk_pool_directory.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
                     fixture.content_hash
                 ))
             );
             assert_eq!(
                 golden_master_path,
                 &fixture.depot_store_dir.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
                     fixture.content_hash
                 ))
             );
@@ -644,7 +655,7 @@ fn test_plan_returns_error_when_flavor_not_registered() {
     let fixture = PlannerTestFixture::new();
     let mut manifest = fixture.manifest.clone();
     if let Some(instance) = manifest.instances.get_mut("win11-gollum") {
-        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/unregistered-flavor"
+        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/unregistered-flavor/r1"
             .parse()
             .expect("image tag parsing");
     }
@@ -709,4 +720,114 @@ fn test_plan_propagates_domain_synthesis_error_on_invalid_template() {
             unreachable!("expected DomainSynthesisError, but got: {other_error:?}");
         }
     }
+}
+
+#[test]
+fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revision_bumps() {
+    let fixture = PlannerTestFixture::new();
+    let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
+
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+
+    let r1_master_path = fixture.depot_store_dir.join(format!(
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
+        fixture.content_hash
+    ));
+    let r1_pool_base = fixture.pool_directory.join(format!(
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
+        fixture.content_hash
+    ));
+    let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
+    fixture
+        .storage
+        .create_empty_disk(&r1_master_path, 20 * 1024 * 1024)
+        .expect("create r1 master");
+    fixture
+        .storage
+        .create_empty_disk(&r1_pool_base, 20 * 1024 * 1024)
+        .expect("create r1 pool base");
+    fixture
+        .storage
+        .create_cow_overlay(&r1_pool_base, &overlay_path)
+        .expect("create overlay");
+
+    let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
+    let expected_concrete_xml = match &initial_plan.actions[0] {
+        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        other => unreachable!("expected Create, got {other:?}"),
+    };
+
+    let live_hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(16),
+                memory_kib: Some(16777216),
+                autostart: false,
+            },
+            expected_concrete_xml,
+        )
+        .with_block_devices(
+            "win11-gollum",
+            vec![BlockDeviceInfo {
+                target_device: "sda".to_string(),
+                source_file: Some(overlay_path),
+                device_type: "disk".to_string(),
+            }],
+        );
+
+    let live_planner = DomainLifecyclePlanner::new(&live_hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+
+    // 1. Bump Stage 1 ISO revision r1 -> r2 while keeping Stage 2 image revision at r1:
+    //    No prerequisite rebuild and NoOp for existing VM.
+    let mut iso_bumped_manifest = fixture.manifest.clone();
+    iso_bumped_manifest.isos = vec![
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r2"
+            .parse()
+            .expect("iso r2"),
+    ];
+    let iso_bumped_plan = live_planner
+        .plan(&iso_bumped_manifest)
+        .expect("plan after iso revision bump");
+    assert!(iso_bumped_plan.prerequisite_image_builds.is_empty());
+    assert!(matches!(
+        iso_bumped_plan.actions.as_slice(),
+        [InstancePlanAction::NoOp { .. }]
+    ));
+
+    // 2. Bump Stage 2 image revision r1 -> r2:
+    //    Schedules prerequisite build for -r2.qcow2 using declared -r2.iso + Recreate.
+    let mut image_bumped_manifest = iso_bumped_manifest;
+    if let Some(instance) = image_bumped_manifest.instances.get_mut("win11-gollum") {
+        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
+            .parse()
+            .expect("image r2");
+    }
+    let image_bumped_plan = live_planner
+        .plan(&image_bumped_manifest)
+        .expect("plan after image revision bump");
+    assert_eq!(image_bumped_plan.prerequisite_image_builds.len(), 1);
+    assert_eq!(
+        image_bumped_plan.prerequisite_image_builds[0].depot_iso_path,
+        fixture
+            .manifest
+            .storage
+            .depot_iso_dir
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-r2.iso")
+    );
+    assert_eq!(
+        image_bumped_plan.prerequisite_image_builds[0].golden_master_path,
+        fixture.depot_store_dir.join(format!(
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r2.qcow2",
+            fixture.content_hash
+        ))
+    );
+    assert!(matches!(
+        image_bumped_plan.actions.as_slice(),
+        [InstancePlanAction::Recreate { .. }]
+    ));
 }

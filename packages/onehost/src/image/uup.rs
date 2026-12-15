@@ -7,7 +7,7 @@ use std::process::Command;
 use thiserror::Error;
 
 use crate::image::qemu::{QemuRunnerError, run_streaming_command};
-use crate::image::tag::ImageTagSpecification;
+use crate::image::tag::IsoTagSpecification;
 use crate::storage::{QemuImgStorage, StorageError};
 use crate::xdg::{XdgBaseDirectories, XdgDirectoryResolutionError};
 
@@ -75,11 +75,11 @@ pub fn is_non_empty_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Pure URL constructor for retrieving a UUP dump `aria2` download manifest for a Release Tuple.
-pub fn build_uup_aria2_script_url(image_tag: &ImageTagSpecification) -> String {
+/// Pure URL constructor for retrieving a UUP dump `aria2` download manifest for a Stage 1 ISO tag.
+pub fn build_uup_aria2_script_url(iso_tag: &IsoTagSpecification) -> String {
     format!(
         "https://uupdump.net/get.php?id={}&pack={}&edition={}&aria2=2",
-        image_tag.uup_id, image_tag.language, image_tag.edition
+        iso_tag.uup_id, iso_tag.language, iso_tag.edition
     )
 }
 
@@ -243,12 +243,12 @@ impl<'a> UupPackageFetcher<'a> {
         }
     }
 
-    /// Fetches all UUP packages for `image_tag` (reusing verified SHA-1 blobs from
+    /// Fetches all UUP packages for `iso_tag` (reusing verified SHA-1 blobs from
     /// `$XDG_CACHE_HOME/onehost/uup/sha1`), materializing a hermetic set of files inside `target_uups_dir`
     /// via zero-copy hardlinks (with cross-device copy fallback).
     pub fn materialize_packages<W: Write + Send>(
         &self,
-        image_tag: &ImageTagSpecification,
+        iso_tag: &IsoTagSpecification,
         target_uups_dir: &Path,
         progress_sink: &mut W,
     ) -> Result<UupMaterializedRelease, UupPackageFetchError> {
@@ -272,11 +272,11 @@ impl<'a> UupPackageFetcher<'a> {
         fs::create_dir_all(&staging_blobs_dir)?;
 
         let aria2_script_path = staging_root.join("aria2_script.txt");
-        let aria2_url = build_uup_aria2_script_url(image_tag);
+        let aria2_url = build_uup_aria2_script_url(iso_tag);
 
         // 1. Fetch UUP aria2 download manifest via curl
         tracing::info!(
-            tag = %image_tag,
+            tag = %iso_tag,
             url = %aria2_url,
             "Fetching UUP aria2 package manifest"
         );
@@ -329,7 +329,7 @@ impl<'a> UupPackageFetcher<'a> {
 
         let downloaded_count = hashed_pending_blocks.len() + unhashed_pending_blocks.len();
         tracing::info!(
-            tag = %image_tag,
+            tag = %iso_tag,
             total = entries.len(),
             cached = cached_hits,
             pending = downloaded_count,
@@ -348,7 +348,7 @@ impl<'a> UupPackageFetcher<'a> {
             fs::write(&pending_manifest_path, pending_manifest_body)?;
 
             tracing::info!(
-                tag = %image_tag,
+                tag = %iso_tag,
                 missing_blobs = hashed_pending_blocks.len(),
                 "Downloading missing UUP blobs via aria2c"
             );
@@ -389,7 +389,7 @@ impl<'a> UupPackageFetcher<'a> {
             fs::write(&unhashed_manifest_path, unhashed_pending_blocks.join("\n\n"))?;
 
             tracing::info!(
-                tag = %image_tag,
+                tag = %iso_tag,
                 unhashed_files = unhashed_pending_blocks.len(),
                 "Downloading unhashed UUP entries via aria2c"
             );

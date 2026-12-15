@@ -474,19 +474,38 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             .required_golden_master_path()
             .filter(|required_master| self.storage.inspect_image(required_master).is_err())
             .map(|required_master| {
+                let iso_tag = manifest
+                    .resolve_iso_for_image(&instance_configuration.image)
+                    .ok_or_else(|| {
+                        let available_isos: Vec<String> = manifest
+                            .isos
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .collect();
+                        LifecycleError::from(
+                            crate::config::validation::ManifestValidationError::ReferencedIsoNotFound {
+                                instance_name: instance_name.to_string(),
+                                release_tuple: instance_configuration.image.release_tuple(),
+                                available_isos,
+                            },
+                        )
+                    })?;
                 let depot_iso_path = ContentAddressedImageResolver::resolve_depot_iso_path(
                     &manifest.storage.depot_iso_dir,
-                    &instance_configuration.image,
+                    iso_tag,
                 );
                 let iso_fetch_required = !is_non_empty_file(&depot_iso_path);
 
-                PrerequisiteImageBuildAction {
+                Ok::<PrerequisiteImageBuildAction, LifecycleError>(PrerequisiteImageBuildAction {
                     image_tag: instance_configuration.image.clone(),
                     golden_master_path: required_master.to_path_buf(),
                     depot_iso_path,
                     iso_fetch_required,
-                }
-            });
+                })
+            })
+            .transpose()?;
 
         Ok((prerequisite_build, action, dangling_snapshot_alerts))
     }

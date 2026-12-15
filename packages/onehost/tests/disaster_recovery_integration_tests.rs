@@ -94,7 +94,7 @@ impl DisasterRecoveryWorkspace {
             .expect("compute content hash");
 
         let initial_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
             content_hash
         ));
 
@@ -134,6 +134,9 @@ impl DisasterRecoveryWorkspace {
     "nvram_template": "{}",
     "ovmf_code": "/run/libvirt/nix-ovmf/code.fd"
   }},
+  "isos": [
+    "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+  ],
   "flavors": {{
     "looking-glass": {{
       "oemdrv_path": "{}",
@@ -144,7 +147,7 @@ impl DisasterRecoveryWorkspace {
     "win11-gollum": {{
       "uuid": "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
       "template_xml": "{}",
-      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass",
+      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
       "pool": "default"
     }}
   }}
@@ -568,7 +571,7 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
         .expect("initial apply");
 
     let cached_master_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         workspace.content_hash
     ));
     assert!(cached_master_path.exists());
@@ -921,7 +924,7 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
         .expect("destroy instance");
 
     let cached_master_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         workspace.content_hash
     ));
     storage

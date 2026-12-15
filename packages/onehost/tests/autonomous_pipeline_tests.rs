@@ -211,6 +211,15 @@ exec sleep 60
             ),
         ]);
 
+        let isos = vec![
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/en-us/r1"
+                .parse()
+                .expect("en iso tag"),
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/r1"
+                .parse()
+                .expect("jp iso tag"),
+        ];
+
         // Two instances share the exact same EN base image; one uses the JP base image
         let instances = HashMap::from([
             (
@@ -220,7 +229,7 @@ exec sleep 60
                         .parse()
                         .expect("uuid"),
                     template_xml_path.clone(),
-                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/en-us/looking-glass-en"
+                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/en-us/looking-glass-en/r1"
                         .parse()
                         .expect("tag"),
                     "default",
@@ -233,7 +242,7 @@ exec sleep 60
                         .parse()
                         .expect("uuid"),
                     template_xml_path.clone(),
-                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/en-us/looking-glass-en"
+                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/en-us/looking-glass-en/r1"
                         .parse()
                         .expect("tag"),
                     "default",
@@ -246,7 +255,7 @@ exec sleep 60
                         .parse()
                         .expect("uuid"),
                     template_xml_path,
-                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp"
+                    "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp/r1"
                         .parse()
                         .expect("tag"),
                     "default",
@@ -254,7 +263,7 @@ exec sleep 60
             ),
         ]);
 
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, instances)
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, instances)
             .expect("valid manifest");
 
         Self {
@@ -297,14 +306,14 @@ exec sleep 60
 
     fn en_golden_master_path(&self) -> PathBuf {
         self.depot_store_dir.join(format!(
-            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-looking-glass-en-{}.qcow2",
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-looking-glass-en-{}-r1.qcow2",
             self.en_content_hash
         ))
     }
 
     fn jp_golden_master_path(&self) -> PathBuf {
         self.depot_store_dir.join(format!(
-            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-looking-glass-jp-{}.qcow2",
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-looking-glass-jp-{}-r1.qcow2",
             self.jp_content_hash
         ))
     }
@@ -360,13 +369,13 @@ fn test_end_to_end_apply_from_clean_depot_fetches_isos_builds_masters_and_provis
     assert!(
         workspace
             .depot_iso_dir
-            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us.iso")
+            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-r1.iso")
             .exists()
     );
     assert!(
         workspace
             .depot_iso_dir
-            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp.iso")
+            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-r1.iso")
             .exists()
     );
 

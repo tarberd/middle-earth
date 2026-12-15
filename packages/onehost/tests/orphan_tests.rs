@@ -72,7 +72,7 @@ impl OrphanTestFixture {
             .compute_content_hash(&oemdrv_path, &HashMap::new())
             .expect("compute hash");
         let golden_master_path = depot_store_dir.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}.qcow2"
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}-r1.qcow2"
         ));
         storage
             .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
@@ -86,6 +86,11 @@ impl OrphanTestFixture {
             nvram_template,
             ovmf_code,
         );
+        let isos = vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+                .parse()
+                .expect("valid iso tag"),
+        ];
         let flavors = HashMap::from([(
             "looking-glass".to_string(),
             FlavorConfiguration::new_simple(oemdrv_path),
@@ -97,13 +102,13 @@ impl OrphanTestFixture {
                     .parse()
                     .expect("valid uuid"),
                 template_xml_path,
-                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass"
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1"
                     .parse()
                     .expect("valid tag"),
                 "default",
             ),
         )]);
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, instances)
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, instances)
             .expect("valid manifest");
         let manifest_path = base.join("onehost.json");
         std::fs::write(

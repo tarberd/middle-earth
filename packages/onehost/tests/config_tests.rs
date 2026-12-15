@@ -14,6 +14,9 @@ const VALID_MANIFEST_JSON: &str = r#"{
     "nvram_template": "/run/libvirt/nix-ovmf/edk2-i386-vars.fd",
     "ovmf_code": "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd"
   },
+  "isos": [
+    "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+  ],
   "flavors": {
     "looking-glass": {
       "oemdrv_path": "/nix/store/ba6eafb712345678-oemdrv-looking-glass",
@@ -26,7 +29,7 @@ const VALID_MANIFEST_JSON: &str = r#"{
     "win11-gollum": {
       "uuid": "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
       "template_xml": "/nix/store/7q8w9e12345678-win11-template.xml",
-      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass",
+      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
       "pool": "default"
     }
   }
@@ -73,25 +76,40 @@ fn test_valid_manifest_deserialization_and_validation() {
 }
 
 #[test]
-fn test_manifest_supports_structured_image_object() {
-    let structured_image_manifest_json = VALID_MANIFEST_JSON.replace(
-        r#""image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass""#,
-        r#""image": {
+fn test_manifest_supports_structured_image_and_iso_objects() {
+    let structured_manifest_json = VALID_MANIFEST_JSON
+        .replace(
+            r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1""#,
+            r#"{
+      "uup_id": "ce863cb6-6967-4632-a567-eb965a6f2ea3",
+      "edition": "pro",
+      "language": "en-us",
+      "revision": 2
+    }"#,
+        )
+        .replace(
+            r#""image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1""#,
+            r#""image": {
         "uup_id": "ce863cb6-6967-4632-a567-eb965a6f2ea3",
         "edition": "pro",
         "language": "en-us",
-        "flavor": "looking-glass"
+        "flavor": "looking-glass",
+        "revision": 3
       }"#,
-    );
+        );
 
-    let manifest = ManifestLoader::load_from_json_string(&structured_image_manifest_json)
-        .expect("Manifest with structured image object should parse successfully");
+    let manifest = ManifestLoader::load_from_json_string(&structured_manifest_json)
+        .expect("Manifest with structured image and iso objects should parse successfully");
+
+    assert_eq!(manifest.isos.len(), 1);
+    assert_eq!(manifest.isos[0].revision, 2);
 
     let instance = manifest.instances.get("win11-gollum").expect("instance");
     assert_eq!(instance.image.uup_id, "ce863cb6-6967-4632-a567-eb965a6f2ea3");
     assert_eq!(instance.image.edition, "pro");
     assert_eq!(instance.image.language, "en-us");
     assert_eq!(instance.image.flavor, "looking-glass");
+    assert_eq!(instance.image.revision, 3);
 
     // Serialization of manifest serializes image as structured object
     let serialized_json = serde_json::to_string(&manifest).expect("manifest should serialize");
@@ -99,6 +117,45 @@ fn test_manifest_supports_structured_image_object() {
         serialized_json.contains(r#""uup_id":"ce863cb6-6967-4632-a567-eb965a6f2ea3""#),
         "Serialized manifest should contain structured image fields"
     );
+}
+
+#[test]
+fn test_manifest_rejects_duplicate_iso_release_tuples_and_undeclared_iso_references() {
+    let duplicate_iso_json = VALID_MANIFEST_JSON.replace(
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1""#,
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1", "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r2""#,
+    );
+    match ManifestLoader::load_from_json_string(&duplicate_iso_json) {
+        Err(ManifestLoadError::ValidationError {
+            source: ManifestValidationError::DuplicateIsoReleaseTuple { release_tuple },
+        }) => {
+            assert_eq!(release_tuple, "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us");
+        }
+        other => unreachable!("Expected DuplicateIsoReleaseTuple error, got {other:?}"),
+    }
+
+    let missing_iso_json = VALID_MANIFEST_JSON.replace(
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1""#,
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/ja-jp/r1""#,
+    );
+    match ManifestLoader::load_from_json_string(&missing_iso_json) {
+        Err(ManifestLoadError::ValidationError {
+            source:
+                ManifestValidationError::ReferencedIsoNotFound {
+                    instance_name,
+                    release_tuple,
+                    available_isos,
+                },
+        }) => {
+            assert_eq!(instance_name, "win11-gollum");
+            assert_eq!(release_tuple, "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us");
+            assert_eq!(
+                available_isos,
+                vec!["ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/ja-jp/r1".to_string()]
+            );
+        }
+        other => unreachable!("Expected ReferencedIsoNotFound error, got {other:?}"),
+    }
 }
 
 #[test]
@@ -316,8 +373,8 @@ fn test_invalid_uuid_in_instance_is_rejected() {
 #[test]
 fn test_unregistered_flavor_reference_is_rejected() {
     let unregistered_flavor_json = VALID_MANIFEST_JSON.replace(
-        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass""#,
-        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/unregistered-flavor""#,
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1""#,
+        r#""ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/unregistered-flavor/r1""#,
     );
     match ManifestLoader::load_from_json_string(&unregistered_flavor_json) {
         Err(ManifestLoadError::ValidationError {

@@ -9,7 +9,7 @@ use onehost::image::iso_builder::{
     BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder, generate_winpe_slipstream_script,
     is_uup_update_filename, parse_uup_metadata_env, sort_winpe_update_filenames,
 };
-use onehost::image::tag::ImageTagSpecification;
+use onehost::image::tag::{ImageTagSpecification, IsoTagSpecification};
 use onehost::image::uup::{
     UupPackageFetchError, UupPackageFetcher, build_uup_aria2_script_url, detect_uupdump_error,
     parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
@@ -65,6 +65,7 @@ struct Stage1TestFixture {
     storage_config: StorageDirectoriesConfiguration,
     cache_dir: PathBuf,
     bin_dir: PathBuf,
+    iso_tag: IsoTagSpecification,
     image_tag: ImageTagSpecification,
     curl_script: PathBuf,
     aria2c_script: PathBuf,
@@ -107,8 +108,12 @@ impl Stage1TestFixture {
             ovmf_code,
         );
 
+        let iso_tag: IsoTagSpecification =
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/r1"
+                .parse()
+                .expect("valid iso tag");
         let image_tag: ImageTagSpecification =
-            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp"
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp/r1"
                 .parse()
                 .expect("valid image tag");
 
@@ -302,6 +307,7 @@ exit 0
             storage_config,
             cache_dir,
             bin_dir,
+            iso_tag,
             image_tag,
             curl_script,
             aria2c_script,
@@ -317,7 +323,7 @@ exit 0
     fn expected_iso_path(&self) -> PathBuf {
         self.storage_config
             .depot_iso_dir
-            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp.iso")
+            .join("ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-r1.iso")
     }
 
     fn package_fetcher<'a>(&self, storage: &'a QemuImgStorage) -> UupPackageFetcher<'a> {
@@ -341,10 +347,10 @@ exit 0
 
 #[test]
 fn test_build_uup_aria2_script_url_formats_canonical_release_tuple() {
-    let tag: ImageTagSpecification =
-        "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/looking-glass-jp"
+    let tag: IsoTagSpecification =
+        "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/r1"
             .parse()
-            .expect("valid tag");
+            .expect("valid iso tag");
     assert_eq!(
         build_uup_aria2_script_url(&tag),
         "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional&aria2=2"
@@ -470,7 +476,7 @@ fn test_uup_package_fetcher_full_sha1_cache_hit_skips_aria2c_and_isolates_releas
     let materialized = fixture
         .package_fetcher(&storage)
         .with_aria2c_binary(fixture.bin_dir.join("must-not-run-aria2c"))
-        .materialize_packages(&fixture.image_tag, &target_uups, &mut progress)
+        .materialize_packages(&fixture.iso_tag, &target_uups, &mut progress)
         .expect("full SHA-1 cache hit succeeds without invoking aria2c");
 
     assert_eq!(materialized.cached_hits, 2);
@@ -521,7 +527,7 @@ exit 3
         .package_fetcher(&storage)
         .with_aria2c_binary(&partial_aria2)
         .with_staging_parent_dir(&staging_parent)
-        .materialize_packages(&fixture.image_tag, &target_uups, &mut progress)
+        .materialize_packages(&fixture.iso_tag, &target_uups, &mut progress)
         .expect_err("partial aria2 failure must abort");
 
     assert!(matches!(
@@ -566,7 +572,7 @@ fn test_base_iso_builder_skips_all_work_when_iso_already_exists() {
         .with_qemu_binary(fixture.bin_dir.join("nonexistent-qemu"));
 
     let outcome = builder
-        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .ensure_iso(&fixture.storage_config, &fixture.iso_tag)
         .expect("existing ISO must short-circuit before UUP fetch or QEMU");
 
     assert_eq!(
@@ -598,7 +604,7 @@ fn test_base_iso_builder_without_updates_skips_winpe_and_promotes_verified_iso()
     let outcome = builder
         .ensure_iso_with_progress_sink(
             &fixture.storage_config,
-            &fixture.image_tag,
+            &fixture.iso_tag,
             &mut progress_sink,
         )
         .expect("no-updates ISO build succeeds without invoking WinPE QEMU");
@@ -690,7 +696,7 @@ exit 0
     let outcome = builder
         .ensure_iso_with_progress_sink(
             &fixture.storage_config,
-            &fixture.image_tag,
+            &fixture.iso_tag,
             &mut progress_sink,
         )
         .expect("updates ISO build succeeds through WinPE slipstream");
@@ -767,7 +773,7 @@ exit 0
         .with_sevenzip_binary(&missing_sentinel_7z);
 
     let error = builder
-        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .ensure_iso(&fixture.storage_config, &fixture.iso_tag)
         .expect_err("missing slipstream.ok sentinel must fail");
 
     assert!(matches!(error, BaseIsoBuildError::WinPeSlipstreamFailed { .. }));
@@ -803,7 +809,7 @@ exit 0
         .with_mkisofs_binary(&corrupt_mkisofs);
 
     let error = builder
-        .ensure_iso(&fixture.storage_config, &fixture.image_tag)
+        .ensure_iso(&fixture.storage_config, &fixture.iso_tag)
         .expect_err("corrupt ISO without CD001 signature must be rejected");
 
     assert!(matches!(error, BaseIsoBuildError::InvalidIsoArchive { .. }));
@@ -835,6 +841,7 @@ fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master
     let manifest = OnehostManifest::new(
         "1.0",
         fixture.storage_config.clone(),
+        vec![fixture.iso_tag.clone()],
         flavors,
         HashMap::new(),
     )

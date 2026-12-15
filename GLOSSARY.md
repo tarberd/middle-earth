@@ -44,6 +44,14 @@ _Avoid_: Commit hash, derivation hash
 The canonical trio (`uup_id`, `edition`, `language`) uniquely identifying an official Windows installation media release on UUP.
 _Avoid_: Build version, OS tag, distro alias
 
+**ISO Tag**:
+The Stage 1 artifact specification (`<uup_id>/<edition>/<language>/r<iso_rev>`, `IsoTagSpecification`) pinning a revisioned Windows installation ISO declared in `manifest.isos`.
+_Avoid_: Raw ISO path, base image tag
+
+**Image Tag**:
+The Stage 2 artifact specification (`<uup_id>/<edition>/<language>/<flavor>/r<image_rev>`, `ImageTagSpecification`) identifying a revisioned, flavor-scoped Base Image independently of Stage 1 ISO revisions.
+_Avoid_: ISO tag, release tag
+
 **Orphan Domain**:
 A libvirt domain previously provisioned and tagged by onehost whose definition has been removed from `onehost.json`.
 _Avoid_: Unmanaged VM, zombie instance

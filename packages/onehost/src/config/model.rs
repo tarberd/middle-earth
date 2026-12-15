@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::config::validation::ManifestValidationError;
-use crate::image::tag::ImageTagSpecification;
+use crate::image::tag::{ImageTagSpecification, IsoTagSpecification};
 
-/// Root declarative manifest configuring all instances, flavors, and storage boundaries for `onehost`.
+/// Root declarative manifest configuring all instances, ISOs, flavors, and storage boundaries for `onehost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OnehostManifest {
@@ -13,6 +13,7 @@ pub struct OnehostManifest {
     pub schema: Option<String>,
     pub version: String,
     pub storage: StorageDirectoriesConfiguration,
+    pub isos: Vec<IsoTagSpecification>,
     #[serde(default)]
     pub flavors: HashMap<String, FlavorConfiguration>,
     #[serde(default)]
@@ -24,6 +25,7 @@ impl OnehostManifest {
     pub fn new(
         version: impl Into<String>,
         storage: StorageDirectoriesConfiguration,
+        isos: Vec<IsoTagSpecification>,
         flavors: HashMap<String, FlavorConfiguration>,
         instances: HashMap<String, InstanceConfiguration>,
     ) -> Result<Self, ManifestValidationError> {
@@ -31,11 +33,24 @@ impl OnehostManifest {
             schema: None,
             version: version.into(),
             storage,
+            isos,
             flavors,
             instances,
         };
         crate::config::validation::validate_manifest(&manifest)?;
         Ok(manifest)
+    }
+
+    /// Resolves the declared Stage 1 `IsoTagSpecification` matching an `ImageTagSpecification`'s
+    /// Canonical Release Tuple (`uup_id`, `edition`, `language`).
+    pub fn resolve_iso_for_image(
+        &self,
+        image_tag: &ImageTagSpecification,
+    ) -> Option<&IsoTagSpecification> {
+        let target_tuple = image_tag.release_tuple();
+        self.isos
+            .iter()
+            .find(|iso_tag| iso_tag.release_tuple() == target_tuple)
     }
 }
 

@@ -8,7 +8,7 @@ use onehost::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
     sanitize_guest_serial_line, stream_guest_serial,
 };
-use onehost::image::tag::{FlavorResolutionError, ImageTagSpecification};
+use onehost::image::tag::{FlavorResolutionError, ImageTagSpecification, IsoTagSpecification};
 use onehost::storage::QemuImgStorage;
 
 fn write_executable_script(path: &Path, content: &str) {
@@ -114,16 +114,22 @@ exec sleep 60
             FlavorConfiguration::new(oemdrv_path.clone(), extra_isos),
         );
 
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, HashMap::new())
+        let isos = vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+                .parse::<IsoTagSpecification>()
+                .expect("valid iso tag"),
+        ];
+
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, HashMap::new())
             .expect("manifest creation succeeds");
 
         let image_tag: ImageTagSpecification =
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass"
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1"
                 .parse()
                 .expect("image tag parsing");
 
         let iso_path =
-            depot_iso_directory.join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us.iso");
+            depot_iso_directory.join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-r1.iso");
         std::fs::write(&iso_path, "dummy iso payload").expect("write iso payload");
 
         Self {
@@ -149,14 +155,14 @@ exec sleep 60
 
     fn golden_master_path(&self) -> PathBuf {
         self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
             self.content_hash
         ))
     }
 
     fn temporary_master_path(&self) -> PathBuf {
         self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2.tmp",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2.tmp",
             self.content_hash
         ))
     }
@@ -236,7 +242,7 @@ fn test_builder_missing_iso_fails_fast_with_typed_error() {
             ref iso_directory,
             ref release_tuple,
         } if *iso_directory == fixture.depot_iso_directory
-            && release_tuple == "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us"
+            && release_tuple == "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
     ));
 
     // Verify no build artifacts or temporary files were created
@@ -257,7 +263,7 @@ fn test_builder_unregistered_flavor_fails_fast() {
 
     let storage = QemuImgStorage::new();
     let unknown_tag: ImageTagSpecification =
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/nonexistent-flavor"
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/nonexistent-flavor/r1"
             .parse()
             .expect("image tag parsing");
 
@@ -329,7 +335,6 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
     let storage = QemuImgStorage::new();
     let builder = fixture.builder(&storage);
     let options = ImageBuildOptions {
-        force: false,
         scratch_dir: Some(fixture.scratch_directory.clone()),
         iso_path: None,
         memory_mb: 8192,
@@ -393,58 +398,79 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
 }
 
 #[test]
-fn test_builder_force_flag_rebuilds_and_overwrites_existing_master() {
+fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_revision() {
     let fixture = BuilderTestFixture::new();
-    let golden_master_path = fixture.golden_master_path();
+    let r1_master_path = fixture.golden_master_path();
 
     let storage = QemuImgStorage::new();
     storage
-        .create_empty_disk(&golden_master_path, 1024 * 1024)
-        .expect("create initial small golden master");
-
-    let initial_inspection = storage
-        .inspect_image(&golden_master_path)
-        .expect("inspect initial disk");
-    assert_eq!(initial_inspection.virtual_size_bytes, 1024 * 1024);
+        .create_empty_disk(&r1_master_path, 1024 * 1024)
+        .expect("create initial r1 golden master");
 
     let builder = fixture.builder(&storage);
     let options = ImageBuildOptions {
-        force: true,
         scratch_dir: Some(fixture.scratch_directory.clone()),
         iso_path: None,
         memory_mb: 8192,
         cpu_count: 8,
     };
 
-    let outcome = builder
+    // r1 is immutable and skipped
+    let r1_outcome = builder
         .build_image(&fixture.manifest, &fixture.image_tag, &options)
-        .expect("forced rebuild succeeds");
+        .expect("r1 already exists");
+    assert_eq!(
+        r1_outcome,
+        ImageBuildOutcome::AlreadyExists {
+            golden_master_path: r1_master_path.clone(),
+        }
+    );
+
+    // Bumping Stage 2 revision to r2 builds a new golden master while reusing the cached r1 ISO
+    let r2_tag: ImageTagSpecification =
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
+            .parse()
+            .expect("parse r2 tag");
+    let expected_r2_path = fixture.depot_store_directory.join(format!(
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r2.qcow2",
+        fixture.content_hash
+    ));
+
+    let r2_outcome = builder
+        .build_image(&fixture.manifest, &r2_tag, &options)
+        .expect("r2 build succeeds reusing cached r1 ISO");
 
     assert!(matches!(
-        outcome,
+        r2_outcome,
         ImageBuildOutcome::Built {
             golden_master_path: ref outcome_path,
             virtual_size_bytes,
             archive_size_bytes,
-        } if *outcome_path == golden_master_path
+        } if *outcome_path == expected_r2_path
             && virtual_size_bytes == 64 * 1024 * 1024 * 1024
             && archive_size_bytes > 0
     ));
 
-    // Verify rebuilt golden master replaced the old disk with the 64GB image
-    assert!(golden_master_path.exists());
-    let inspected = storage
-        .inspect_image(&golden_master_path)
-        .expect("inspect rebuilt golden master");
-    assert_eq!(inspected.format, "qcow2");
-    assert_eq!(inspected.virtual_size_bytes, 64 * 1024 * 1024 * 1024);
-    assert!(inspected.backing_file.is_none());
+    // Original r1 master remains intact and unmodified alongside new r2 master
+    assert!(r1_master_path.exists());
+    assert!(expected_r2_path.exists());
+    let r1_inspected = storage
+        .inspect_image(&r1_master_path)
+        .expect("inspect original r1 master");
+    assert_eq!(r1_inspected.virtual_size_bytes, 1024 * 1024);
+
+    let r2_inspected = storage
+        .inspect_image(&expected_r2_path)
+        .expect("inspect built r2 golden master");
+    assert_eq!(r2_inspected.format, "qcow2");
+    assert_eq!(r2_inspected.virtual_size_bytes, 64 * 1024 * 1024 * 1024);
+    assert!(r2_inspected.backing_file.is_none());
 
     // Verify readonly permissions
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let permissions = std::fs::metadata(&golden_master_path)
+        let permissions = std::fs::metadata(&expected_r2_path)
             .expect("metadata")
             .permissions();
         assert_eq!(permissions.mode() & 0o777, 0o444);
@@ -454,11 +480,19 @@ fn test_builder_force_flag_rebuilds_and_overwrites_existing_master() {
     assert!(!fixture.scratch_disk_path().exists());
     assert!(!fixture.temporary_master_path().exists());
 
-    let depot_store_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_store_directory)
-        .expect("read depot store directory")
-        .map(|entry| entry.expect("read dir entry").path())
-        .collect();
-    assert_eq!(depot_store_entries, vec![golden_master_path]);
+    // Undeclared ISO release tuple fails deterministically with IsoNotDeclared
+    let undeclared_tag: ImageTagSpecification =
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/ja-jp/looking-glass/r1"
+            .parse()
+            .expect("parse undeclared iso tag");
+    let undeclared_error = builder
+        .build_image(&fixture.manifest, &undeclared_tag, &options)
+        .expect_err("undeclared ISO must fail");
+    assert!(matches!(
+        undeclared_error,
+        ImageBuilderError::IsoNotDeclared { ref release_tuple, .. }
+            if release_tuple == "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-ja-jp"
+    ));
 }
 
 #[test]

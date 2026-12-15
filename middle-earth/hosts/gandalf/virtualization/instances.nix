@@ -9,6 +9,7 @@ mkFlakeModule { } {
       edition = "professional";
       language = "en-us";
       flavor = "looking-glass-en";
+      revision = 1;
     };
     uuid = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
     mac = "52:54:00:11:00:01";
@@ -25,6 +26,7 @@ mkFlakeModule { } {
       edition = "professional";
       language = "ja-jp";
       flavor = "looking-glass-jp";
+      revision = 1;
     };
     uuid = "b2c81f24-4b38-4c7f-a0c7-cae44c33b063";
     mac = "52:54:00:11:00:02";

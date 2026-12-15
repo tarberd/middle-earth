@@ -9,7 +9,7 @@ use crate::config::model::StorageDirectoriesConfiguration;
 use crate::image::qemu::{
     QemuRunnerError, build_ahci_cdrom_arguments, execute_headless_qemu, run_streaming_command,
 };
-use crate::image::tag::{ContentAddressedImageResolver, ImageTagSpecification};
+use crate::image::tag::{ContentAddressedImageResolver, IsoTagSpecification};
 use crate::image::uup::{
     UupPackageFetchError, UupPackageFetcher, is_non_empty_file, link_or_copy_file,
 };
@@ -425,28 +425,28 @@ impl<'a> BaseIsoBuilder<'a> {
         }
     }
 
-    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, streaming live progress
+    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>-r<iso_rev>.iso` exists, streaming live progress
     /// to stderr when building missing installation media.
     pub fn ensure_iso(
         &self,
         storage_config: &StorageDirectoriesConfiguration,
-        image_tag: &ImageTagSpecification,
+        iso_tag: &IsoTagSpecification,
     ) -> Result<BaseIsoBuildOutcome, BaseIsoBuildError> {
         let mut stderr_sink = io::stderr();
-        self.ensure_iso_with_progress_sink(storage_config, image_tag, &mut stderr_sink)
+        self.ensure_iso_with_progress_sink(storage_config, iso_tag, &mut stderr_sink)
     }
 
-    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>.iso` exists, streaming sanitized
+    /// Ensures `<depot_iso_dir>/<uup_id>-<edition>-<language>-r<iso_rev>.iso` exists, streaming sanitized
     /// `[uup]` and `[uup-dism]` lines to `progress_sink`.
     pub fn ensure_iso_with_progress_sink<W: Write + Send>(
         &self,
         storage_config: &StorageDirectoriesConfiguration,
-        image_tag: &ImageTagSpecification,
+        iso_tag: &IsoTagSpecification,
         progress_sink: &mut W,
     ) -> Result<BaseIsoBuildOutcome, BaseIsoBuildError> {
         let final_iso_path = ContentAddressedImageResolver::resolve_depot_iso_path(
             &storage_config.depot_iso_dir,
-            image_tag,
+            iso_tag,
         );
 
         if is_non_empty_file(&final_iso_path) {
@@ -458,14 +458,14 @@ impl<'a> BaseIsoBuilder<'a> {
                 iso_path: final_iso_path,
             })
         } else {
-            self.build_and_promote_iso(storage_config, image_tag, final_iso_path, progress_sink)
+            self.build_and_promote_iso(storage_config, iso_tag, final_iso_path, progress_sink)
         }
     }
 
     fn build_and_promote_iso<W: Write + Send>(
         &self,
         storage_config: &StorageDirectoriesConfiguration,
-        image_tag: &ImageTagSpecification,
+        iso_tag: &IsoTagSpecification,
         final_iso_path: PathBuf,
         progress_sink: &mut W,
     ) -> Result<BaseIsoBuildOutcome, BaseIsoBuildError> {
@@ -485,11 +485,11 @@ impl<'a> BaseIsoBuilder<'a> {
         // 1. Materialize hermetic UUP packages via UupPackageFetcher (reusing SHA-1 cache)
         let materialized =
             self.package_fetcher
-                .materialize_packages(image_tag, &uups_dir, progress_sink)?;
+                .materialize_packages(iso_tag, &uups_dir, progress_sink)?;
 
         // 2. Run uup-converter in UUP_PREPARE_ONLY=1 mode to assemble ISODIR/
         tracing::info!(
-            tag = %image_tag,
+            tag = %iso_tag,
             "Assembling seed Windows ISODIR via uup-converter"
         );
         let mut converter_command = Command::new(&self.converter_binary_path);
@@ -590,7 +590,7 @@ impl<'a> BaseIsoBuilder<'a> {
 
         // 4. Master final standalone bootable UDF ISO from ISODIR/
         tracing::info!(
-            tag = %image_tag,
+            tag = %iso_tag,
             label = %prepared_metadata.iso_label,
             "Mastering final standalone Windows installation ISO via mkisofs"
         );
@@ -610,7 +610,7 @@ impl<'a> BaseIsoBuilder<'a> {
             "Verifying and promoting Windows installation ISO to depot cache"
         );
         fs::create_dir_all(&storage_config.depot_iso_dir)?;
-        let iso_filename = ContentAddressedImageResolver::resolve_iso_filename(image_tag);
+        let iso_filename = ContentAddressedImageResolver::resolve_iso_filename(iso_tag);
         let staging_tmp_path = storage_config
             .depot_iso_dir
             .join(format!("{iso_filename}.tmp"));

@@ -27,6 +27,20 @@ pub enum ManifestValidationError {
     },
 
     #[error(
+        "Duplicate ISO declaration for release tuple '{release_tuple}': each (uup_id, edition, language) may declare only one active ISO revision"
+    )]
+    DuplicateIsoReleaseTuple { release_tuple: String },
+
+    #[error(
+        "Instance '{instance_name}' references undeclared ISO release tuple '{release_tuple}'. Available ISOs: {available_isos:?}"
+    )]
+    ReferencedIsoNotFound {
+        instance_name: String,
+        release_tuple: String,
+        available_isos: Vec<String>,
+    },
+
+    #[error(
         "Instance '{instance_name}' references unknown flavor '{referenced_flavor}'. Available flavors: {available_flavors:?}"
     )]
     ReferencedFlavorNotFound {
@@ -58,7 +72,28 @@ pub fn validate_manifest(manifest: &OnehostManifest) -> Result<(), ManifestValid
     validate_absolute_path("storage.nvram_template", &storage.nvram_template)?;
     validate_absolute_path("storage.ovmf_code", &storage.ovmf_code)?;
 
-    // 3. Flavor validation
+    // 3. ISO declaration uniqueness validation
+    let seen_iso_tuples = manifest.isos.iter().try_fold(
+        std::collections::BTreeSet::new(),
+        |mut seen_tuples, iso_tag| {
+            let release_tuple = iso_tag.release_tuple();
+            if seen_tuples.insert(release_tuple.clone()) {
+                Ok(seen_tuples)
+            } else {
+                Err(ManifestValidationError::DuplicateIsoReleaseTuple { release_tuple })
+            }
+        },
+    )?;
+
+    let available_isos: Vec<String> = manifest
+        .isos
+        .iter()
+        .map(ToString::to_string)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    // 4. Flavor validation
     manifest
         .flavors
         .iter()
@@ -83,7 +118,7 @@ pub fn validate_manifest(manifest: &OnehostManifest) -> Result<(), ManifestValid
                 })
         })?;
 
-    // 4. Instance validation
+    // 5. Instance validation
     let available_flavors: Vec<String> = manifest
         .flavors
         .keys()
@@ -110,6 +145,17 @@ pub fn validate_manifest(manifest: &OnehostManifest) -> Result<(), ManifestValid
                 &format!("instances.{instance_name}.template_xml"),
                 &instance_config.template_xml,
             )?;
+
+            // Validate image release tuple has a declared ISO entry
+            let release_tuple = instance_config.image.release_tuple();
+            seen_iso_tuples
+                .contains(&release_tuple)
+                .then_some(())
+                .ok_or_else(|| ManifestValidationError::ReferencedIsoNotFound {
+                    instance_name: instance_name.clone(),
+                    release_tuple,
+                    available_isos: available_isos.clone(),
+                })?;
 
             // Validate image flavor existence in flavors map
             let referenced_flavor = &instance_config.image.flavor;

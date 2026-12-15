@@ -95,6 +95,12 @@ impl CliTestFixture {
             FlavorConfiguration::new(oemdrv_path.clone(), extra_isos),
         );
 
+        let isos = vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+                .parse()
+                .expect("valid iso tag"),
+        ];
+
         let mut instances = HashMap::new();
         instances.insert(
             "win-workstation".to_string(),
@@ -103,14 +109,14 @@ impl CliTestFixture {
                     .parse()
                     .expect("valid uuid"),
                 template_xml_path.clone(),
-                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass"
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1"
                     .parse()
                     .expect("valid image tag"),
                 "default",
             ),
         );
 
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, instances)
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, instances)
             .expect("manifest validation succeeds");
 
         let manifest_path = temporary_path.join("onehost.json");
@@ -118,7 +124,7 @@ impl CliTestFixture {
         std::fs::write(&manifest_path, manifest_content).expect("write manifest");
 
         let golden_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}.qcow2"
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}-r1.qcow2"
         ));
         let storage = QemuImgStorage::new();
         storage
@@ -138,7 +144,7 @@ impl CliTestFixture {
 
     fn golden_master_path(&self) -> PathBuf {
         self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
             self.content_hash
         ))
     }
@@ -408,11 +414,11 @@ fn test_cli_restore_restores_from_staged_directory() {
         consistency_level: BackupConsistencyLevel::CrashConsistent,
         storage_pool: Some("default".to_string()),
         base_image_tag: Some(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass".to_string(),
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1".to_string(),
         ),
         base_image_hash: Some(fixture.content_hash.clone()),
         golden_master_filename: Some(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
             fixture.content_hash
         )),
         golden_master_sha256: None,
@@ -543,8 +549,7 @@ fn test_cli_image_build_when_master_exists() {
         json: false,
         command: Commands::Image(ImageCommand {
             action: ImageSubcommands::Build(ImageBuildArgs {
-                tag: "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass".to_string(),
-                force: false,
+                tag: "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1".to_string(),
                 scratch_dir: None,
                 iso: None,
                 memory: 8192,
@@ -609,6 +614,23 @@ fn test_cli_rejects_removed_allow_destroy_protected_flag() {
 }
 
 #[test]
+fn test_cli_rejects_removed_image_build_force_flag() {
+    use clap::Parser;
+
+    let image_build_with_force = Cli::try_parse_from([
+        "onehost",
+        "image",
+        "build",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
+        "--force",
+    ]);
+    assert!(
+        image_build_with_force.is_err(),
+        "Expected --force to be rejected on image build"
+    );
+}
+
+#[test]
 fn test_cli_image_build_rejects_informal_build_tags() {
     let fixture = CliTestFixture::new();
     let hypervisor = FakeHypervisor::new();
@@ -619,8 +641,7 @@ fn test_cli_image_build_rejects_informal_build_tags() {
         json: false,
         command: Commands::Image(ImageCommand {
             action: ImageSubcommands::Build(ImageBuildArgs {
-                tag: "win11/pro/en-us/looking-glass".to_string(),
-                force: false,
+                tag: "win11/pro/en-us/looking-glass/r1".to_string(),
                 scratch_dir: None,
                 iso: None,
                 memory: 8192,
@@ -643,7 +664,7 @@ fn test_cli_image_build_rejects_informal_build_tags() {
         cli::CliError::TagError(onehost::image::tag::ImageTagParseError::InvalidUupId {
             ref raw_tag,
             ref uup_id,
-        }) if raw_tag == "win11/pro/en-us/looking-glass" && uup_id == "win11"
+        }) if raw_tag == "win11/pro/en-us/looking-glass/r1" && uup_id == "win11"
     ));
 }
 

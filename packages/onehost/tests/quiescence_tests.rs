@@ -80,7 +80,7 @@ impl QuiescenceFixture {
             .expect("compute content hash");
 
         let golden_master_path = depot_store_dir.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}.qcow2"
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}-r1.qcow2"
         ));
         storage
             .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
@@ -94,6 +94,11 @@ impl QuiescenceFixture {
             nvram_template,
             ovmf_code,
         );
+        let isos = vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+                .parse()
+                .expect("valid iso tag"),
+        ];
         let flavors = HashMap::from([(
             "looking-glass".to_string(),
             FlavorConfiguration::new_simple(oemdrv_path),
@@ -105,13 +110,13 @@ impl QuiescenceFixture {
                     .parse()
                     .expect("valid uuid"),
                 PathBuf::from("/nix/store/template.xml"),
-                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass"
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1"
                     .parse()
                     .expect("valid tag"),
                 "default",
             ),
         )]);
-        let manifest = OnehostManifest::new("1.0", storage_config, flavors, instances)
+        let manifest = OnehostManifest::new("1.0", storage_config, isos, flavors, instances)
             .expect("valid manifest");
 
         Self {
@@ -282,11 +287,11 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
 
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let golden_master_path = fixture.depot_store_dir.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}.qcow2",
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
         fixture.content_hash
     ));
     let nvram_path = fixture.nvram_dir.join("win11-gollum_VARS.fd");

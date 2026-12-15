@@ -18,7 +18,6 @@ use crate::storage::{QemuImgStorage, StorageError};
 /// Configuration options controlling the Stage 2 golden master image build process.
 #[derive(Debug, Clone)]
 pub struct ImageBuildOptions {
-    pub force: bool,
     pub scratch_dir: Option<PathBuf>,
     pub iso_path: Option<PathBuf>,
     pub memory_mb: u32,
@@ -28,7 +27,6 @@ pub struct ImageBuildOptions {
 impl Default for ImageBuildOptions {
     fn default() -> Self {
         Self {
-            force: false,
             scratch_dir: None,
             iso_path: None,
             memory_mb: 8192,
@@ -58,6 +56,14 @@ pub enum ImageBuilderError {
 
     #[error("Flavor resolution error: {0}")]
     FlavorError(#[from] FlavorResolutionError),
+
+    #[error(
+        "No Windows installation ISO declared in manifest.isos for release tuple '{release_tuple}'. Available ISOs: {available_isos:?}"
+    )]
+    IsoNotDeclared {
+        release_tuple: String,
+        available_isos: Vec<String>,
+    },
 
     #[error(
         "Windows installation ISO not found in '{iso_directory}' for release tuple '{release_tuple}'"
@@ -189,7 +195,8 @@ impl<'a> ImageBuilder<'a> {
         }
     }
 
-    /// Resolves the Windows installation ISO path, invoking `BaseIsoBuilder` when configured and missing.
+    /// Resolves the Windows installation ISO path from `manifest.isos`, invoking `BaseIsoBuilder`
+    /// when configured and missing.
     fn resolve_iso_path(
         &self,
         manifest: &OnehostManifest,
@@ -209,22 +216,36 @@ impl<'a> ImageBuilder<'a> {
                     release_tuple,
                 })
         } else {
+            let iso_tag = manifest.resolve_iso_for_image(image_tag).ok_or_else(|| {
+                let available_isos: Vec<String> = manifest
+                    .isos
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                ImageBuilderError::IsoNotDeclared {
+                    release_tuple: release_tuple.clone(),
+                    available_isos,
+                }
+            })?;
+
             let candidate_path = ContentAddressedImageResolver::resolve_depot_iso_path(
                 &manifest.storage.depot_iso_dir,
-                image_tag,
+                iso_tag,
             );
 
             if self.storage.inspect_image(&candidate_path).is_ok() {
                 Ok(candidate_path)
             } else if let Some(ref iso_builder) = self.base_iso_builder {
-                match iso_builder.ensure_iso(&manifest.storage, image_tag)? {
+                match iso_builder.ensure_iso(&manifest.storage, iso_tag)? {
                     BaseIsoBuildOutcome::AlreadyExists { iso_path }
                     | BaseIsoBuildOutcome::Built { iso_path } => Ok(iso_path),
                 }
             } else {
                 Err(ImageBuilderError::IsoNotFound {
                     iso_directory: manifest.storage.depot_iso_dir.clone(),
-                    release_tuple,
+                    release_tuple: iso_tag.to_string(),
                 })
             }
         }
@@ -320,7 +341,7 @@ impl<'a> ImageBuilder<'a> {
 
         // 2. Preflight guardrail: check if golden master already exists (immutable store)
         let master_already_exists = self.storage.inspect_image(&destination_master_path).is_ok();
-        if master_already_exists && !options.force {
+        if master_already_exists {
             tracing::info!(
                 path = %destination_master_path.display(),
                 "Golden master already exists in depot store; skipping build"
