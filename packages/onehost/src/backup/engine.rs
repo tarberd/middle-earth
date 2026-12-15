@@ -41,7 +41,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         let block_devices = self.hypervisor.list_block_devices(instance_name)?;
         let disk_devices: Vec<BlockDeviceInfo> = block_devices
             .into_iter()
-            .filter(|device| device.source_file.is_some())
+            .filter(|device| device.device_type == "disk" && device.source_file.is_some())
             .collect();
 
         (!disk_devices.is_empty())

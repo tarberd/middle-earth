@@ -236,6 +236,7 @@ let
     {
       language,
       computerName,
+      enableCloudbaseInit ? false,
     }:
     let
       langTag = normalizeLang language;
@@ -251,8 +252,7 @@ let
             <UserLocale>${langTag}</UserLocale>
           </component>
           <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            <ComputerName>${computerName}</ComputerName>
-            <TimeZone>W. Europe Standard Time</TimeZone>
+            ${lib.optionalString (!enableCloudbaseInit) "<ComputerName>${computerName}</ComputerName>\n      "}<TimeZone>W. Europe Standard Time</TimeZone>
           </component>
         </settings>
         <settings pass="oobeSystem">
@@ -398,12 +398,158 @@ let
     Start-Sleep -Seconds 5
     Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
   '';
+
+  cloudbaseInitConf = pkgs.writeText "cloudbase-init.conf" ''
+    [DEFAULT]
+    username=Admin
+    groups=Administrators
+    inject_user_password=false
+    first_logon_behaviour=no
+    bsdtar_path=C:\Program Files\Cloudbase Solutions\Cloudbase-Init\bin\bsdtar.exe
+    mtools_path=C:\Program Files\Cloudbase Solutions\Cloudbase-Init\bin\
+    verbose=true
+    debug=true
+    logdir=C:\Program Files\Cloudbase Solutions\Cloudbase-Init\log\
+    logfile=cloudbase-init.log
+    default_log_levels=comtypes=INFO,suds=INFO,iso8601=WARN,requests=WARN
+    logging_serial_port_settings=COM1,115200,N,8
+    mtu_use_dhcp_config=true
+    ntp_use_dhcp_config=true
+    local_scripts_path=C:\Program Files\Cloudbase Solutions\Cloudbase-Init\LocalScripts\
+    metadata_services=cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService
+    plugins=cloudbaseinit.plugins.common.sethostname.SetHostNamePlugin,cloudbaseinit.plugins.common.networkconfig.NetworkConfigPlugin,cloudbaseinit.plugins.common.userdata.UserDataPlugin,cloudbaseinit.plugins.common.localscripts.LocalScriptsPlugin
+    allow_reboot=true
+    stop_service_on_exit=false
+    check_latest_version=false
+
+    [config_drive]
+    types=iso
+    locations=cdrom
+  '';
+
+  provisionCloudbasePs1 = pkgs.writeText "provision.ps1" ''
+    $ErrorActionPreference = "Continue"
+
+    $script:ComPort = $null
+    try {
+        $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
+        $script:ComPort.Open()
+    } catch {}
+
+    function Log($msg) {
+        Write-Host $msg
+        try {
+            if ($script:ComPort -and $script:ComPort.IsOpen) {
+                $script:ComPort.WriteLine($msg)
+            } else {
+                cmd /c "echo $msg > COM1" 2>$null
+            }
+        } catch {}
+    }
+
+    function Close-ComPort {
+        try {
+            if ($script:ComPort -and $script:ComPort.IsOpen) {
+                $script:ComPort.Close()
+            }
+        } catch {}
+    }
+
+    function Log-WindowsVersion {
+        try {
+            $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+            Log "--> Windows Version: $($cv.ProductName) $($cv.DisplayVersion) (Build $($cv.CurrentBuild).$($cv.UBR))"
+        } catch {}
+    }
+
+    Log-WindowsVersion
+
+    Log "==> [1/5] Installing VirtIO Guest Tools..."
+    $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
+    if ($virtioVol) {
+        Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
+        Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait
+        Log "--> VirtIO Guest Tools installation complete."
+    }
+
+    Log "==> [2/5] Installing Looking Glass Host (if provided in OEMDRV)..."
+    $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
+    if ($scriptVol) {
+        $scriptDrive = $scriptVol.DriveLetter
+        $lgZip = $scriptDrive + ':\looking-glass-host.zip'
+        $lgExe = $scriptDrive + ':\looking-glass-host-setup.exe'
+
+        if (Test-Path $lgExe) {
+            Start-Process -FilePath $lgExe -ArgumentList "/S" -Wait
+            Log "--> Looking Glass Host installed via setup.exe."
+        } elseif (Test-Path $lgZip) {
+            $dest = "C:\Program Files\Looking Glass (host)"
+            New-Item -ItemType Directory -Path $dest -Force | Out-Null
+            Expand-Archive -Path $lgZip -DestinationPath $dest -Force
+            $hostBin = Join-Path $dest "looking-glass-host.exe"
+            if (Test-Path $hostBin) {
+                Start-Process -FilePath $hostBin -ArgumentList "--install" -Wait
+                Log "--> Looking Glass Host service installed."
+            }
+        }
+    }
+
+    Log "==> [3/5] Installing and configuring Cloudbase-Init..."
+    if ($scriptVol) {
+        $cbMsi = $scriptVol.DriveLetter + ':\CloudbaseInitSetup_1_1_6_x64.msi'
+        if (Test-Path $cbMsi) {
+            Log "--> Installing $cbMsi..."
+            $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$cbMsi`"", "/qn", "/norestart", "USERNAME=Admin", "USERGROUPS=Administrators", "RUN_SERVICE_AS_LOCAL_SYSTEM=1", "SERIALPORTNAME=COM1" -Wait -PassThru
+            Log "--> Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
+            Stop-Service -Name cloudbase-init -Force -ErrorAction SilentlyContinue
+            $cbConfDir = "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
+            New-Item -ItemType Directory -Path $cbConfDir -Force | Out-Null
+            $srcConf = $scriptVol.DriveLetter + ':\cloudbase-init.conf'
+            if (Test-Path $srcConf) {
+                Copy-Item -Path $srcConf -Destination (Join-Path $cbConfDir "cloudbase-init.conf") -Force
+            }
+            # Keep service Manual during Sysprep specialize/OOBE so it never races with Windows Setup;
+            # SetupComplete.cmd enables and starts it once OOBE finishes.
+            Set-Service -Name cloudbase-init -StartupType Manual -ErrorAction SilentlyContinue
+            $setupScriptsDir = "$env:SystemRoot\Setup\Scripts"
+            New-Item -ItemType Directory -Path $setupScriptsDir -Force | Out-Null
+            $setupComplete = "@echo off`r`nsc config cloudbase-init start= auto`r`nnet start cloudbase-init`r`n"
+            Set-Content -Path (Join-Path $setupScriptsDir "SetupComplete.cmd") -Value $setupComplete -Encoding Ascii
+            Log "--> Cloudbase-Init configured for NoCloud (cidata) datasource with SetupComplete.cmd handoff."
+        }
+    }
+
+    Log "==> [4/5] Tuning system power and service settings..."
+    powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
+    powercfg /change standby-timeout-ac 0
+    powercfg /change monitor-timeout-ac 0
+    powercfg /hibernate off
+
+    Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+
+    Log "==> [5/5] Generalizing golden image with Sysprep..."
+
+    if ($scriptVol) {
+        $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
+        if (Test-Path $sysprepXml) {
+            $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
+            Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
+            Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
+        }
+    }
+    Log-WindowsVersion
+    Close-ComPort
+    Start-Sleep -Seconds 5
+    Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
+  '';
 in
 mkFlakeModule { } {
   inherit
     mkAutounattendXml
     mkSysprepXml
     provisionPs1
+    provisionCloudbasePs1
+    cloudbaseInitConf
     errorHandlerCmd
     ;
 }

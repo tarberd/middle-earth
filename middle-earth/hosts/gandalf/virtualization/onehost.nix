@@ -20,11 +20,18 @@ let
     sha256 = "06vv0jzf4frw25z788a59dbm0v409gfnp61nm5m1sps01id5lhf2";
   };
 
+  cloudbaseInitMsi = pkgs.fetchurl {
+    url = "https://www.cloudbase.it/downloads/CloudbaseInitSetup_1_1_6_x64.msi";
+    name = "CloudbaseInitSetup_1_1_6_x64.msi";
+    sha256 = "06isjc93n59ch3nwzyivngg4si2wbjkyc4kxssw6sycxq98vr0gg";
+  };
+
   mkOemdrv =
     {
       flavor,
       autounattend,
       sysprep,
+      provision ? windows.provisionPs1,
       extraFiles,
     }:
     pkgs.runCommand "oemdrv-${flavor}.iso"
@@ -35,7 +42,7 @@ let
         mkdir -p root
         cp "${autounattend}" root/autounattend.xml
         cp "${sysprep}" root/sysprep.xml
-        cp "${windows.provisionPs1}" root/provision.ps1
+        cp "${provision}" root/provision.ps1
         cp "${windows.errorHandlerCmd}" root/ErrorHandler.cmd
 
         ${lib.concatStringsSep "\n" (
@@ -45,6 +52,45 @@ let
         )}
 
         mkisofs -o "$out" -J -r -V "OEMDRV" root
+      '';
+
+  mkSeedIso =
+    {
+      name,
+      uuid,
+      hostname ? name,
+      userData ? "#cloud-config\n",
+      networkConfig ? null,
+    }:
+    let
+      seedFingerprint = builtins.substring 0 8 (
+        builtins.hashString "sha256" "${hostname}\n${userData}\n${
+          if networkConfig == null then "" else networkConfig
+        }"
+      );
+      metaData = pkgs.writeText "meta-data-${name}" ''
+        instance-id: ${uuid}-${seedFingerprint}
+        local-hostname: ${hostname}
+      '';
+      userDataFile = pkgs.writeText "user-data-${name}" userData;
+      networkConfigFile =
+        if networkConfig != null then
+          pkgs.writeText "network-config-${name}" networkConfig
+        else
+          null;
+    in
+    pkgs.runCommand "seed-${name}.iso"
+      {
+        nativeBuildInputs = [ pkgs.cdrtools ];
+      }
+      ''
+        mkdir -p root
+        cp "${metaData}" root/meta-data
+        cp "${userDataFile}" root/user-data
+        ${lib.optionalString (networkConfigFile != null) ''
+          cp "${networkConfigFile}" root/network-config
+        ''}
+        mkisofs -o "$out" -J -r -V "cidata" root
       '';
 
   oemdrvFlavors = {
@@ -58,9 +104,13 @@ let
       sysprep = windows.mkSysprepXml {
         language = "en-us";
         computerName = "WIN11-VM";
+        enableCloudbaseInit = true;
       };
+      provision = windows.provisionCloudbasePs1;
       extraFiles = {
         "looking-glass-host.zip" = lookingGlassHostZip;
+        "CloudbaseInitSetup_1_1_6_x64.msi" = cloudbaseInitMsi;
+        "cloudbase-init.conf" = windows.cloudbaseInitConf;
       };
     };
     looking-glass-jp = mkOemdrv {
@@ -89,6 +139,7 @@ let
       vfFunction,
       memory,
       cpus,
+      seedIso ? null,
     }:
     pkgs.writeText "${name}-domain-template.xml" ''
       <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0' xmlns:onehost='https://middle-earth.internal/onehost'>
@@ -175,6 +226,15 @@ let
             <target dev='sda' bus='sata'/>
             <address type='drive' controller='0' bus='0' target='0' unit='0'/>
           </disk>
+          ${lib.optionalString (seedIso != null) ''
+            <disk type='file' device='cdrom'>
+              <driver name='qemu' type='raw'/>
+              <source file='${seedIso}'/>
+              <target dev='sdb' bus='sata'/>
+              <readonly/>
+              <address type='drive' controller='0' bus='0' target='0' unit='1'/>
+            </disk>
+          ''}
           <controller type='usb' index='0' model='qemu-xhci' ports='15'>
             <address type='pci' domain='0x0000' bus='0x02' slot='0x00' function='0x0'/>
           </controller>
@@ -297,8 +357,21 @@ let
 
   templateXmls = lib.mapAttrs (
     name: cfg:
+    let
+      seedIso =
+        if (cfg.cloudInit or null) != null then
+          mkSeedIso {
+            inherit name;
+            inherit (cfg) uuid;
+            hostname = cfg.cloudInit.hostname or name;
+            userData = cfg.cloudInit.userData or "#cloud-config\n";
+            networkConfig = cfg.cloudInit.networkConfig or null;
+          }
+        else
+          null;
+    in
     mkDomainVFIOTemplateXml {
-      inherit name;
+      inherit name seedIso;
       inherit (cfg)
         uuid
         mac

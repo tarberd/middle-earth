@@ -18,6 +18,20 @@ mkFlakeModule { } {
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
     pool = "onehost";
+    cloudInit = {
+      hostname = "gollum";
+      userData = ''
+        #ps1_sysnative
+        for ($i = 0; $i -lt 30; $i++) {
+            $profiles = Get-NetConnectionProfile -ErrorAction SilentlyContinue
+            if ($profiles) {
+                $profiles | Set-NetConnectionProfile -NetworkCategory Private
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
+      '';
+    };
   };
 
   beruthiel = {

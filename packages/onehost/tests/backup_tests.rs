@@ -1169,3 +1169,80 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
         "Mismatched depot golden master must not be copied into pool"
     );
 }
+
+#[test]
+fn test_backup_skips_readonly_cdrom_devices() {
+    use onehost::hypervisor::traits::BlockDeviceInfo;
+
+    let instance_name = "win11-cidata";
+    let instance_uuid_literal = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_directory = temporary_directory.path().join("depot");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = depot_directory.join("backup");
+    let nvram_directory = temporary_directory.path().join("nvram");
+
+    std::fs::create_dir_all(&depot_directory).expect("create depot dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let base_path = depot_directory.join("win11-base.qcow2");
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base disk");
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+    let seed_iso_path = temporary_directory.path().join("seed-cidata.iso");
+    std::fs::write(&seed_iso_path, b"FAKE_CIDATA_ISO").expect("write seed iso");
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_DATA").expect("write nvram");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &overlay_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Shutoff,
+        vcpu_count: Some(8),
+        memory_kib: Some(16_777_216),
+        autostart: false,
+    };
+
+    let hypervisor = FakeHypervisor::new()
+        .with_domain(domain_info, &domain_xml)
+        .with_block_devices(
+            instance_name,
+            vec![
+                BlockDeviceInfo {
+                    target_device: "sda".to_string(),
+                    source_file: Some(overlay_path),
+                    device_type: "disk".to_string(),
+                },
+                BlockDeviceInfo {
+                    target_device: "sdb".to_string(),
+                    source_file: Some(seed_iso_path),
+                    device_type: "cdrom".to_string(),
+                },
+            ],
+        );
+
+    let engine = BackupEngine::new(&hypervisor, &storage);
+    let manifest = engine
+        .backup_instance(
+            instance_name,
+            &backup_directory,
+            &BackupOptions::default(),
+            None,
+        )
+        .expect("Backup should succeed while skipping read-only cdrom seed ISO");
+
+    assert_eq!(manifest.disks.len(), 1);
+    assert_eq!(manifest.disks[0].target_device, "sda");
+}
