@@ -11,7 +11,7 @@ let
     ;
   mkPortOption =
     {
-      optional ? false,
+      optional,
     }:
     mkOption {
       type =
@@ -48,7 +48,7 @@ in
 
   portProtocolOptions = {
     options = {
-      port = mkPortOption { };
+      port = mkPortOption { optional = false; };
       protocol = protocolOption;
     };
   };

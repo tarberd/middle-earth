@@ -17,13 +17,13 @@ mkFlakeModule { } (
   {
     id,
     version,
-    title ? id,
-    authors ? "middle-earth",
-    description ? title,
+    title,
+    authors,
+    description,
     installScript,
-    uninstallScript ? "",
-    extraTools ? { },
-    sidecarFiles ? { },
+    uninstallScript,
+    extraTools,
+    sidecarFiles,
   }:
   let
     filename = "${id}.${version}.nupkg";

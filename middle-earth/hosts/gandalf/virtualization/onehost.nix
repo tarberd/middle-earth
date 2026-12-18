@@ -67,7 +67,7 @@ let
       flavor,
       autounattend,
       sysprep,
-      provision ? windows.provisionPs1,
+      provision,
       extraFiles,
     }:
     mkDeterministicIso {
@@ -91,11 +91,11 @@ let
     {
       name,
       uuid,
-      hostname ? name,
-      localPackages ? [ ],
-      chocoPackages ? [ ],
-      userData ? "",
-      networkConfig ? null,
+      hostname,
+      localPackages,
+      chocoPackages,
+      userData,
+      networkConfig,
     }:
     let
       resolvedLocalPackages = map (
@@ -111,8 +111,7 @@ let
       }) resolvedLocalPackages;
 
       chocoPackagesMeta = map (pkg: {
-        inherit (pkg) id;
-        version = pkg.version or null;
+        inherit (pkg) id version;
       }) chocoPackages;
 
       localPackagesJson = pkgs.writeText "local-packages-${name}.json" (
@@ -187,7 +186,7 @@ let
             inherit hostname renderedUserData networkConfig;
             localPackagePaths = map (pkg: {
               path = "${pkg}";
-              sidecars = lib.mapAttrs (_: p: "${p}") (pkg.sidecarFiles or { });
+              sidecars = lib.mapAttrs (_: p: "${p}") pkg.sidecarFiles;
             }) resolvedLocalPackages;
             inherit chocoPackagesMeta;
           }
@@ -216,7 +215,7 @@ let
         ${lib.concatStringsSep "\n" (
           map (pkg: ''
             cp "${pkg}" "root/packages/${pkg.filename}"
-            ${lib.optionalString ((pkg.sidecarFiles or { }) != { }) ''
+            ${lib.optionalString (pkg.sidecarFiles != { }) ''
               mkdir -p "root/packages/${pkg.id}-${pkg.version}"
               ${lib.concatStringsSep "\n" (
                 lib.mapAttrsToList (sidecarName: sidecarPath: ''
@@ -261,7 +260,9 @@ let
       sysprep = windows.mkSysprepXml {
         language = "ja-jp";
         computerName = "WIN11-VM";
+        enableCloudbaseInit = false;
       };
+      provision = windows.provisionPs1;
       extraFiles = {
         "looking-glass-host.zip" = lookingGlassHostZip;
       };
@@ -277,7 +278,7 @@ let
       vfFunction,
       memory,
       cpus,
-      seedIso ? null,
+      seedIso,
     }:
     pkgs.writeText "${name}-domain-template.xml" ''
       <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0' xmlns:onehost='https://middle-earth.internal/onehost'>
@@ -497,15 +498,17 @@ let
     name: cfg:
     let
       seedIso =
-        if (cfg.cloudInit or null) != null then
+        if cfg.cloudInit != null then
           mkSeedIso {
             inherit name;
             inherit (cfg) uuid;
-            hostname = cfg.cloudInit.hostname or name;
-            localPackages = cfg.cloudInit.localPackages or [ ];
-            chocoPackages = cfg.cloudInit.chocoPackages or [ ];
-            userData = cfg.cloudInit.userData or "";
-            networkConfig = cfg.cloudInit.networkConfig or null;
+            inherit (cfg.cloudInit)
+              hostname
+              localPackages
+              chocoPackages
+              userData
+              networkConfig
+              ;
           }
         else
           null;

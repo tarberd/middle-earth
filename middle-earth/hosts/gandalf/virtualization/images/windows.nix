@@ -236,7 +236,7 @@ let
     {
       language,
       computerName,
-      enableCloudbaseInit ? false,
+      enableCloudbaseInit,
     }:
     let
       langTag = normalizeLang language;

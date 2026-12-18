@@ -24,6 +24,7 @@ let
     title = "Intel Arc & Arc Pro Graphics Driver (${version} WHQL)";
     authors = "Intel Corporation";
     description = "Official Intel Windows DCH graphics driver ${version} (WHQL) supporting Intel Arc Pro B70 (Battlemage G31) SR-IOV virtual functions.";
+    extraTools = { };
     sidecarFiles = {
       "${exeName}" = driverExe;
     };

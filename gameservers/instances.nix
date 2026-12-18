@@ -10,6 +10,11 @@ mkFlakeModule { } {
     cpu = 4;
     memory = "16GiB";
     autostart = true;
+    storagePool = "servers";
+    parentBridge = "br-public-hosts";
+    savesPath = "/data";
+    extraConfig = { };
+    extraDevices = [ ];
   };
 
   factorio-trutas = {
@@ -19,5 +24,10 @@ mkFlakeModule { } {
     cpu = 2;
     memory = "4GiB";
     autostart = true;
+    storagePool = "servers";
+    parentBridge = "br-public-hosts";
+    savesPath = "/data";
+    extraConfig = { };
+    extraDevices = [ ];
   };
 }

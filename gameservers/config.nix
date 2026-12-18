@@ -21,11 +21,11 @@ mkFlakeModule { } (
 
     resource.incus_instance = lib.mapAttrs (name: cfg: {
       inherit name;
-      image = cfg.image or "images:archlinux/cloud";
+      inherit (cfg) image;
       running = true;
 
       config = {
-        "boot.autostart" = toString (cfg.autostart or true);
+        "boot.autostart" = toString cfg.autostart;
         "user.network-config" = ''
           version: 2
           ethernets:
@@ -47,9 +47,9 @@ mkFlakeModule { } (
                   - 2001:4860:4860::8844
         '';
       }
-      // (lib.optionalAttrs (cfg ? cpu) { "limits.cpu" = toString cfg.cpu; })
-      // (lib.optionalAttrs (cfg ? memory) { "limits.memory" = cfg.memory; })
-      // (cfg.extraConfig or { });
+      // (lib.optionalAttrs (cfg.cpu != null) { "limits.cpu" = toString cfg.cpu; })
+      // (lib.optionalAttrs (cfg.memory != null) { "limits.memory" = cfg.memory; })
+      // cfg.extraConfig;
 
       device = [
         {
@@ -57,7 +57,7 @@ mkFlakeModule { } (
           type = "disk";
           properties = {
             path = "/";
-            pool = cfg.storagePool or "servers";
+            pool = cfg.storagePool;
           };
         }
         {
@@ -65,7 +65,7 @@ mkFlakeModule { } (
           type = "nic";
           properties = {
             nictype = "bridged";
-            parent = cfg.parentBridge or "br-public-hosts";
+            parent = cfg.parentBridge;
           };
         }
         {
@@ -73,12 +73,12 @@ mkFlakeModule { } (
           type = "disk";
           properties = {
             source = "/data/depot/games/saves/${name}";
-            path = cfg.savesPath or "/data";
+            path = cfg.savesPath;
             shift = "true";
           };
         }
       ]
-      ++ (cfg.extraDevices or [ ]);
+      ++ cfg.extraDevices;
     }) instances;
   }
 )

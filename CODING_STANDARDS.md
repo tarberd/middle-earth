@@ -26,3 +26,13 @@ See [ADR-0010 (Functional Rust Idioms and Pure Core Architecture)](docs/adr/0010
 - **No Setters and Getters**: Treat all objects as immutable with public attributes, leveraging move semantics for setting new values.
 - **Zero Dead Code**: Unused struct fields, function/method parameters, types, and local bindings must never exist anywhere in the repository (`src/` or `tests/`) for any reason. Delete unused fields, parameters, and bindings outright — never silence compiler warnings with a leading underscore (`_field`, `_param`, `_var`) or `#[allow(...)]` / `#[expect(...)]` attributes.
 
+## Nix
+
+See [ADR-0013 (Explicit Nix Arguments Without Optional Defaults)](docs/adr/0013-explicit-nix-arguments-no-defaults.md).
+
+### 1. Explicit Arguments Only (No Optional Defaults)
+- **No Optional Function Parameters**: Repository-owned Nix functions must never define default parameter values (`{ param ? default }:`). Every parameter must be required and explicitly passed by callers (passing `null`, `""`, `[ ]`, or `{ }` explicitly when intentionally empty).
+- **No Implicit Schema Fallbacks**: Repository-owned declarative configuration schemas (such as VM/container instance definitions) must never use `cfg.field or default` or `cfg ? field` to silently backfill omitted attributes; define every field explicitly at the declaration site so missing or misspelled keys fail immediately at Nix evaluation time.
+- **Permitted External Boundaries**: Sparse map lookups on external data (e.g., `dotman.toml` `file_map` or host role maps), upstream `nixpkgs` `overrideAttrs (old: ...)` hooks (`old.buildInputs or [ ]`, `old.passthru or { }`), and typed NixOS `lib.mkOption { default = ...; }` declarations remain permitted.
+
+

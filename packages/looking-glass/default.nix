@@ -56,6 +56,7 @@ let
       "looking-glass-idd-setup.exe" = iddSetupExe;
       "lgidd.cat" = iddCatalog;
     };
+    sidecarFiles = { };
     installScript = ''
       $ErrorActionPreference = 'Stop'
       $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition

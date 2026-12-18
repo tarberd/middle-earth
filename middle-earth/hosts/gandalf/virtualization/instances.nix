@@ -25,9 +25,17 @@ mkFlakeModule { } {
         "intel-arc-pro-driver"
       ];
       chocoPackages = [
-        { id = "firefox"; }
-        { id = "7zip"; }
+        {
+          id = "firefox";
+          version = null;
+        }
+        {
+          id = "7zip";
+          version = null;
+        }
       ];
+      userData = "";
+      networkConfig = null;
     };
   };
 
@@ -46,5 +54,6 @@ mkFlakeModule { } {
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
     pool = "onehost";
+    cloudInit = null;
   };
 }
