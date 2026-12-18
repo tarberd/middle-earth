@@ -70,7 +70,7 @@ mkFlakeModule.withNixosModule { } (
     '';
 
     lookingGlassBeruthiel = pkgs.writeShellScriptBin "looking-glass-beruthiel" ''
-      exec ${pkgs.looking-glass-client}/bin/looking-glass-client -f /dev/kvmfr1 "$@"
+      exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f /dev/kvmfr1 "$@"
     '';
 
   in

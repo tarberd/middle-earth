@@ -2,6 +2,35 @@
   mkFlakeModule,
   ...
 }:
+let
+  baseLocalPackages = [
+    "looking-glass-idd"
+    "intel-arc-pro-driver"
+  ];
+
+  baseChocoPackages = [
+    {
+      id = "qemu-virtio-driver";
+      version = null;
+    }
+    {
+      id = "qemu-guest-agent";
+      version = null;
+    }
+    {
+      id = "firefox";
+      version = null;
+    }
+    {
+      id = "7zip";
+      version = null;
+    }
+    {
+      id = "notepadplusplus";
+      version = null;
+    }
+  ];
+in
 mkFlakeModule { } {
   gollum = {
     image = {
@@ -20,28 +49,8 @@ mkFlakeModule { } {
     pool = "onehost";
     cloudInit = {
       hostname = "gollum";
-      localPackages = [
-        "looking-glass-idd"
-        "intel-arc-pro-driver"
-      ];
-      chocoPackages = [
-        {
-          id = "qemu-virtio-driver";
-          version = null;
-        }
-        {
-          id = "qemu-guest-agent";
-          version = null;
-        }
-        {
-          id = "firefox";
-          version = null;
-        }
-        {
-          id = "7zip";
-          version = null;
-        }
-      ];
+      localPackages = baseLocalPackages;
+      chocoPackages = baseChocoPackages;
       userData = "";
       networkConfig = null;
     };
@@ -62,6 +71,12 @@ mkFlakeModule { } {
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
     pool = "onehost";
-    cloudInit = null;
+    cloudInit = {
+      hostname = "beruthiel";
+      localPackages = baseLocalPackages;
+      chocoPackages = baseChocoPackages;
+      userData = "";
+      networkConfig = null;
+    };
   };
 }

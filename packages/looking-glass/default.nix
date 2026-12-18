@@ -141,13 +141,7 @@ let
     '';
     postInstall = "";
     passthru = (old.passthru or { }) // {
-      inherit
-        upstreamVersion
-        chocoVersion
-        iddNupkg
-        iddSetupExe
-        mkChocoPackage
-        ;
+      inherit iddNupkg;
     };
   });
 in

@@ -21,12 +21,6 @@ let
     looking-glass-idd = lookingGlassB8.iddNupkg;
   };
 
-  lookingGlassHostZip = pkgs.fetchurl {
-    url = "https://looking-glass.io/artifact/B7/host";
-    name = "looking-glass-host.zip";
-    sha256 = "06vv0jzf4frw25z788a59dbm0v409gfnp61nm5m1sps01id5lhf2";
-  };
-
   cloudbaseInitMsi = pkgs.fetchurl {
     url = "https://www.cloudbase.it/downloads/CloudbaseInitSetup_1_1_6_x64.msi";
     name = "CloudbaseInitSetup_1_1_6_x64.msi";
@@ -65,25 +59,28 @@ let
   mkOemdrv =
     {
       flavor,
-      autounattend,
-      sysprep,
-      provision,
-      extraFiles,
+      edition,
+      language,
     }:
+    let
+      autounattend = windows.mkAutounattendXml {
+        inherit edition language;
+        computerName = "WIN11-VM";
+      };
+      sysprep = windows.mkSysprepXml {
+        inherit language;
+      };
+    in
     mkDeterministicIso {
       name = "oemdrv-${flavor}.iso";
       volumeLabel = "OEMDRV";
       populateScript = ''
         cp "${autounattend}" root/autounattend.xml
         cp "${sysprep}" root/sysprep.xml
-        cp "${provision}" root/provision.ps1
+        cp "${windows.provisionPs1}" root/provision.ps1
         cp "${windows.errorHandlerCmd}" root/ErrorHandler.cmd
-
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (name: path: ''
-            cp "${path}" "root/${name}"
-          '') extraFiles
-        )}
+        cp "${cloudbaseInitMsi}" root/CloudbaseInitSetup_1_1_6_x64.msi
+        cp "${windows.cloudbaseInitConf}" root/cloudbase-init.conf
       '';
     };
 
@@ -338,38 +335,13 @@ let
   oemdrvFlavors = {
     looking-glass-en = mkOemdrv {
       flavor = "looking-glass-en";
-      autounattend = windows.mkAutounattendXml {
-        edition = "professional";
-        language = "en-us";
-        computerName = "WIN11-VM";
-      };
-      sysprep = windows.mkSysprepXml {
-        language = "en-us";
-        computerName = "WIN11-VM";
-        enableCloudbaseInit = true;
-      };
-      provision = windows.provisionCloudbasePs1;
-      extraFiles = {
-        "CloudbaseInitSetup_1_1_6_x64.msi" = cloudbaseInitMsi;
-        "cloudbase-init.conf" = windows.cloudbaseInitConf;
-      };
+      edition = "professional";
+      language = "en-us";
     };
     looking-glass-jp = mkOemdrv {
       flavor = "looking-glass-jp";
-      autounattend = windows.mkAutounattendXml {
-        edition = "professional";
-        language = "ja-jp";
-        computerName = "WIN11-VM";
-      };
-      sysprep = windows.mkSysprepXml {
-        language = "ja-jp";
-        computerName = "WIN11-VM";
-        enableCloudbaseInit = false;
-      };
-      provision = windows.provisionPs1;
-      extraFiles = {
-        "looking-glass-host.zip" = lookingGlassHostZip;
-      };
+      edition = "professional";
+      language = "ja-jp";
     };
   };
 
@@ -469,15 +441,13 @@ let
             <target dev='sda' bus='sata'/>
             <address type='drive' controller='0' bus='0' target='0' unit='0'/>
           </disk>
-          ${lib.optionalString (seedIso != null) ''
-            <disk type='file' device='cdrom'>
-              <driver name='qemu' type='raw'/>
-              <source file='${seedIso}'/>
-              <target dev='sdb' bus='sata'/>
-              <readonly/>
-              <address type='drive' controller='0' bus='0' target='0' unit='1'/>
-            </disk>
-          ''}
+          <disk type='file' device='cdrom'>
+            <driver name='qemu' type='raw'/>
+            <source file='${seedIso}'/>
+            <target dev='sdb' bus='sata'/>
+            <readonly/>
+            <address type='drive' controller='0' bus='0' target='0' unit='1'/>
+          </disk>
           <controller type='usb' index='0' model='qemu-xhci' ports='15'>
             <address type='pci' domain='0x0000' bus='0x02' slot='0x00' function='0x0'/>
           </controller>
@@ -601,21 +571,17 @@ let
   templateXmls = lib.mapAttrs (
     name: cfg:
     let
-      seedIso =
-        if cfg.cloudInit != null then
-          mkSeedIso {
-            inherit name;
-            inherit (cfg) uuid;
-            inherit (cfg.cloudInit)
-              hostname
-              localPackages
-              chocoPackages
-              userData
-              networkConfig
-              ;
-          }
-        else
-          null;
+      seedIso = mkSeedIso {
+        inherit name;
+        inherit (cfg) uuid;
+        inherit (cfg.cloudInit)
+          hostname
+          localPackages
+          chocoPackages
+          userData
+          networkConfig
+          ;
+      };
     in
     mkDomainVFIOTemplateXml {
       inherit name seedIso;
@@ -717,12 +683,6 @@ let
 in
 mkFlakeModule { } {
   manifest = manifestJson;
-  inherit
-    templateXmls
-    oemdrvFlavors
-    mkOemdrv
-    mkDomainVFIOTemplateXml
-    ;
   apps = {
     plan = makeOnehostApp "onehost-plan" "plan";
     apply = makeOnehostApp "onehost-apply" "apply";

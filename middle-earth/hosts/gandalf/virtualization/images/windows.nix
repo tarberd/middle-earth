@@ -235,13 +235,11 @@ let
   mkSysprepXml =
     {
       language,
-      computerName,
-      enableCloudbaseInit,
     }:
     let
       langTag = normalizeLang language;
     in
-    pkgs.writeText "sysprep-${langTag}-${computerName}.xml" ''
+    pkgs.writeText "sysprep-${langTag}.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
         <settings pass="specialize">
@@ -252,7 +250,7 @@ let
             <UserLocale>${langTag}</UserLocale>
           </component>
           <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-            ${lib.optionalString (!enableCloudbaseInit) "<ComputerName>${computerName}</ComputerName>\n      "}<TimeZone>W. Europe Standard Time</TimeZone>
+            <TimeZone>W. Europe Standard Time</TimeZone>
           </component>
         </settings>
         <settings pass="oobeSystem">
@@ -308,97 +306,6 @@ let
     echo ============================================================ >> COM1
   '';
 
-  provisionPs1 = pkgs.writeText "provision.ps1" ''
-    $ErrorActionPreference = "Continue"
-
-    $script:ComPort = $null
-    try {
-        $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
-        $script:ComPort.Open()
-    } catch {}
-
-    function Log($msg) {
-        Write-Host $msg
-        try {
-            if ($script:ComPort -and $script:ComPort.IsOpen) {
-                $script:ComPort.WriteLine($msg)
-            } else {
-                cmd /c "echo $msg > COM1" 2>$null
-            }
-        } catch {}
-    }
-
-    function Close-ComPort {
-        try {
-            if ($script:ComPort -and $script:ComPort.IsOpen) {
-                $script:ComPort.Close()
-            }
-        } catch {}
-    }
-
-    function Log-WindowsVersion {
-        try {
-            $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
-            Log "--> Windows Version: $($cv.ProductName) $($cv.DisplayVersion) (Build $($cv.CurrentBuild).$($cv.UBR))"
-        } catch {}
-    }
-
-    Log-WindowsVersion
-
-    Log "==> [1/4] Installing VirtIO Guest Tools..."
-    $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
-    if ($virtioVol) {
-        Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
-        Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait
-        Log "--> VirtIO Guest Tools installation complete."
-    }
-
-    Log "==> [2/4] Installing Looking Glass Host (if provided in OEMDRV)..."
-    $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
-    if ($scriptVol) {
-        $scriptDrive = $scriptVol.DriveLetter
-        $lgZip = $scriptDrive + ':\looking-glass-host.zip'
-        $lgExe = $scriptDrive + ':\looking-glass-host-setup.exe'
-
-        if (Test-Path $lgExe) {
-            Start-Process -FilePath $lgExe -ArgumentList "/S" -Wait
-            Log "--> Looking Glass Host installed via setup.exe."
-        } elseif (Test-Path $lgZip) {
-            $dest = "C:\Program Files\Looking Glass (host)"
-            New-Item -ItemType Directory -Path $dest -Force | Out-Null
-            Expand-Archive -Path $lgZip -DestinationPath $dest -Force
-            $hostBin = Join-Path $dest "looking-glass-host.exe"
-            if (Test-Path $hostBin) {
-                Start-Process -FilePath $hostBin -ArgumentList "--install" -Wait
-                Log "--> Looking Glass Host service installed."
-            }
-        }
-    }
-
-    Log "==> [3/4] Tuning system power and service settings..."
-    powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
-    powercfg /change standby-timeout-ac 0
-    powercfg /change monitor-timeout-ac 0
-    powercfg /hibernate off
-
-    Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
-
-    Log "==> [4/4] Generalizing golden image with Sysprep..."
-
-    if ($scriptVol) {
-        $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
-        if (Test-Path $sysprepXml) {
-            $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
-            Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
-            Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
-        }
-    }
-    Log-WindowsVersion
-    Close-ComPort
-    Start-Sleep -Seconds 5
-    Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
-  '';
-
   cloudbaseInitConf = pkgs.writeText "cloudbase-init.conf" ''
     [DEFAULT]
     username=Admin
@@ -427,7 +334,7 @@ let
     locations=cdrom
   '';
 
-  provisionCloudbasePs1 = pkgs.writeText "provision.ps1" ''
+  provisionPs1 = pkgs.writeText "provision.ps1" ''
     $ErrorActionPreference = "Continue"
 
     $script:ComPort = $null
@@ -528,7 +435,6 @@ mkFlakeModule { } {
     mkAutounattendXml
     mkSysprepXml
     provisionPs1
-    provisionCloudbasePs1
     cloudbaseInitConf
     errorHandlerCmd
     ;
