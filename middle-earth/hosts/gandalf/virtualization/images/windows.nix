@@ -406,13 +406,38 @@ let
         }
     }
 
-    Log "==> [3/4] Tuning system power and service settings..."
+    Log "==> [3/4] Tuning system power, privacy, and removing OneDrive..."
     powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
     powercfg /change standby-timeout-ac 0
     powercfg /change monitor-timeout-ac 0
     powercfg /hibernate off
 
     Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+
+    # Remove OneDrive from the build profile and prevent first-login auto-install
+    Stop-Process -Name OneDrive -Force -ErrorAction SilentlyContinue
+    foreach ($odSetup in @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe")) {
+        if (Test-Path -LiteralPath $odSetup) {
+            Start-Process -FilePath $odSetup -ArgumentList "/uninstall" -Wait -ErrorAction SilentlyContinue
+        }
+    }
+    reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
+
+    # Disable Start Menu Bing/web search suggestions system-wide, for Admin, and for future users
+    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v DisableWebSearch /t REG_DWORD /d 1 /f | Out-Null
+    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v ConnectedSearchUseWeb /t REG_DWORD /d 0 /f | Out-Null
+    reg.exe add "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+
+    reg.exe load HKU\DefaultUser "C:\Users\Default\NTUSER.DAT" | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        reg.exe delete "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
+        reg.exe add "HKU\DefaultUser\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+        reg.exe unload HKU\DefaultUser | Out-Null
+        Log "--> Removed OneDriveSetup and disabled Bing search suggestions in Default User hive."
+    } else {
+        Log "--> WARN: Failed to load Default User NTUSER.DAT (exit $LASTEXITCODE)."
+    }
 
     Log "==> [4/4] Generalizing golden image with Sysprep..."
 

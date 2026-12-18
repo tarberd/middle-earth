@@ -18,6 +18,26 @@ let
       version = null;
     }
     {
+      id = "vcredist140";
+      version = null;
+    }
+    {
+      id = "webview2-runtime";
+      version = null;
+    }
+    {
+      id = "microsoft-windows-terminal";
+      version = null;
+    }
+    {
+      id = "powershell-core";
+      version = null;
+    }
+    {
+      id = "winget-cli";
+      version = null;
+    }
+    {
       id = "firefox";
       version = null;
     }
@@ -27,6 +47,10 @@ let
     }
     {
       id = "notepadplusplus";
+      version = null;
+    }
+    {
+      id = "mpvio";
       version = null;
     }
   ];
