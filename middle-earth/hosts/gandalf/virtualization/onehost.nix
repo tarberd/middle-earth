@@ -14,8 +14,10 @@ let
   onehostPkg = flake.packages.x86_64-linux.onehost;
   virtioWinIso = flake.packages.x86_64-linux.virtio-win;
   lookingGlassB8 = flake.packages.x86_64-linux.looking-glass-b8;
+  intelArcProDriver = flake.packages.x86_64-linux.intel-arc-pro-driver;
 
   localPackageRegistry = {
+    intel-arc-pro-driver = intelArcProDriver;
     looking-glass-idd = lookingGlassB8.iddNupkg;
   };
 
@@ -157,7 +159,10 @@ let
         builtins.hashString "sha256" (
           builtins.toJSON {
             inherit hostname renderedUserData networkConfig;
-            localPackagePaths = map (pkg: "${pkg}") resolvedLocalPackages;
+            localPackagePaths = map (pkg: {
+              path = "${pkg}";
+              sidecars = lib.mapAttrs (_: p: "${p}") (pkg.sidecarFiles or { });
+            }) resolvedLocalPackages;
             inherit chocoPackagesMeta;
           }
         )
@@ -186,6 +191,14 @@ let
         ${lib.concatStringsSep "\n" (
           map (pkg: ''
             cp "${pkg}" "root/packages/${pkg.filename}"
+            ${lib.optionalString ((pkg.sidecarFiles or { }) != { }) ''
+              mkdir -p "root/packages/${pkg.id}-${pkg.version}"
+              ${lib.concatStringsSep "\n" (
+                lib.mapAttrsToList (sidecarName: sidecarPath: ''
+                  cp "${sidecarPath}" "root/packages/${pkg.id}-${pkg.version}/${sidecarName}"
+                '') pkg.sidecarFiles
+              )}
+            ''}
           '') resolvedLocalPackages
         )}
         ${lib.optionalString (networkConfigFile != null) ''

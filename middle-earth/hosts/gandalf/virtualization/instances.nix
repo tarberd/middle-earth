@@ -20,7 +20,10 @@ mkFlakeModule { } {
     pool = "onehost";
     cloudInit = {
       hostname = "gollum";
-      localPackages = [ "looking-glass-idd" ];
+      localPackages = [
+        "looking-glass-idd"
+        "intel-arc-pro-driver"
+      ];
       chocoPackages = [
         { id = "firefox"; }
         { id = "7zip"; }

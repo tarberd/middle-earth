@@ -1,6 +1,7 @@
 {
   mkFlakeModule,
   nixpkgs,
+  super,
   ...
 }:
 let
@@ -23,59 +24,7 @@ let
     sha256 = "03xmvlada254hpxvn6kid1wqzqddhc7hw7gimpbkqaivhwyjrpb5";
   };
 
-  # Pure Nix builder producing an offline, hash-verified Chocolatey .nupkg archive.
-  mkChocoPackage =
-    {
-      id,
-      version,
-      title ? id,
-      authors ? "middle-earth",
-      description ? title,
-      installScript,
-      uninstallScript ? "",
-      extraTools ? { },
-    }:
-    let
-      filename = "${id}.${version}.nupkg";
-      nuspec = pkgs.writeText "${id}.nuspec" ''
-        <?xml version="1.0" encoding="utf-8"?>
-        <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
-          <metadata>
-            <id>${id}</id>
-            <version>${version}</version>
-            <title>${title}</title>
-            <authors>${authors}</authors>
-            <description>${description}</description>
-          </metadata>
-          <files>
-            <file src="tools\**" target="tools" />
-          </files>
-        </package>
-      '';
-      installPs1 = pkgs.writeText "chocolateyInstall.ps1" installScript;
-      uninstallPs1 = pkgs.writeText "chocolateyUninstall.ps1" uninstallScript;
-    in
-    pkgs.runCommand filename
-      {
-        nativeBuildInputs = [ pkgs.zip ];
-        passthru = {
-          inherit id version filename;
-        };
-      }
-      ''
-        mkdir -p pkg/tools
-        cp "${nuspec}" "pkg/${id}.nuspec"
-        cp "${installPs1}" "pkg/tools/chocolateyInstall.ps1"
-        ${lib.optionalString (uninstallScript != "") ''
-          cp "${uninstallPs1}" "pkg/tools/chocolateyUninstall.ps1"
-        ''}
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (name: path: ''
-            cp "${path}" "pkg/tools/${name}"
-          '') extraTools
-        )}
-        (cd pkg && zip -q -r "$out" .)
-      '';
+  mkChocoPackage = super.lib.mkChocoPackage;
 
   iddSetupExe = pkgs.runCommand "looking-glass-idd-setup-${upstreamVersion}.exe"
     {
