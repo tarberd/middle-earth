@@ -46,9 +46,9 @@ let
         -Wait -PassThru
 
       Write-Host "Intel graphics installer exited with code $($proc.ExitCode)"
-      # 0 = success; 14 / 1014 = Intel REBOOT_REQUIRED; 18 / 1018 = Intel SHUTDOWN_REQUIRED; 3010 = Windows ERROR_SUCCESS_REBOOT_REQUIRED
-      # (Intel's .NET bootstrapper offsets non-zero Installer.exe exit codes by +1000)
-      $validExitCodes = @(0, 14, 18, 1014, 1018, 3010)
+      # 0 / 1000 = success; 14 / 1014 = Intel REBOOT_REQUIRED; 18 / 1018 = Intel SHUTDOWN_REQUIRED; 3010 = Windows ERROR_SUCCESS_REBOOT_REQUIRED
+      # (Intel's .NET bootstrapper offsets Installer.exe exit codes by +1000)
+      $validExitCodes = @(0, 14, 18, 1000, 1014, 1018, 3010)
       if ($validExitCodes -notcontains $proc.ExitCode) {
         throw "${exeName} exited with code $($proc.ExitCode) (see C:\ProgramData\Intel\GFXInstaller)"
       }

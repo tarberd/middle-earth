@@ -26,6 +26,14 @@ mkFlakeModule { } {
       ];
       chocoPackages = [
         {
+          id = "qemu-virtio-driver";
+          version = null;
+        }
+        {
+          id = "qemu-guest-agent";
+          version = null;
+        }
+        {
           id = "firefox";
           version = null;
         }
