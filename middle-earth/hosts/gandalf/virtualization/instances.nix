@@ -20,17 +20,11 @@ mkFlakeModule { } {
     pool = "onehost";
     cloudInit = {
       hostname = "gollum";
-      userData = ''
-        #ps1_sysnative
-        for ($i = 0; $i -lt 30; $i++) {
-            $profiles = Get-NetConnectionProfile -ErrorAction SilentlyContinue
-            if ($profiles) {
-                $profiles | Set-NetConnectionProfile -NetworkCategory Private
-                break
-            }
-            Start-Sleep -Seconds 1
-        }
-      '';
+      localPackages = [ "looking-glass-idd" ];
+      chocoPackages = [
+        { id = "firefox"; }
+        { id = "7zip"; }
+      ];
     };
   };
 

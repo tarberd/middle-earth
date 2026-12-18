@@ -66,7 +66,7 @@ mkFlakeModule.withNixosModule { } (
     };
 
     lookingGlassGollum = pkgs.writeShellScriptBin "looking-glass-gollum" ''
-      exec ${pkgs.looking-glass-client}/bin/looking-glass-client -f /dev/kvmfr0 "$@"
+      exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f /dev/kvmfr0 "$@"
     '';
 
     lookingGlassBeruthiel = pkgs.writeShellScriptBin "looking-glass-beruthiel" ''

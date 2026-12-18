@@ -464,7 +464,7 @@ let
 
     Log-WindowsVersion
 
-    Log "==> [1/5] Installing VirtIO Guest Tools..."
+    Log "==> [1/4] Installing VirtIO Guest Tools..."
     $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
     if ($virtioVol) {
         Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
@@ -472,29 +472,9 @@ let
         Log "--> VirtIO Guest Tools installation complete."
     }
 
-    Log "==> [2/5] Installing Looking Glass Host (if provided in OEMDRV)..."
     $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
-    if ($scriptVol) {
-        $scriptDrive = $scriptVol.DriveLetter
-        $lgZip = $scriptDrive + ':\looking-glass-host.zip'
-        $lgExe = $scriptDrive + ':\looking-glass-host-setup.exe'
 
-        if (Test-Path $lgExe) {
-            Start-Process -FilePath $lgExe -ArgumentList "/S" -Wait
-            Log "--> Looking Glass Host installed via setup.exe."
-        } elseif (Test-Path $lgZip) {
-            $dest = "C:\Program Files\Looking Glass (host)"
-            New-Item -ItemType Directory -Path $dest -Force | Out-Null
-            Expand-Archive -Path $lgZip -DestinationPath $dest -Force
-            $hostBin = Join-Path $dest "looking-glass-host.exe"
-            if (Test-Path $hostBin) {
-                Start-Process -FilePath $hostBin -ArgumentList "--install" -Wait
-                Log "--> Looking Glass Host service installed."
-            }
-        }
-    }
-
-    Log "==> [3/5] Installing and configuring Cloudbase-Init..."
+    Log "==> [2/4] Installing and configuring Cloudbase-Init..."
     if ($scriptVol) {
         $cbMsi = $scriptVol.DriveLetter + ':\CloudbaseInitSetup_1_1_6_x64.msi'
         if (Test-Path $cbMsi) {
@@ -519,7 +499,7 @@ let
         }
     }
 
-    Log "==> [4/5] Tuning system power and service settings..."
+    Log "==> [3/4] Tuning system power and service settings..."
     powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
     powercfg /change standby-timeout-ac 0
     powercfg /change monitor-timeout-ac 0
@@ -527,7 +507,7 @@ let
 
     Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
 
-    Log "==> [5/5] Generalizing golden image with Sysprep..."
+    Log "==> [4/4] Generalizing golden image with Sysprep..."
 
     if ($scriptVol) {
         $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
