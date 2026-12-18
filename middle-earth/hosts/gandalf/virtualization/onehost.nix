@@ -33,6 +33,35 @@ let
     sha256 = "06isjc93n59ch3nwzyivngg4si2wbjkyc4kxssw6sycxq98vr0gg";
   };
 
+  # Build a byte-for-byte deterministic ISO 9660 + Joliet + Rock Ridge image so
+  # nixpkgs/xorriso bumps never alter <content_hash> when payload files are unchanged.
+  mkDeterministicIso =
+    {
+      name,
+      volumeLabel,
+      populateScript,
+    }:
+    pkgs.runCommand name
+      {
+        nativeBuildInputs = [
+          pkgs.findutils
+          pkgs.xorriso
+        ];
+      }
+      ''
+        mkdir -p root
+        ${populateScript}
+        find root -exec touch -h -d @315532800 {} +
+        TZ=UTC SOURCE_DATE_EPOCH=315532800 xorriso -as mkisofs \
+          -o "$out" \
+          -V "${volumeLabel}" \
+          -p "ONEHOST" \
+          -A "ONEHOST" \
+          -J -r \
+          --modification-date=1980010100000000 \
+          root
+      '';
+
   mkOemdrv =
     {
       flavor,
@@ -41,12 +70,10 @@ let
       provision ? windows.provisionPs1,
       extraFiles,
     }:
-    pkgs.runCommand "oemdrv-${flavor}.iso"
-      {
-        nativeBuildInputs = [ pkgs.cdrtools ];
-      }
-      ''
-        mkdir -p root
+    mkDeterministicIso {
+      name = "oemdrv-${flavor}.iso";
+      volumeLabel = "OEMDRV";
+      populateScript = ''
         cp "${autounattend}" root/autounattend.xml
         cp "${sysprep}" root/sysprep.xml
         cp "${provision}" root/provision.ps1
@@ -57,9 +84,8 @@ let
             cp "${path}" "root/${name}"
           '') extraFiles
         )}
-
-        mkisofs -o "$out" -J -r -V "OEMDRV" root
       '';
+    };
 
   mkSeedIso =
     {
@@ -178,11 +204,10 @@ let
         else
           null;
     in
-    pkgs.runCommand "seed-${name}.iso"
-      {
-        nativeBuildInputs = [ pkgs.cdrtools ];
-      }
-      ''
+    mkDeterministicIso {
+      name = "seed-${name}.iso";
+      volumeLabel = "cidata";
+      populateScript = ''
         mkdir -p root/packages
         cp "${metaData}" root/meta-data
         cp "${userDataFile}" root/user-data
@@ -204,8 +229,8 @@ let
         ${lib.optionalString (networkConfigFile != null) ''
           cp "${networkConfigFile}" root/network-config
         ''}
-        mkisofs -o "$out" -J -r -V "cidata" root
       '';
+    };
 
   oemdrvFlavors = {
     looking-glass-en = mkOemdrv {
