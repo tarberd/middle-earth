@@ -216,9 +216,13 @@ let
             }
             Start-Sleep -Seconds 1
         }
-        # Language-independent firewall group for Network Discovery (works on en-us and ja-jp)
-        Enable-NetFirewallRule -Group '@FirewallAPI.dll,-32752' -ErrorAction SilentlyContinue
-        foreach ($svcName in @('fdPHost', 'FDResPub')) {
+        # Language-independent firewall groups for Network Discovery + File & Printer Sharing (en-us and ja-jp)
+        foreach ($fwGroup in @('@FirewallAPI.dll,-32752', '@FirewallAPI.dll,-28502')) {
+            Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue |
+                Where-Object { $_.Profile -match 'Private' } |
+                Enable-NetFirewallRule -ErrorAction SilentlyContinue
+        }
+        foreach ($svcName in @('fdPHost', 'FDResPub', 'SSDPSRV', 'upnphost')) {
             Set-Service -Name $svcName -StartupType Automatic -ErrorAction SilentlyContinue
             Start-Service -Name $svcName -ErrorAction SilentlyContinue
         }

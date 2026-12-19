@@ -131,6 +131,7 @@ mkFlakeModule.withNixosModule { } (
               };
             };
             active = true;
+            restart = false;
           }
         ];
         pools = [
@@ -144,6 +145,7 @@ mkFlakeModule.withNixosModule { } (
               };
             };
             active = true;
+            restart = false;
           }
           {
             definition = nixvirt.lib.pool.writeXML {
@@ -155,10 +157,14 @@ mkFlakeModule.withNixosModule { } (
               };
             };
             active = true;
+            restart = false;
           }
         ];
       };
     };
+
+    # Prevent nixos-rebuild switch from re-running nixvirt when libvirt objects are unchanged
+    systemd.services.nixvirt.serviceConfig.RemainAfterExit = true;
 
     virtualisation.libvirtd = {
       enable = true;
