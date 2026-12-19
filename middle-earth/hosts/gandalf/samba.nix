@@ -64,6 +64,7 @@ mkFlakeModule.withNixosModule { } (
           "force group" = "users";
           "create mask" = "0664";
           "directory mask" = "0775";
+          "acl allow execute always" = "yes";
           "vfs objects" = "btrfs";
         };
       };
