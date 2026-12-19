@@ -65,13 +65,14 @@ mkFlakeModule.withNixosModule { } (
       '';
     };
 
-    lookingGlassGollum = pkgs.writeShellScriptBin "looking-glass-gollum" ''
-      exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f /dev/kvmfr0 "$@"
-    '';
+    instances = flake.middle-earth.hosts.gandalf.virtualization.instances;
 
-    lookingGlassBeruthiel = pkgs.writeShellScriptBin "looking-glass-beruthiel" ''
-      exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f /dev/kvmfr1 "$@"
-    '';
+    lookingGlassClients = lib.mapAttrsToList (
+      name: cfg:
+      pkgs.writeShellScriptBin "looking-glass-${name}" ''
+        exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f ${cfg.kvmfrDev} -p ${toString cfg.spicePort} "$@"
+      ''
+    ) (lib.filterAttrs (_: cfg: cfg.kvmfrDev != null) instances);
 
   in
   {
@@ -90,14 +91,15 @@ mkFlakeModule.withNixosModule { } (
 
     middle-earth.roles.virtualization = [ "libvirtd" ];
 
-    environment.systemPackages = with pkgs; [
-      dnsmasq
-      virt-manager
-      looking-glass-client
-      intelGpuSriov
-      lookingGlassGollum
-      lookingGlassBeruthiel
-    ];
+    environment.systemPackages =
+      with pkgs;
+      [
+        dnsmasq
+        virt-manager
+        looking-glass-client
+        intelGpuSriov
+      ]
+      ++ lookingGlassClients;
 
     services.udev.packages = lib.singleton (
       pkgs.writeTextFile {

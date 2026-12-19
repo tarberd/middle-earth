@@ -64,6 +64,7 @@ mkFlakeModule { } {
     uuid = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
     mac = "52:54:00:11:00:01";
     kvmfrDev = "/dev/kvmfr0";
+    spicePort = 5900;
     vfFunction = "0x1";
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
@@ -88,6 +89,7 @@ mkFlakeModule { } {
     uuid = "b2c81f24-4b38-4c7f-a0c7-cae44c33b063";
     mac = "52:54:00:11:00:02";
     kvmfrDev = "/dev/kvmfr1";
+    spicePort = 5901;
     vfFunction = "0x2";
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;

@@ -363,6 +363,7 @@ let
       uuid,
       mac,
       kvmfrDev,
+      spicePort,
       vfFunction,
       memory,
       cpus,
@@ -543,8 +544,8 @@ let
           <tpm model='tpm-crb'>
             <backend type='emulator' version='2.0'/>
           </tpm>
-          <graphics type='spice' autoport='yes'>
-            <listen type='address'/>
+          <graphics type='spice' port='${toString spicePort}' autoport='no' listen='127.0.0.1'>
+            <listen type='address' address='127.0.0.1'/>
             <image compression='off'/>
           </graphics>
           <sound model='ich9'>
@@ -601,6 +602,7 @@ let
         uuid
         mac
         kvmfrDev
+        spicePort
         vfFunction
         memory
         cpus
