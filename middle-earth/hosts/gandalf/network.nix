@@ -156,6 +156,7 @@ mkFlakeModule.withNixosModule { } (
             "mdns"
             "ssh"
             "samba"
+            "ws-discovery"
           ];
           protocols = [
             "icmp"
@@ -174,6 +175,7 @@ mkFlakeModule.withNixosModule { } (
             "ssh"
             "tftp"
             "samba"
+            "ws-discovery"
           ];
           protocols = [
             "icmp"

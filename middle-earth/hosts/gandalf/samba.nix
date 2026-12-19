@@ -69,6 +69,22 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
+    services.samba-wsdd = {
+      enable = true;
+      openFirewall = false; # Managed declaratively via firewalld in network.nix
+      workgroup = "WORKGROUP";
+      hostname = "GANDALF";
+      discovery = true;
+      extraOptions = [
+        "-i"
+        "virbr0"
+        "-i"
+        "eth0"
+        "-i"
+        "eth1"
+      ];
+    };
+
     systemd.services.samba-setup-users = {
       description = "Provision declarative Samba user password from artifacts store";
       after = [ "local-fs.target" ];

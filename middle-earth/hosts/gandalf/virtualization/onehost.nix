@@ -15,10 +15,12 @@ let
   virtioWinIso = flake.packages.x86_64-linux.virtio-win;
   lookingGlassB8 = flake.packages.x86_64-linux.looking-glass-b8;
   intelArcProDriver = flake.packages.x86_64-linux.intel-arc-pro-driver;
+  wingetCli = flake.packages.x86_64-linux.winget-cli;
 
   localPackageRegistry = {
     intel-arc-pro-driver = intelArcProDriver;
     looking-glass-idd = lookingGlassB8.iddNupkg;
+    winget-cli = wingetCli;
   };
 
   cloudbaseInitMsi = pkgs.fetchurl {
@@ -205,7 +207,7 @@ let
         #ps1_sysnative
         $ErrorActionPreference = 'Continue'
 
-        # 1. Wait for NLA and mark network profile(s) Private
+        # 1. Wait for NLA, mark network profile(s) Private, and enable Network Discovery (WS-Discovery)
         for ($i = 0; $i -lt 30; $i++) {
             $profiles = Get-NetConnectionProfile -ErrorAction SilentlyContinue
             if ($profiles) {
@@ -213,6 +215,12 @@ let
                 break
             }
             Start-Sleep -Seconds 1
+        }
+        # Language-independent firewall group for Network Discovery (works on en-us and ja-jp)
+        Enable-NetFirewallRule -Group '@FirewallAPI.dll,-32752' -ErrorAction SilentlyContinue
+        foreach ($svcName in @('fdPHost', 'FDResPub')) {
+            Set-Service -Name $svcName -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name $svcName -ErrorAction SilentlyContinue
         }
 
         # 2. Reconcile declarative local (.nupkg on cidata) and community Chocolatey packages

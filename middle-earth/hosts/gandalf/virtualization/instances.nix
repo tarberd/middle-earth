@@ -6,6 +6,7 @@ let
   baseLocalPackages = [
     "looking-glass-idd"
     "intel-arc-pro-driver"
+    "winget-cli"
   ];
 
   baseChocoPackages = [
@@ -31,10 +32,6 @@ let
     }
     {
       id = "powershell-core";
-      version = null;
-    }
-    {
-      id = "winget-cli";
       version = null;
     }
     {

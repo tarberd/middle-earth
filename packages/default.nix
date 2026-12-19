@@ -12,6 +12,7 @@ mkFlakeModule {
     ./onehost
     ./uup-converter
     ./virtio-win
+    ./winget-cli
   ];
 } {
   x86_64-linux = {
@@ -23,5 +24,6 @@ mkFlakeModule {
     onehost-manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
     uup-converter = self.uup-converter;
     virtio-win = self.virtio-win;
+    winget-cli = self.winget-cli;
   };
 }
