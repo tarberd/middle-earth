@@ -219,7 +219,7 @@ let
         # Language-independent firewall groups for Network Discovery + File & Printer Sharing (en-us and ja-jp)
         foreach ($fwGroup in @('@FirewallAPI.dll,-32752', '@FirewallAPI.dll,-28502')) {
             Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue |
-                Where-Object { $_.Profile -match 'Private' } |
+                Where-Object { $_.Profile -match 'Private|Any' } |
                 Enable-NetFirewallRule -ErrorAction SilentlyContinue
         }
         foreach ($svcName in @('fdPHost', 'FDResPub', 'SSDPSRV', 'upnphost')) {

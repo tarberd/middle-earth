@@ -37,8 +37,21 @@ mkFlakeModule.withNixosModule { } (
       };
 
       firewall.enable = false;
-      nftables.enable = true;
-      nftables.flushRuleset = true;
+      nftables = {
+        enable = true;
+        flushRuleset = false;
+        tables.libvirt-multicast-fix = {
+          family = "ip";
+          content = ''
+            chain prerouting {
+              type filter hook prerouting priority raw; policy accept;
+              # Libvirt's guest_nat only exempts 224.0.0.0/24, masquerading WS-Discovery
+              # (239.255.255.250) from VMs to 10.101.1.1 so samba-wsdd ignores them.
+              iifname "virbr0" ip daddr 224.0.0.0/4 notrack
+            }
+          '';
+        };
+      };
     };
 
     systemd.network.enable = true;
@@ -154,6 +167,7 @@ mkFlakeModule.withNixosModule { } (
           ];
           services = [
             "mdns"
+            "llmnr"
             "ssh"
             "samba"
             "ws-discovery-host"
@@ -172,6 +186,8 @@ mkFlakeModule.withNixosModule { } (
             "dhcp"
             "dhcpv6"
             "dns"
+            "mdns"
+            "llmnr"
             "ssh"
             "tftp"
             "samba"
