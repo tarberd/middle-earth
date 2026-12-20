@@ -1,6 +1,5 @@
 {
   mkFlakeModule,
-  nixvirt,
   flake,
   ...
 }:
@@ -128,6 +127,16 @@ mkFlakeModule.withNixosModule { } (
       </domain>
     '';
 
+    onehostPoolXml = pkgs.writeText "onehost-pool.xml" ''
+      <pool type='dir'>
+        <name>onehost</name>
+        <uuid>8d1a7ca5-cd4a-4103-b488-c5f210552d33</uuid>
+        <target>
+          <path>/var/lib/onehost/images</path>
+        </target>
+      </pool>
+    '';
+
     lookingGlassClients = lib.mapAttrsToList (
       name: cfg:
       pkgs.writeShellScriptBin "looking-glass-${name}" ''
@@ -138,13 +147,11 @@ mkFlakeModule.withNixosModule { } (
   in
   {
     imports = [
-      nixvirt.nixosModules.default
       flake.packages.x86_64-linux.onehost.nixosModule
     ];
 
     boot.extraModulePackages = [ config.boot.kernelPackages.kvmfr ];
     boot.initrd.kernelModules = [ "kvmfr" ];
-    boot.kernelParams = [ "kvmfr.static_size_mb=128,128" ];
     boot.extraModprobeConfig = ''
       options kvm_amd nested=1
       options kvmfr static_size_mb=128,128
@@ -155,9 +162,8 @@ mkFlakeModule.withNixosModule { } (
     environment.systemPackages =
       with pkgs;
       [
-        dnsmasq
         virt-manager
-        looking-glass-client
+        flake.packages.x86_64-linux.looking-glass-b8
         intelGpuSriov
       ]
       ++ lookingGlassClients;
@@ -172,44 +178,32 @@ mkFlakeModule.withNixosModule { } (
       }
     );
 
-    virtualisation.libvirt = {
-      enable = true;
-      connections."qemu:///system" = {
-        networks = [ ];
-        pools = [
-          {
-            definition = nixvirt.lib.pool.writeXML {
-              name = "onehost";
-              uuid = "8d1a7ca5-cd4a-4103-b488-c5f210552d33";
-              type = "dir";
-              target = {
-                path = "/var/lib/onehost/images";
-              };
-            };
-            active = true;
-            restart = false;
-          }
-          {
-            definition = nixvirt.lib.pool.writeXML {
-              name = "data-legacy";
-              uuid = "b7bf2334-cbef-4198-ad75-1d44bb4d658a";
-              type = "dir";
-              target = {
-                path = "/data/kvm/libvirt/images";
-              };
-            };
-            active = true;
-            restart = false;
-          }
-        ];
-      };
-    };
+    systemd.tmpfiles.rules = [
+      "d /var/lib/onehost/images 0755 root root -"
+    ];
 
-    # Ensure host bridges exist before nixvirt runs, and avoid re-running on unchanged switches.
-    # NixVirt manages only pools/networks (domains left null so it never undefines onehost VMs).
-    systemd.services.nixvirt = {
-      after = [ "systemd-networkd.service" ];
-      serviceConfig.RemainAfterExit = true;
+    # Declaratively define, autostart, and activate the onehost libvirt storage pool
+    # without touching onehost-managed domains.
+    systemd.services.libvirt-pools = {
+      description = "Ensure declarative libvirt storage pools are defined, autostarted, and active";
+      after = [ "libvirtd.service" ];
+      requires = [ "libvirtd.service" ];
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.libvirt
+        pkgs.gnugrep
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        virsh -c qemu:///system pool-define "${onehostPoolXml}"
+        virsh -c qemu:///system pool-autostart onehost
+        if ! virsh -c qemu:///system pool-info onehost | grep -qE '^State:[[:space:]]+running$'; then
+          virsh -c qemu:///system pool-start onehost
+        fi
+      '';
     };
 
     # Declaratively define, autostart, and boot the shire router VM without touching onehost domains
@@ -218,7 +212,6 @@ mkFlakeModule.withNixosModule { } (
       after = [
         "libvirtd.service"
         "systemd-networkd.service"
-        "nixvirt.service"
       ];
       requires = [ "libvirtd.service" ];
       wantedBy = [ "multi-user.target" ];

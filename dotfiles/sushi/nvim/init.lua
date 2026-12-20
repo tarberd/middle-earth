@@ -67,9 +67,6 @@ vim.lsp.config("nixd", {
         sauron = {
           expr = '(builtins.getFlake (toString ./.)).nixosConfigurations.sauron.options',
         },
-        nixvirt = {
-          expr = '(builtins.getFlake (toString ./.)).inputs.nixvirt', -- or its exported options/modules
-        },
       },
     },
   },
