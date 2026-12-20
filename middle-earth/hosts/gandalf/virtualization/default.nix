@@ -8,6 +8,6 @@ mkFlakeModule {
     ./container.nix
     ./instances.nix
     ./images
-    ./onehost.nix
+    ./onehost
   ];
 } { }

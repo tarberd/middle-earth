@@ -26,25 +26,50 @@ let
 
   mkChocoPackage = super.lib.mkChocoPackage;
 
-  iddSetupExe = pkgs.runCommand "looking-glass-idd-setup-${upstreamVersion}.exe"
-    {
-      nativeBuildInputs = [ pkgs.unzip ];
-    }
-    ''
-      unzip -p "${iddZip}" looking-glass-idd-setup.exe > "$out"
-    '';
+  iddSetupExe =
+    pkgs.runCommand "looking-glass-idd-setup-${upstreamVersion}.exe"
+      {
+        nativeBuildInputs = [ pkgs.unzip ];
+      }
+      ''
+        unzip -p "${iddZip}" looking-glass-idd-setup.exe > "$out"
+      '';
 
   # Extract lgidd.cat so chocolateyInstall.ps1 can validate its Authenticode chain and
   # trust the leaf publisher certificate in LocalMachine\TrustedPublisher before silent install
   # (otherwise SetupCopyOEMInfW fails in Session 0 with 0xe0000242).
-  iddCatalog = pkgs.runCommand "lgidd-${upstreamVersion}.cat"
-    {
-      nativeBuildInputs = [ pkgs.p7zip ];
+  iddCatalog =
+    pkgs.runCommand "lgidd-${upstreamVersion}.cat"
+      {
+        nativeBuildInputs = [ pkgs.p7zip ];
+      }
+      ''
+        7z e -y "${iddSetupExe}" lgidd.cat >/dev/null
+        cp lgidd.cat "$out"
+      '';
+
+  uninstallLookingGlassPs1 = ''
+    $uninstallKeys = @(
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    $existing = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName -like 'Looking Glass*' -and $_.UninstallString }
+    foreach ($entry in $existing) {
+      $raw = $entry.UninstallString.Trim()
+      if ($raw -match '^"([^"]+)"\s*(.*)$') {
+        $exe = $Matches[1]
+        $extra = $Matches[2]
+      } else {
+        $exe = $raw
+        $extra = ""
+      }
+      if (Test-Path $exe) {
+        $argList = if ($extra) { "$extra /S" } else { "/S" }
+        Start-Process -FilePath $exe -ArgumentList $argList -Wait
+      }
     }
-    ''
-      7z e -y "${iddSetupExe}" lgidd.cat >/dev/null
-      cp lgidd.cat "$out"
-    '';
+  '';
 
   iddNupkg = mkChocoPackage {
     id = "looking-glass-idd";
@@ -75,26 +100,7 @@ let
 
       # Cleanly uninstall any existing Looking Glass IDD / legacy host before installing
       # so upgrades and version rollbacks/downgrades always succeed deterministically.
-      $uninstallKeys = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-      )
-      $existing = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like 'Looking Glass*' -and $_.UninstallString }
-      foreach ($entry in $existing) {
-        $raw = $entry.UninstallString.Trim()
-        if ($raw -match '^"([^"]+)"\s*(.*)$') {
-          $exe = $Matches[1]
-          $extra = $Matches[2]
-        } else {
-          $exe = $raw
-          $extra = ""
-        }
-        if (Test-Path $exe) {
-          $argList = if ($extra) { "$extra /S" } else { "/S" }
-          Start-Process -FilePath $exe -ArgumentList $argList -Wait
-        }
-      }
+      ${uninstallLookingGlassPs1}
 
       $proc = Start-Process -FilePath $installer -ArgumentList '/S', '/ivshmem' -Wait -PassThru
       # 0 = success, 12 = LGIDD_EXIT_RESTART_REQUIRED
@@ -104,26 +110,7 @@ let
     '';
     uninstallScript = ''
       $ErrorActionPreference = 'Stop'
-      $uninstallKeys = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-      )
-      $existing = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like 'Looking Glass*' -and $_.UninstallString }
-      foreach ($entry in $existing) {
-        $raw = $entry.UninstallString.Trim()
-        if ($raw -match '^"([^"]+)"\s*(.*)$') {
-          $exe = $Matches[1]
-          $extra = $Matches[2]
-        } else {
-          $exe = $raw
-          $extra = ""
-        }
-        if (Test-Path $exe) {
-          $argList = if ($extra) { "$extra /S" } else { "/S" }
-          Start-Process -FilePath $exe -ArgumentList $argList -Wait
-        }
-      }
+      ${uninstallLookingGlassPs1}
     '';
   };
 

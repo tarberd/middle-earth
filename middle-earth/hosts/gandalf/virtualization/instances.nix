@@ -53,6 +53,24 @@ let
       version = null;
     }
   ];
+  defaultVcpuPins = [
+    8
+    24
+    9
+    25
+    10
+    26
+    11
+    27
+    12
+    28
+    13
+    29
+    14
+    30
+    15
+    31
+  ];
 in
 mkFlakeModule { } {
   gollum = {
@@ -65,11 +83,17 @@ mkFlakeModule { } {
     };
     uuid = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
     mac = net.hosts.gollum.mac;
-    kvmfrDev = "/dev/kvmfr0";
+    kvmfr = {
+      device = "/dev/kvmfr0";
+      sizeMb = 128;
+    };
     spicePort = 5900;
     vfFunction = "0x1";
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
+    cpuThreadsPerCore = 2;
+    vcpuPins = defaultVcpuPins;
+    emulatorCpuset = "0,16";
     pool = "onehost";
     cloudInit = {
       hostname = "gollum";
@@ -90,11 +114,17 @@ mkFlakeModule { } {
     };
     uuid = "b2c81f24-4b38-4c7f-a0c7-cae44c33b063";
     mac = net.hosts.beruthiel.mac;
-    kvmfrDev = "/dev/kvmfr1";
+    kvmfr = {
+      device = "/dev/kvmfr1";
+      sizeMb = 128;
+    };
     spicePort = 5901;
     vfFunction = "0x2";
     memory = 16777216; # KiB (16 GiB)
     cpus = 16;
+    cpuThreadsPerCore = 2;
+    vcpuPins = defaultVcpuPins;
+    emulatorCpuset = "0,16";
     pool = "onehost";
     cloudInit = {
       hostname = "beruthiel";

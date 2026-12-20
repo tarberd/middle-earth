@@ -137,12 +137,20 @@ mkFlakeModule.withNixosModule { } (
       </pool>
     '';
 
+    kvmfrEntries = builtins.sort (a: b: a.device < b.device) (
+      map (cfg: cfg.kvmfr) (builtins.filter (cfg: cfg.kvmfr != null) (builtins.attrValues instances))
+    );
+    kvmfrStaticSizes = lib.concatMapStringsSep "," (entry: toString entry.sizeMb) kvmfrEntries;
+    kvmfrAclDevices = lib.concatMapStringsSep ",\n            " (
+      entry: ''"${entry.device}"''
+    ) kvmfrEntries;
+
     lookingGlassClients = lib.mapAttrsToList (
       name: cfg:
       pkgs.writeShellScriptBin "looking-glass-${name}" ''
-        exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f ${cfg.kvmfrDev} -p ${toString cfg.spicePort} "$@"
+        exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f ${cfg.kvmfr.device} -p ${toString cfg.spicePort} "$@"
       ''
-    ) (lib.filterAttrs (_: cfg: cfg.kvmfrDev != null) instances);
+    ) (lib.filterAttrs (_: cfg: cfg.kvmfr != null) instances);
 
   in
   {
@@ -154,7 +162,7 @@ mkFlakeModule.withNixosModule { } (
     boot.initrd.kernelModules = [ "kvmfr" ];
     boot.extraModprobeConfig = ''
       options kvm_amd nested=1
-      options kvmfr static_size_mb=128,128
+      options kvmfr static_size_mb=${kvmfrStaticSizes}
     '';
 
     middle-earth.roles.virtualization = [ "libvirtd" ];
@@ -245,9 +253,9 @@ mkFlakeModule.withNixosModule { } (
             "/dev/null", "/dev/full", "/dev/zero",
             "/dev/random", "/dev/urandom",
             "/dev/ptmx", "/dev/kvm", "/dev/kqemu",
-            "/dev/rtc","/dev/hpet", "/dev/vfio/vfio",
-            "/dev/kvmfr0",
-            "/dev/kvmfr1"
+            "/dev/rtc","/dev/hpet", "/dev/vfio/vfio"${
+              lib.optionalString (kvmfrEntries != [ ]) ",\n            ${kvmfrAclDevices}"
+            }
           ]
         '';
       };
