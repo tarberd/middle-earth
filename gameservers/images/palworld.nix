@@ -121,6 +121,8 @@ let
         fi
 
         echo "==> [4/6] Building and installing steamcmd from AUR..."
+        # Valve's steamcmd_linux.tar.gz is an unversioned rolling tarball whose hash can
+        # change before the AUR PKGBUILD updates, so checksum/PGP checks are skipped here.
         su - steam -c "
           rm -rf /tmp/steamcmd-aur
           git clone https://aur.archlinux.org/steamcmd.git /tmp/steamcmd-aur

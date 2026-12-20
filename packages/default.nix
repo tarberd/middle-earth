@@ -4,26 +4,29 @@
   flake,
   ...
 }:
-mkFlakeModule {
-  private = [
-    ./intel-arc-pro
-    ./lib
-    ./looking-glass
-    ./onehost
-    ./uup-converter
-    ./virtio-win
-    ./winget-cli
-  ];
-} {
-  x86_64-linux = {
-    gameservers-tf = flake.gameservers.terraformConfiguration;
-    default = flake.gameservers.terraformConfiguration;
-    intel-arc-pro-driver = self.intel-arc-pro;
-    looking-glass-b8 = self.looking-glass;
-    onehost = self.onehost;
-    onehost-manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
-    uup-converter = self.uup-converter;
-    virtio-win = self.virtio-win;
-    winget-cli = self.winget-cli;
-  };
-}
+mkFlakeModule
+  {
+    private = [
+      ./intel-arc-pro
+      ./lib
+      ./looking-glass
+      ./onehost
+      ./shifting
+      ./uup-converter
+      ./virtio-win
+      ./winget-cli
+    ];
+  }
+  {
+    x86_64-linux = {
+      gameservers-tf = flake.gameservers.terraformConfiguration;
+      intel-arc-pro-driver = self.intel-arc-pro;
+      looking-glass-b8 = self.looking-glass;
+      onehost = self.onehost;
+      onehost-manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
+      shifting = self.shifting;
+      uup-converter = self.uup-converter;
+      virtio-win = self.virtio-win;
+      winget-cli = self.winget-cli;
+    };
+  }

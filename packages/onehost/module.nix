@@ -50,29 +50,29 @@ let
         exit 0
       fi
       ${lib.optionalString (cfg.keepLast != null) ''
-      prune_old_backups() {
-        local INSTANCE_DIR="$1"
-        local KEEP="$2"
-        [ -d "$INSTANCE_DIR" ] || return 0
+        prune_old_backups() {
+          local INSTANCE_DIR="$1"
+          local KEEP="$2"
+          [ -d "$INSTANCE_DIR" ] || return 0
 
-        local BACKUPS=()
-        mapfile -t BACKUPS < <(
-          find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%T@ %h\n' \
-            | sort -rn \
-            | cut -d' ' -f2-
-        )
+          local BACKUPS=()
+          mapfile -t BACKUPS < <(
+            find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%T@ %h\n' \
+              | sort -rn \
+              | cut -d' ' -f2-
+          )
 
-        local TOTAL="''${#BACKUPS[@]}"
-        if [ "$TOTAL" -le "$KEEP" ]; then
-          return 0
-        fi
+          local TOTAL="''${#BACKUPS[@]}"
+          if [ "$TOTAL" -le "$KEEP" ]; then
+            return 0
+          fi
 
-        local IDX
-        for ((IDX = KEEP; IDX < TOTAL; IDX++)); do
-          echo "--> Pruning old backup: ''${BACKUPS[$IDX]}"
-          rm -rf -- "''${BACKUPS[$IDX]}"
-        done
-      }
+          local IDX
+          for ((IDX = KEEP; IDX < TOTAL; IDX++)); do
+            echo "--> Pruning old backup: ''${BACKUPS[$IDX]}"
+            rm -rf -- "''${BACKUPS[$IDX]}"
+          done
+        }
       ''}
 
       STATUS=0

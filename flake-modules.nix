@@ -11,6 +11,7 @@ mkFlakeModule {
   ];
   public = [
     ./apps
+    ./checks
     ./packages
     ./devShells
     ./nixosConfigurations

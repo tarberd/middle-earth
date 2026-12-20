@@ -8,6 +8,7 @@
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
+  lib = pkgs.lib;
 
   tofuWithPlugins = pkgs.opentofu.withPlugins (p: [
     p.lxc_incus
@@ -27,10 +28,13 @@ let
       runtimeInputs = [ tofuWithPlugins ];
       text = ''
         STATE_DIR="''${TOFU_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/middle-earth/gameservers}"
-        mkdir -p "$STATE_DIR" ${builtins.concatStringsSep " " saveDirs}
+        mkdir -p "$STATE_DIR"
+        ${lib.optionalString (op == "apply") ''
+          mkdir -p ${lib.escapeShellArgs saveDirs}
+        ''}
         ln -sf "${terraformConfiguration}" "$STATE_DIR/config.tf.json"
         cd "$STATE_DIR"
-        tofu init -upgrade
+        tofu init
         tofu ${op} "$@"
       '';
     };
@@ -45,8 +49,8 @@ mkFlakeModule
   }
   {
     inherit terraformConfiguration;
-    plan = makeRunner "plan" "plan";
-    apply = makeRunner "apply" "apply";
-    destroy = makeRunner "destroy" "destroy";
+    plan = makeRunner "gameservers-plan" "plan";
+    apply = makeRunner "gameservers-apply" "apply";
+    destroy = makeRunner "gameservers-destroy" "destroy";
     buildPalworldImage = self.images.palworld.buildApp;
   }

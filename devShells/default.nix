@@ -14,7 +14,9 @@ mkFlakeModule { } {
         pkgs.rustc
         pkgs.cargo
         pkgs.clippy
+        pkgs.rustfmt
         pkgs.gcc
+        pkgs.git
         pkgs.qemu-utils
         pkgs.libvirt
       ];

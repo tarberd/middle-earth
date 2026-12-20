@@ -7,6 +7,7 @@
 }:
 let
   pkgs = nixpkgs.legacyPackages.x86_64-linux;
+  lib = pkgs.lib;
   net = flake.middle-earth.network;
   onehostApps = flake.middle-earth.hosts.gandalf.virtualization.onehost.apps;
 
@@ -58,12 +59,16 @@ let
         pkgs.age
         pkgs.coreutils
         pkgs.gnugrep
-        pkgs.libvirt
         pkgs.nix
         pkgs.openssh
-        pkgs.qemu_kvm
         pkgs.systemd
         pkgs.util-linux
+      ]
+      ++ lib.optionals (mode == "libvirt-qcow2") [
+        pkgs.libvirt
+        pkgs.qemu_kvm
+      ]
+      ++ lib.optionals (mode == "raw-zst") [
         pkgs.zstd
       ];
       text = ''
@@ -182,6 +187,9 @@ let
         if [ -n "$RAW_OUTPUT" ]; then
           mkdir -p "$(dirname "$RAW_OUTPUT")"
           mv "$WORKDIR/disk1.raw" "$RAW_OUTPUT"
+          if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
+            chown "$SUDO_UID:$SUDO_GID" "$RAW_OUTPUT"
+          fi
           echo "==> Wrote ready-to-flash raw image to $RAW_OUTPUT"
           exit 0
         fi
@@ -200,13 +208,16 @@ let
                 fi
                 mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
                 echo "==> Starting ${libvirtDomain}..."
-                if systemctl list-unit-files "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
+                if systemctl cat "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
                   systemctl restart "${libvirtDomain}-vm.service"
                 else
                   virsh -c qemu:///system start "${libvirtDomain}"
                 fi
               else
                 mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+                if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
+                  chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
+                fi
               fi
               echo "==> Provisioned ${flakeAttr} at $OUTPUT_PATH"
             ''
@@ -215,6 +226,9 @@ let
               echo "==> Compressing raw image with zstd..."
               zstd -T0 -6 "$WORKDIR/disk1.raw" -o "''${OUTPUT_PATH}.tmp"
               mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+              if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
+                chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
+              fi
               echo "==> Wrote ready-to-flash image to $OUTPUT_PATH"
               echo "    Flash in rescue mode: zstdcat $OUTPUT_PATH | ssh root@<rescue-ip> 'dd of=/dev/sda bs=4M status=progress conv=fsync'"
             ''
@@ -241,80 +255,90 @@ let
     libvirtDomain = null;
     defaultOutput = "./sauron.raw.zst";
   };
+  mkApp =
+    {
+      program,
+      description,
+    }:
+    {
+      type = "app";
+      inherit program;
+      meta.description = description;
+    };
 in
 mkFlakeModule { } {
   x86_64-linux = {
-    artifacts = {
-      type = "app";
+    artifacts = mkApp {
       program = "${nixos-artifacts-agenix.packages.x86_64-linux.default}/bin/artifacts";
+      description = "Manage agenix-encrypted host and service artifacts";
     };
-    deploy-sauron = {
-      type = "app";
+    deploy-sauron = mkApp {
       program = "${deploySauron}/bin/deploy-sauron";
+      description = "Deploy NixOS configuration to sauron";
     };
-    deploy-shire = {
-      type = "app";
+    deploy-shire = mkApp {
       program = "${deployShire}/bin/deploy-shire";
+      description = "Deploy NixOS configuration to shire";
     };
-    provision-shire = {
-      type = "app";
+    provision-shire = mkApp {
       program = "${provisionShire}/bin/provision-shire";
+      description = "Build and provision shire disko QCOW2 image with host SSH key";
     };
-    provision-sauron = {
-      type = "app";
+    provision-sauron = mkApp {
       program = "${provisionSauron}/bin/provision-sauron";
+      description = "Build and compress sauron disko raw image with host SSH key";
     };
-    plan = {
-      type = "app";
-      program = "${flake.gameservers.plan}/bin/plan";
+    gameservers-plan = mkApp {
+      program = "${flake.gameservers.plan}/bin/gameservers-plan";
+      description = "Preview OpenTofu changes for Incus game server instances";
     };
-    apply = {
-      type = "app";
-      program = "${flake.gameservers.apply}/bin/apply";
+    gameservers-apply = mkApp {
+      program = "${flake.gameservers.apply}/bin/gameservers-apply";
+      description = "Apply OpenTofu configuration for Incus game server instances";
     };
-    destroy = {
-      type = "app";
-      program = "${flake.gameservers.destroy}/bin/destroy";
+    gameservers-destroy = mkApp {
+      program = "${flake.gameservers.destroy}/bin/gameservers-destroy";
+      description = "Destroy OpenTofu-managed Incus game server instances";
     };
-    build-palworld-image = {
-      type = "app";
+    build-palworld-image = mkApp {
       program = "${flake.gameservers.buildPalworldImage}/bin/build-palworld-image";
+      description = "Build, publish, and archive the Palworld Incus container image";
     };
-    onehost = {
-      type = "app";
+    shift = mkApp {
+      program = "${flake.packages.x86_64-linux.shifting}/bin/shift";
+      description = "Run the shifting agentic loop orchestrator";
+    };
+    onehost = mkApp {
       program = "${flake.packages.x86_64-linux.onehost}/bin/onehost";
+      description = "Run the onehost Windows KVM lifecycle CLI";
     };
-    onehost-plan = {
-      type = "app";
+    onehost-plan = mkApp {
       program = "${onehostApps.plan}/bin/onehost-plan";
+      description = "Plan onehost Windows VM reconciliation on gandalf";
     };
-    onehost-apply = {
-      type = "app";
+    onehost-apply = mkApp {
       program = "${onehostApps.apply}/bin/onehost-apply";
+      description = "Apply onehost Windows VM reconciliation on gandalf";
     };
-    onehost-destroy = {
-      type = "app";
+    onehost-destroy = mkApp {
       program = "${onehostApps.destroy}/bin/onehost-destroy";
+      description = "Destroy onehost-managed Windows VMs on gandalf";
     };
-    onehost-backup = {
-      type = "app";
+    onehost-backup = mkApp {
       program = "${onehostApps.backup}/bin/onehost-backup";
+      description = "Run thin backups for onehost-managed Windows VMs";
     };
-    onehost-restore = {
-      type = "app";
+    onehost-restore = mkApp {
       program = "${onehostApps.restore}/bin/onehost-restore";
+      description = "Restore a onehost-managed Windows VM from backup";
     };
-    onehost-status = {
-      type = "app";
+    onehost-status = mkApp {
       program = "${onehostApps.status}/bin/onehost-status";
+      description = "Show status of onehost-managed Windows VMs";
     };
-    onehost-build-image = {
-      type = "app";
+    onehost-build-image = mkApp {
       program = "${onehostApps.buildImage}/bin/onehost-build-image";
-    };
-    default = {
-      type = "app";
-      program = "${flake.gameservers.apply}/bin/apply";
+      description = "Build a onehost Windows base image";
     };
   };
 }

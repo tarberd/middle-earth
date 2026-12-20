@@ -19,6 +19,8 @@
     nixos-artifacts-agenix = {
       url = "github:mrVanDalo/nixos-artifacts-agenix";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixos-artifacts.follows = "nixos-artifacts";
+      inputs.agenix.inputs.home-manager.follows = "home-manager";
     };
     home-manager = {
       url = "github:nix-community/home-manager";
