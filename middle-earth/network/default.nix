@@ -52,15 +52,17 @@ let
       gateway6 = "2a0f:9400:738f:2::1";
       mtu = 1420;
     };
+    # Road-warrior VPN subnet terminated directly on shire (E2E encrypted through sauron;
+    # kept inside shire's private RFC1918/ULA space so sauron never routes private clients).
     wgClients = {
       bridge = null;
-      cidr4 = "10.100.3.0/24";
+      cidr4 = "10.101.30.0/24";
       prefixLen4 = 24;
-      gateway4 = "10.100.3.1";
-      cidr6 = "2a0f:9400:738f:3::/64";
+      gateway4 = "10.101.30.1";
+      cidr6 = "fdef:3e6f:5416:30::/64";
       prefixLen6 = 64;
-      gateway6 = "2a0f:9400:738f:3::1";
-      mtu = 1420;
+      gateway6 = "fdef:3e6f:5416:30::1";
+      mtu = 1340;
     };
     lan = {
       bridge = "br-lan";
@@ -88,7 +90,7 @@ let
       ipv6 = "fdef:3e6f:5416:10::1";
       mac = null;
       fqdn = domains.shire;
-      aliases = [ ];
+      aliases = [ "vpn.${domains.shire}" ];
       dhcpStatic = false;
     };
     gandalf = {
@@ -133,7 +135,7 @@ let
       ipv6 = "2a0f:9400:738f:2::100";
       mac = null;
       fqdn = "palworld-arnh.${domains.shire}";
-      aliases = [ "palworld.${domains.root}" ];
+      aliases = [ "palworld-arnh.${domains.root}" ];
       dhcpStatic = false;
     };
     factorio-trutas = {
@@ -142,7 +144,7 @@ let
       ipv6 = "2a0f:9400:738f:2::101";
       mac = null;
       fqdn = "factorio-trutas.${domains.shire}";
-      aliases = [ "factorio.${domains.root}" ];
+      aliases = [ "factorio-trutas.${domains.root}" ];
       dhcpStatic = false;
     };
   };

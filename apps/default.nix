@@ -288,6 +288,18 @@ mkFlakeModule { } {
       program = "${provisionSauron}/bin/provision-sauron";
       description = "Build and compress sauron disko raw image with host SSH key";
     };
+    dns-plan = mkApp {
+      program = "${flake.dns.plan}/bin/dns-plan";
+      description = "Preview OpenTofu Cloudflare DNS changes for tarberd.me";
+    };
+    dns-apply = mkApp {
+      program = "${flake.dns.apply}/bin/dns-apply";
+      description = "Apply OpenTofu Cloudflare DNS records for tarberd.me";
+    };
+    dns-destroy = mkApp {
+      program = "${flake.dns.destroy}/bin/dns-destroy";
+      description = "Destroy OpenTofu-managed Cloudflare DNS records for tarberd.me";
+    };
     gameservers-plan = mkApp {
       program = "${flake.gameservers.plan}/bin/gameservers-plan";
       description = "Preview OpenTofu changes for Incus game server instances";

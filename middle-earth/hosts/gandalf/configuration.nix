@@ -77,6 +77,18 @@ mkFlakeModule.withNixosModule { } (
 
     artifacts.config.agenix.publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDWEK3UDyNqU4vK8d/C8HQzclf7AGkjEW533k5RpV9cJ root@gandalf";
 
+    artifacts.store.cloudflare-dns = {
+      prompts.api_token.description = "Cloudflare API Token (Zone:Read + DNS:Edit for tarberd.me)";
+      generator = pkgs.writeShellScript "gen-cloudflare-dns-token" ''
+        tr -d '[:space:]' < "$prompts/api_token" > "$out/api_token"
+      '';
+      files.api_token = {
+        owner = "tarberd";
+        group = "users";
+        mode = "0400";
+      };
+    };
+
     programs.steam.enable = true;
 
     environment.systemPackages = with pkgs; [

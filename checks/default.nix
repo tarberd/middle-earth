@@ -30,6 +30,17 @@ mkFlakeModule { } {
         '';
     onehost = flake.packages.x86_64-linux.onehost;
     shifting = flake.packages.x86_64-linux.shifting;
+    dns-tf =
+      pkgs.runCommand "check-dns-tf"
+        {
+          nativeBuildInputs = [ flake.dns.tofuWithPlugins ];
+        }
+        ''
+          cp "${flake.packages.x86_64-linux.dns-tf}" config.tf.json
+          HOME="$TMPDIR" tofu init -backend=false
+          HOME="$TMPDIR" tofu validate
+          touch "$out"
+        '';
     gameservers-tf = flake.packages.x86_64-linux.gameservers-tf;
   };
 }

@@ -19,6 +19,7 @@ mkFlakeModule
   }
   {
     x86_64-linux = {
+      dns-tf = flake.dns.terraformConfiguration;
       gameservers-tf = flake.gameservers.terraformConfiguration;
       intel-arc-pro-driver = self.intel-arc-pro;
       looking-glass-b8 = self.looking-glass;

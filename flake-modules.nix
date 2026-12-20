@@ -5,6 +5,7 @@
 mkFlakeModule {
   private = [
     ./middle-earth
+    ./dns
     ./gameservers
     ./firewalld
     ./dotman2nix
