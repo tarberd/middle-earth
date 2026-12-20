@@ -4,7 +4,7 @@
   ...
 }:
 mkFlakeModule.withNixosModule { } (
-  flake.realm.lib.mkBtrfsDisko {
+  flake.realm.profiles.btrfs-disko {
     device = "/dev/sda";
     imageSize = "3G";
   }

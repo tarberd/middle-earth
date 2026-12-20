@@ -7,7 +7,6 @@ mkFlakeModule {
     ./dns
     ./gameservers
     ./hosts
-    ./lib
     ./network
     ./profiles
     ./users

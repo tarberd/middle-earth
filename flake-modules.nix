@@ -4,7 +4,7 @@
 }:
 mkFlakeModule {
   private = [
-    ./lib
+    ./dotfiles
     ./realm
   ];
   public = [

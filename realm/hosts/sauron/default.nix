@@ -117,7 +117,7 @@ mkFlakeModule.withNixosModule { private = [ ./disko-config.nix ]; } (
 
     artifacts.config.agenix.publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILiN7Z1VJC3Um+mtU3k61bdKyJKZYCi7HPkmivD4DZa3";
 
-    artifacts.store.wireguard = flake.realm.lib.mkWireguardKeyArtifact {
+    artifacts.store.wireguard = net.mkWireguardKeyArtifact {
       inherit pkgs;
       hostLabel = "Sauron";
     };

@@ -7,8 +7,10 @@
 mkFlakeModule
   {
     private = [
+      ./dotman
       ./intel-arc-pro
       ./looking-glass
+      ./mkChocoPackage.nix
       ./onehost
       ./shifting
       ./uup-converter
@@ -19,6 +21,7 @@ mkFlakeModule
   {
     x86_64-linux = {
       dns-tf = flake.realm.dns.terraformConfiguration;
+      dotman = self.dotman;
       gameservers-tf = flake.realm.gameservers.terraformConfiguration;
       intel-arc-pro-driver = self.intel-arc-pro;
       looking-glass-b8 = self.looking-glass;

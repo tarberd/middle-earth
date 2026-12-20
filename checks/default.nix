@@ -28,6 +28,7 @@ mkFlakeModule { } {
           find "${nixSources}" -name '*.nix' -exec nixfmt --check {} +
           touch "$out"
         '';
+    dotman = flake.packages.x86_64-linux.dotman;
     onehost = flake.packages.x86_64-linux.onehost;
     shifting = flake.packages.x86_64-linux.shifting;
     dns-tf =

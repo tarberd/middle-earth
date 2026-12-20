@@ -1,13 +1,13 @@
 {
   mkFlakeModule,
-  flake,
+  super,
   nixpkgs,
   ...
 }:
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
-  mkChocoPackage = flake.lib.mkChocoPackage;
+  mkChocoPackage = super.mkChocoPackage;
 
   id = "winget-cli";
   version = "1.30.320";

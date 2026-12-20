@@ -40,7 +40,7 @@ mkFlakeModule.withNixosModule { } (
     artifacts.default.backend = "agenix";
     artifacts.config.agenix = {
       flakeStoreDir = ../../secrets;
-      publicUserKeys = [ flake.realm.lib.adminSshKey ];
+      publicUserKeys = [ flake.realm.users.keys.admin ];
     };
 
     programs.zsh.enable = true;

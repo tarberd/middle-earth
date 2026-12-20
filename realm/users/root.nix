@@ -14,7 +14,6 @@ mkFlakeModule.withNixosModule { } (
   }:
   let
     username = "root";
-    dotmanProfilePath = ../../dotfiles/sushi;
   in
   {
     imports = [
@@ -23,13 +22,13 @@ mkFlakeModule.withNixosModule { } (
     ];
 
     config = {
-      artifacts.store.user-root = flake.realm.lib.mkPasswordArtifact {
+      artifacts.store.user-root = super.mkPasswordArtifact {
         inherit pkgs username;
       };
 
       users.users.${username} = {
         shell = pkgs.zsh;
-        openssh.authorizedKeys.keys = [ flake.realm.lib.adminSshKey ];
+        openssh.authorizedKeys.keys = [ super.keys.admin ];
         hashedPasswordFile = config.artifacts.store.user-root.files.hashed_password.path;
       };
 
@@ -45,9 +44,7 @@ mkFlakeModule.withNixosModule { } (
           code2prompt
         ];
 
-        file = lib.mkIf (!config.middle-earth.users.unlinkedConfigs) (
-          flake.lib.dotman2nix.parseDotmanProfile dotmanProfilePath
-        );
+        file = lib.mkIf (!config.middle-earth.users.unlinkedConfigs) flake.dotfiles.sushi;
       };
     };
   }

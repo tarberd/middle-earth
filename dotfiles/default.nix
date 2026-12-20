@@ -5,8 +5,7 @@
 }:
 let
   inherit (nixpkgs) lib;
-in
-mkFlakeModule { } {
+
   parseDotmanProfile =
     profilePath:
     let
@@ -55,4 +54,8 @@ mkFlakeModule { } {
           { };
     in
     builtins.foldl' (acc: dir: acc // (processDir dir)) { } dirs;
+in
+mkFlakeModule { } {
+  inherit parseDotmanProfile;
+  sushi = parseDotmanProfile ./sushi;
 }

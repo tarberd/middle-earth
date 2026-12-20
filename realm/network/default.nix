@@ -200,6 +200,28 @@ let
     wan0 = "cc:28:aa:54:4b:fd";
     lan0 = "cc:28:aa:54:4b:fc";
   };
+
+  mkWireguardKeyArtifact =
+    {
+      pkgs,
+      hostLabel,
+    }:
+    {
+      prompts.private_key.description = "Enter WireGuard private key for ${hostLabel} (or press Enter to generate new)";
+      generator = pkgs.writeShellScript "gen-wg-key" ''
+        KEY="$(tr -d '[:space:]' < "$prompts/private_key")"
+        if [ -n "$KEY" ]; then
+          echo "$KEY" > "$out/private_key"
+        else
+          ${pkgs.wireguard-tools}/bin/wg genkey > "$out/private_key"
+        fi
+      '';
+      files.private_key = {
+        owner = "root";
+        group = "systemd-network";
+        mode = "0440";
+      };
+    };
 in
 mkFlakeModule { } {
   inherit
@@ -214,5 +236,6 @@ mkFlakeModule { } {
     portForwards
     shireNics
     gandalfNics
+    mkWireguardKeyArtifact
     ;
 }

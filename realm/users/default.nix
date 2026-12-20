@@ -5,8 +5,12 @@
 mkFlakeModule.withNixosModule
   {
     public = [
+      ./keys.nix
       ./root.nix
       ./tarberd.nix
+    ];
+    private = [
+      ./mkPasswordArtifact.nix
     ];
   }
   (
