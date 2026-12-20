@@ -12,6 +12,10 @@ mkFlakeModule.withNixosModule { } (
     gandalf = net.hosts.gandalf;
   in
   {
+    imports = [
+      flake.middle-earth.profiles.firewalld
+    ];
+
     boot.kernel.sysctl = {
       # gandalf is a single-homed host + transparent L2 bridge switch; shire handles all L3 routing
       "net.ipv4.conf.all.forwarding" = 0;
@@ -38,12 +42,6 @@ mkFlakeModule.withNixosModule { } (
           "interface-name:vnet*"
           "interface-name:veth*"
         ];
-      };
-
-      firewall.enable = false;
-      nftables = {
-        enable = true;
-        flushRuleset = false;
       };
     };
 
@@ -168,8 +166,6 @@ mkFlakeModule.withNixosModule { } (
     };
 
     services.firewalld = {
-      enable = true;
-
       settings = {
         # Default drop protects gandalf if emergency wlan0 is toggled onto the untrusted house Wi-Fi
         DefaultZone = "drop";

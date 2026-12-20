@@ -26,11 +26,9 @@ mkFlakeModule.withNixosModule { } (
     imports = [
       (modulesPath + "/installer/scan/not-detected.nix")
       (modulesPath + "/profiles/qemu-guest.nix")
-      flake.firewalld.firewalld-policies
+      flake.middle-earth.profiles.firewalld
       super.disko-config
     ];
-
-    system.stateVersion = "26.05";
 
     boot.kernelParams = [
       "net.ifnames=0"
@@ -50,9 +48,6 @@ mkFlakeModule.withNixosModule { } (
       hostName = "sauron";
       useDHCP = false;
       nameservers = net.sauronWan.nameservers;
-      firewall.enable = false;
-      nftables.enable = true;
-      nftables.flushRuleset = false;
     };
 
     systemd.network = {
@@ -120,44 +115,14 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.openssh = {
-      enable = true;
-      settings = {
-        PasswordAuthentication = false;
-        KbdInteractiveAuthentication = false;
-        PermitRootLogin = "prohibit-password";
-      };
-    };
+    artifacts.config.agenix.publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILiN7Z1VJC3Um+mtU3k61bdKyJKZYCi7HPkmivD4DZa3";
 
-    artifacts.default.backend = "agenix";
-    artifacts.config.agenix = {
-      flakeStoreDir = ../../../secrets;
-      publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILiN7Z1VJC3Um+mtU3k61bdKyJKZYCi7HPkmivD4DZa3";
-      publicUserKeys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB6a46GEO27tNA42ehDQkZClA4oNWypBDiOyc86OkNWO bernardo.mferrari@gmail.com"
-      ];
-    };
-
-    artifacts.store.wireguard = {
-      prompts.private_key.description = "Enter WireGuard private key for Sauron (or press Enter to generate new)";
-      generator = pkgs.writeShellScript "gen-wg-key" ''
-        KEY="$(tr -d '[:space:]' < "$prompts/private_key")"
-        if [ -n "$KEY" ]; then
-          echo "$KEY" > "$out/private_key"
-        else
-          ${pkgs.wireguard-tools}/bin/wg genkey > "$out/private_key"
-        fi
-      '';
-      files.private_key = {
-        owner = "root";
-        group = "systemd-network";
-        mode = "0440";
-      };
+    artifacts.store.wireguard = flake.middle-earth.lib.mkWireguardKeyArtifact {
+      inherit pkgs;
+      hostLabel = "Sauron";
     };
 
     services.firewalld = {
-      enable = true;
-
       zones = {
         public = {
           interfaces = [ "eth0" ];
@@ -202,23 +167,6 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    nix.settings.experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
-
-    middle-earth.roles = {
-      admin = [ "wheel" ];
-    };
-    security.sudo.wheelNeedsPassword = false;
-
-    users.users.root = {
-      openssh.authorizedKeys.keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB6a46GEO27tNA42ehDQkZClA4oNWypBDiOyc86OkNWO bernardo.mferrari@gmail.com"
-      ];
-    };
-
-    programs.zsh.enable = true;
     environment.systemPackages = map lib.lowPrio [
       pkgs.neovim
       pkgs.curl

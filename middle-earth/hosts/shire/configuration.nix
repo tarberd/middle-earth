@@ -35,11 +35,9 @@ mkFlakeModule.withNixosModule { } (
     imports = [
       (modulesPath + "/installer/scan/not-detected.nix")
       (modulesPath + "/profiles/qemu-guest.nix")
-      flake.firewalld.firewalld-policies
+      flake.middle-earth.profiles.firewalld
       super.disko-config
     ];
-
-    system.stateVersion = "26.05";
 
     time.timeZone = "Europe/Amsterdam";
 
@@ -63,9 +61,6 @@ mkFlakeModule.withNixosModule { } (
         "127.0.0.1"
         "::1"
       ];
-      firewall.enable = false;
-      nftables.enable = true;
-      nftables.flushRuleset = false;
     };
 
     services.resolved.enable = false;
@@ -266,8 +261,6 @@ mkFlakeModule.withNixosModule { } (
     };
 
     services.firewalld = {
-      enable = true;
-
       settings = {
         DefaultZone = "wan";
       };
@@ -342,58 +335,13 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.openssh = {
-      enable = true;
-      settings = {
-        PasswordAuthentication = false;
-        KbdInteractiveAuthentication = false;
-        PermitRootLogin = "prohibit-password";
-      };
+    artifacts.config.agenix.publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHybsT8HqKFaU//G9KKEi3Ib0HDIWolscTmy2mJBHZeA";
+
+    artifacts.store.wireguard = flake.middle-earth.lib.mkWireguardKeyArtifact {
+      inherit pkgs;
+      hostLabel = "Shire";
     };
 
-    artifacts.default.backend = "agenix";
-    artifacts.config.agenix = {
-      flakeStoreDir = ../../../secrets;
-      publicHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHybsT8HqKFaU//G9KKEi3Ib0HDIWolscTmy2mJBHZeA";
-      publicUserKeys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB6a46GEO27tNA42ehDQkZClA4oNWypBDiOyc86OkNWO bernardo.mferrari@gmail.com"
-      ];
-    };
-
-    artifacts.store.wireguard = {
-      prompts.private_key.description = "Enter WireGuard private key for Shire (or press Enter to generate new)";
-      generator = pkgs.writeShellScript "gen-wg-key" ''
-        KEY="$(tr -d '[:space:]' < "$prompts/private_key")"
-        if [ -n "$KEY" ]; then
-          echo "$KEY" > "$out/private_key"
-        else
-          ${pkgs.wireguard-tools}/bin/wg genkey > "$out/private_key"
-        fi
-      '';
-      files.private_key = {
-        owner = "root";
-        group = "systemd-network";
-        mode = "0440";
-      };
-    };
-
-    nix.settings.experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
-
-    middle-earth.roles = {
-      admin = [ "wheel" ];
-    };
-    security.sudo.wheelNeedsPassword = false;
-
-    users.users.root = {
-      openssh.authorizedKeys.keys = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB6a46GEO27tNA42ehDQkZClA4oNWypBDiOyc86OkNWO bernardo.mferrari@gmail.com"
-      ];
-    };
-
-    programs.zsh.enable = true;
     environment.systemPackages = map lib.lowPrio [
       pkgs.neovim
       pkgs.curl

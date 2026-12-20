@@ -21,11 +21,7 @@ mkFlakeModule { } (
           home-manager.useGlobalPkgs = true;
           home-manager.useUserPackages = true;
         }
-        {
-          specialisation.unlinked.configuration = {
-            middle-earth.users.unlinkedConfigs = lib.mkForce true;
-          };
-        }
+        flake.middle-earth.profiles.base
         flake.middle-earth.users.root
         flake.middle-earth.users.tarberd
         host.configuration
