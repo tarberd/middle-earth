@@ -1,13 +1,13 @@
 {
   mkFlakeModule,
+  flake,
   nixpkgs,
-  super,
   ...
 }:
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
-  mkChocoPackage = super.lib.mkChocoPackage;
+  mkChocoPackage = flake.lib.mkChocoPackage;
 
   id = "intel-arc-pro-driver";
   version = "32.0.101.9261";

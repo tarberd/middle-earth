@@ -1,7 +1,7 @@
 {
   mkFlakeModule,
+  flake,
   nixpkgs,
-  super,
   ...
 }:
 let
@@ -24,7 +24,7 @@ let
     sha256 = "03xmvlada254hpxvn6kid1wqzqddhc7hw7gimpbkqaivhwyjrpb5";
   };
 
-  mkChocoPackage = super.lib.mkChocoPackage;
+  mkChocoPackage = flake.lib.mkChocoPackage;
 
   iddSetupExe =
     pkgs.runCommand "looking-glass-idd-setup-${upstreamVersion}.exe"

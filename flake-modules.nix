@@ -4,18 +4,16 @@
 }:
 mkFlakeModule {
   private = [
-    ./middle-earth
-    ./dns
-    ./gameservers
-    ./firewalld
-    ./dotman2nix
+    ./lib
+    ./realm
   ];
   public = [
     ./apps
     ./checks
-    ./packages
     ./devShells
+    ./formatter
     ./nixosConfigurations
-    ./formatter.nix
+    ./nixosModules
+    ./packages
   ];
 } { }

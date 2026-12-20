@@ -33,7 +33,7 @@ mkFlakeModule { } {
     dns-tf =
       pkgs.runCommand "check-dns-tf"
         {
-          nativeBuildInputs = [ flake.dns.tofuWithPlugins ];
+          nativeBuildInputs = [ flake.realm.dns.tofuWithPlugins ];
         }
         ''
           cp "${flake.packages.x86_64-linux.dns-tf}" config.tf.json

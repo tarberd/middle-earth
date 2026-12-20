@@ -11,7 +11,7 @@ let
 in
 mkFlakeModule { } (
   builtins.mapAttrs (
-    hostName: host:
+    _hostName: host:
     lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
@@ -21,11 +21,11 @@ mkFlakeModule { } (
           home-manager.useGlobalPkgs = true;
           home-manager.useUserPackages = true;
         }
-        flake.middle-earth.profiles.base
-        flake.middle-earth.users.root
-        flake.middle-earth.users.tarberd
-        host.configuration
+        flake.realm.profiles.base
+        flake.realm.users.root
+        flake.realm.users.tarberd
+        host
       ];
     }
-  ) flake.middle-earth.hosts
+  ) flake.realm.hosts
 )

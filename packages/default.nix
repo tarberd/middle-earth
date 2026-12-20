@@ -8,7 +8,6 @@ mkFlakeModule
   {
     private = [
       ./intel-arc-pro
-      ./lib
       ./looking-glass
       ./onehost
       ./shifting
@@ -19,12 +18,12 @@ mkFlakeModule
   }
   {
     x86_64-linux = {
-      dns-tf = flake.dns.terraformConfiguration;
-      gameservers-tf = flake.gameservers.terraformConfiguration;
+      dns-tf = flake.realm.dns.terraformConfiguration;
+      gameservers-tf = flake.realm.gameservers.terraformConfiguration;
       intel-arc-pro-driver = self.intel-arc-pro;
       looking-glass-b8 = self.looking-glass;
       onehost = self.onehost;
-      onehost-manifest = flake.middle-earth.hosts.gandalf.virtualization.onehost.manifest;
+      onehost-manifest = flake.realm.hosts.gandalf.virtualization.onehost.manifest;
       shifting = self.shifting;
       uup-converter = self.uup-converter;
       virtio-win = self.virtio-win;

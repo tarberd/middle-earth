@@ -47,7 +47,6 @@ let
           ]
         }
     '';
-    passthru.nixosModule = import ./module.nix { defaultPackage = onehostPkg; };
   };
 in
 mkFlakeModule { } onehostPkg

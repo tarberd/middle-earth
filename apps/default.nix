@@ -8,8 +8,8 @@
 let
   pkgs = nixpkgs.legacyPackages.x86_64-linux;
   lib = pkgs.lib;
-  net = flake.middle-earth.network;
-  onehostApps = flake.middle-earth.hosts.gandalf.virtualization.onehost.apps;
+  net = flake.realm.network;
+  onehostApps = flake.realm.hosts.gandalf.virtualization.onehost.apps;
 
   mkDeployApp =
     {
@@ -289,31 +289,31 @@ mkFlakeModule { } {
       description = "Build and compress sauron disko raw image with host SSH key";
     };
     dns-plan = mkApp {
-      program = "${flake.dns.plan}/bin/dns-plan";
+      program = "${flake.realm.dns.plan}/bin/dns-plan";
       description = "Preview OpenTofu Cloudflare DNS changes for tarberd.me";
     };
     dns-apply = mkApp {
-      program = "${flake.dns.apply}/bin/dns-apply";
+      program = "${flake.realm.dns.apply}/bin/dns-apply";
       description = "Apply OpenTofu Cloudflare DNS records for tarberd.me";
     };
     dns-destroy = mkApp {
-      program = "${flake.dns.destroy}/bin/dns-destroy";
+      program = "${flake.realm.dns.destroy}/bin/dns-destroy";
       description = "Destroy OpenTofu-managed Cloudflare DNS records for tarberd.me";
     };
     gameservers-plan = mkApp {
-      program = "${flake.gameservers.plan}/bin/gameservers-plan";
+      program = "${flake.realm.gameservers.plan}/bin/gameservers-plan";
       description = "Preview OpenTofu changes for Incus game server instances";
     };
     gameservers-apply = mkApp {
-      program = "${flake.gameservers.apply}/bin/gameservers-apply";
+      program = "${flake.realm.gameservers.apply}/bin/gameservers-apply";
       description = "Apply OpenTofu configuration for Incus game server instances";
     };
     gameservers-destroy = mkApp {
-      program = "${flake.gameservers.destroy}/bin/gameservers-destroy";
+      program = "${flake.realm.gameservers.destroy}/bin/gameservers-destroy";
       description = "Destroy OpenTofu-managed Incus game server instances";
     };
     build-palworld-image = mkApp {
-      program = "${flake.gameservers.buildPalworldImage}/bin/build-palworld-image";
+      program = "${flake.realm.gameservers.buildPalworldImage}/bin/build-palworld-image";
       description = "Build, publish, and archive the Palworld Incus container image";
     };
     shift = mkApp {
