@@ -409,6 +409,19 @@ impl Hypervisor for FakeHypervisor {
                 stderr: "error: Guest agent is not responding: QEMU guest agent is not configured"
                     .to_string(),
             })
+        } else if let Some(existing_spec) = disk_specifications
+            .iter()
+            .find(|spec| spec.snapshot_file_path.exists())
+        {
+            Err(HypervisorError::CommandExecutionFailed {
+                command: format!("virsh snapshot-create-as {domain_name} {snapshot_name}"),
+                exit_code: Some(1),
+                stderr: format!(
+                    "error: unsupported configuration: external snapshot file for disk {} already exists and is not a block device: {}",
+                    existing_spec.target_device,
+                    existing_spec.snapshot_file_path.display()
+                ),
+            })
         } else {
             let domain_entry = locked_state
                 .domains

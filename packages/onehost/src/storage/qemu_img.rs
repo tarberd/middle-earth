@@ -228,7 +228,7 @@ impl QemuImgStorage {
                     details: "Image path contains invalid UTF-8".to_string(),
                 })?;
 
-        let raw_json = self.execute_command(&["info", "--output=json", rendered_image_path])?;
+        let raw_json = self.execute_command(&["info", "-U", "--output=json", rendered_image_path])?;
         parse_qemu_img_info_json(&raw_json)
     }
 

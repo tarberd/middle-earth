@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::backup::BackupError;
@@ -57,9 +58,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                 target_backup_directory,
                 options,
             ),
-            DomainState::Shutoff => {
-                self.perform_offline_backup(&disk_devices, target_backup_directory, options)
-            }
+            DomainState::Shutoff => self.perform_offline_backup(
+                instance_name,
+                &disk_devices,
+                target_backup_directory,
+                options,
+            ),
             unsupported_state => Err(BackupError::UnsupportedDomainState {
                 instance_name: instance_name.to_string(),
                 state: unsupported_state,
@@ -162,6 +166,59 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         Ok(manifest)
     }
 
+    fn recover_dangling_active_snapshots(
+        &self,
+        instance_name: &str,
+        disk_devices: &[BlockDeviceInfo],
+    ) -> Result<Vec<BlockDeviceInfo>, BackupError> {
+        disk_devices
+            .iter()
+            .map(|device| match device.source_file.as_deref() {
+                Some(source_path)
+                    if is_backup_snapshot_path(
+                        instance_name,
+                        &device.target_device,
+                        source_path,
+                    ) =>
+                {
+                    let inspection = self.storage.inspect_image(source_path)?;
+                    let backing_file = inspection.backing_file.ok_or_else(|| {
+                        BackupError::DanglingSnapshotMissingBackingFile {
+                            instance_name: instance_name.to_string(),
+                            target_device: device.target_device.clone(),
+                            snapshot_path: source_path.to_path_buf(),
+                        }
+                    })?;
+
+                    tracing::warn!(
+                        instance_name = %instance_name,
+                        target_device = %device.target_device,
+                        snapshot_path = %source_path.display(),
+                        backing_file = %backing_file.display(),
+                        "Recovering dangling active backup snapshot via blockcommit before backup"
+                    );
+
+                    self.hypervisor.blockcommit(
+                        instance_name,
+                        &device.target_device,
+                        Some(&backing_file),
+                        Some(source_path),
+                        true,
+                        true,
+                    )?;
+                    self.storage.delete_image(source_path)?;
+
+                    Ok(BlockDeviceInfo {
+                        target_device: device.target_device.clone(),
+                        device_type: device.device_type.clone(),
+                        source_file: Some(backing_file),
+                    })
+                }
+                _ => Ok(device.clone()),
+            })
+            .collect()
+    }
+
     fn perform_online_backup(
         &self,
         instance_name: &str,
@@ -169,21 +226,26 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         target_backup_directory: &Path,
         options: &BackupOptions,
     ) -> Result<(BackupConsistencyLevel, Vec<DiskBackupEntry>), BackupError> {
-        let active_snapshots: Vec<ActiveSnapshotInfo> = disk_devices
-            .iter()
-            .filter_map(|device| {
-                let base_path = device.source_file.clone()?;
-                let parent_directory = base_path.parent().unwrap_or_else(|| Path::new("."));
-                let snapshot_path = parent_directory
-                    .join(format!("{}.{}.snap", instance_name, device.target_device));
+        let recovered_devices =
+            self.recover_dangling_active_snapshots(instance_name, disk_devices)?;
 
-                Some(ActiveSnapshotInfo {
-                    target_device: device.target_device.clone(),
-                    base_path,
-                    snapshot_path,
-                })
-            })
+        let active_snapshots: Vec<ActiveSnapshotInfo> = recovered_devices
+            .iter()
+            .filter_map(|device| build_active_snapshot_info(instance_name, device))
             .collect();
+
+        active_snapshots.iter().try_fold((), |(), snapshot| {
+            if snapshot.snapshot_path.exists() {
+                tracing::warn!(
+                    instance_name = %instance_name,
+                    target_device = %snapshot.target_device,
+                    snapshot_path = %snapshot.snapshot_path.display(),
+                    "Removing stale unattached backup snapshot before creating new snapshot"
+                );
+                self.storage.delete_image(&snapshot.snapshot_path)?;
+            }
+            Ok::<(), BackupError>(())
+        })?;
 
         let disk_specifications: Vec<DiskSnapshotSpecification> = active_snapshots
             .iter()
@@ -231,8 +293,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             BackupConsistencyLevel::CrashConsistent
         };
 
-        let mut cleanup_guard =
-            SnapshotCleanupGuard::new(self.hypervisor, instance_name, active_snapshots);
+        let mut cleanup_guard = SnapshotCleanupGuard::new(
+            self.hypervisor,
+            self.storage,
+            instance_name,
+            active_snapshots,
+        );
 
         let disk_entries: Vec<DiskBackupEntry> = cleanup_guard
             .snapshots()
@@ -291,6 +357,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
 
     fn perform_offline_backup(
         &self,
+        instance_name: &str,
         disk_devices: &[BlockDeviceInfo],
         target_backup_directory: &Path,
         options: &BackupOptions,
@@ -299,42 +366,74 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             .iter()
             .map(|device| {
                 let source_file_path = device.source_file.as_deref().ok_or_else(|| {
-                    StorageError::SourceFileNotFound {
+                    BackupError::StorageError(StorageError::SourceFileNotFound {
                         path: PathBuf::from(&device.target_device),
-                    }
+                    })
                 })?;
 
-                let archive_filename = format!("{}.qcow2", device.target_device);
-                let staging_archive_tmp =
-                    target_backup_directory.join(format!(".{archive_filename}.tmp"));
-                let final_archive_path = target_backup_directory.join(&archive_filename);
+                if is_backup_snapshot_path(instance_name, &device.target_device, source_file_path) {
+                    Err(BackupError::DanglingOfflineSnapshot {
+                        instance_name: instance_name.to_string(),
+                        target_device: device.target_device.clone(),
+                        snapshot_path: source_file_path.to_path_buf(),
+                    })
+                } else {
+                    let archive_filename = format!("{}.qcow2", device.target_device);
+                    let staging_archive_tmp =
+                        target_backup_directory.join(format!(".{archive_filename}.tmp"));
+                    let final_archive_path = target_backup_directory.join(&archive_filename);
 
-                let inspection_info = self.storage.inspect_image(source_file_path)?;
+                    let inspection_info = self.storage.inspect_image(source_file_path)?;
 
-                self.storage.convert_thin_backup(
-                    source_file_path,
-                    &staging_archive_tmp,
-                    inspection_info.backing_file.as_deref(),
-                    options.compress,
-                )?;
+                    self.storage.convert_thin_backup(
+                        source_file_path,
+                        &staging_archive_tmp,
+                        inspection_info.backing_file.as_deref(),
+                        options.compress,
+                    )?;
 
-                self.storage
-                    .move_file_safely(&staging_archive_tmp, &final_archive_path)?;
+                    self.storage
+                        .move_file_safely(&staging_archive_tmp, &final_archive_path)?;
 
-                let archive_inspection = self.storage.inspect_image(&final_archive_path)?;
+                    let archive_inspection = self.storage.inspect_image(&final_archive_path)?;
 
-                Ok(DiskBackupEntry {
-                    target_device: device.target_device.clone(),
-                    archive_filename,
-                    virtual_size_bytes: inspection_info.virtual_size_bytes,
-                    archive_size_bytes: archive_inspection.actual_size_bytes,
-                    backing_file: inspection_info.backing_file,
-                })
+                    Ok(DiskBackupEntry {
+                        target_device: device.target_device.clone(),
+                        archive_filename,
+                        virtual_size_bytes: inspection_info.virtual_size_bytes,
+                        archive_size_bytes: archive_inspection.actual_size_bytes,
+                        backing_file: inspection_info.backing_file,
+                    })
+                }
             })
-            .collect::<Result<Vec<DiskBackupEntry>, StorageError>>()?;
+            .collect::<Result<Vec<DiskBackupEntry>, BackupError>>()?;
 
         Ok((BackupConsistencyLevel::Offline, disk_entries))
     }
+}
+
+fn snapshot_filename(instance_name: &str, target_device: &str) -> String {
+    format!("{instance_name}.{target_device}.snap")
+}
+
+fn is_backup_snapshot_path(instance_name: &str, target_device: &str, path: &Path) -> bool {
+    let expected_name = snapshot_filename(instance_name, target_device);
+    path.file_name().and_then(OsStr::to_str) == Some(expected_name.as_str())
+}
+
+fn build_active_snapshot_info(
+    instance_name: &str,
+    device: &BlockDeviceInfo,
+) -> Option<ActiveSnapshotInfo> {
+    let base_path = device.source_file.clone()?;
+    let parent_directory = base_path.parent().unwrap_or_else(|| Path::new("."));
+    let snapshot_path = parent_directory.join(snapshot_filename(instance_name, &device.target_device));
+
+    Some(ActiveSnapshotInfo {
+        target_device: device.target_device.clone(),
+        base_path,
+        snapshot_path,
+    })
 }
 
 fn decompose_epoch_seconds_utc(epoch_seconds: u64) -> (u64, u64, u64, u64, u64, u64) {

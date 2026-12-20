@@ -460,6 +460,12 @@ fn test_online_backup_raii_guard_triggers_blockcommit_on_failure() {
         Some(overlay_path),
         "RAII guard must execute blockcommit when conversion fails to restore base disk"
     );
+    assert!(
+        !pool_directory
+            .join(format!("{instance_name}.sda.snap"))
+            .exists(),
+        "RAII guard must unlink temporary .snap overlay after rollback blockcommit"
+    );
 }
 
 #[test]
@@ -1245,4 +1251,237 @@ fn test_backup_skips_readonly_cdrom_devices() {
 
     assert_eq!(manifest.disks.len(), 1);
     assert_eq!(manifest.disks[0].target_device, "sda");
+}
+
+#[test]
+fn test_online_backup_cleans_stale_unattached_snapshot_file() {
+    let instance_name = "win11-stale-snap";
+    let instance_uuid_literal = "5f4e3d2c-1b0a-4987-a654-3210fedcba98";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_directory = temporary_directory.path().join("depot");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = depot_directory.join("backup");
+    let nvram_directory = temporary_directory.path().join("nvram");
+
+    std::fs::create_dir_all(&depot_directory).expect("create depot dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let base_path = depot_directory.join("win11-base.qcow2");
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base disk");
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+
+    // Simulate an orphaned .snap file left on disk from an earlier killed backup
+    let stale_snap_path = pool_directory.join(format!("{instance_name}.sda.snap"));
+    std::fs::write(&stale_snap_path, b"STALE_ORPHAN_SNAPSHOT").expect("write stale snap");
+
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_STALE_SNAP_DATA").expect("write nvram");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &overlay_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Running,
+        vcpu_count: Some(4),
+        memory_kib: Some(8_388_608),
+        autostart: true,
+    };
+
+    let hypervisor = FakeHypervisor::new().with_domain(domain_info, &domain_xml);
+    let engine = BackupEngine::new(&hypervisor, &storage);
+
+    let manifest = engine
+        .backup_instance(
+            instance_name,
+            &backup_directory,
+            &BackupOptions::default(),
+            None,
+        )
+        .expect("Online backup must clean stale unattached .snap file and succeed");
+
+    assert_eq!(
+        manifest.consistency_level,
+        BackupConsistencyLevel::VssQuiesced
+    );
+    assert_eq!(manifest.disks.len(), 1);
+    assert_eq!(manifest.disks[0].backing_file, Some(base_path));
+    assert!(
+        !stale_snap_path.exists(),
+        "Snapshot file must be unlinked after backup completes"
+    );
+    let snapshot = hypervisor.snapshot();
+    assert_eq!(
+        snapshot
+            .domains
+            .get(instance_name)
+            .expect("domain entry")
+            .block_devices[0]
+            .source_file,
+        Some(overlay_path)
+    );
+}
+
+#[test]
+fn test_online_backup_recovers_dangling_active_snapshot_before_backup() {
+    let instance_name = "win11-dangling-active";
+    let instance_uuid_literal = "6a5b4c3d-2e1f-4098-b765-43210fedcba9";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_directory = temporary_directory.path().join("depot");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = depot_directory.join("backup");
+    let nvram_directory = temporary_directory.path().join("nvram");
+
+    std::fs::create_dir_all(&depot_directory).expect("create depot dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let base_path = depot_directory.join("win11-base.qcow2");
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base disk");
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+
+    // Simulate a VM still actively running on a dangling .snap left by a SIGTERM'd backup
+    let dangling_snap_path = pool_directory.join(format!("{instance_name}.sda.snap"));
+    storage
+        .create_cow_overlay(&overlay_path, &dangling_snap_path)
+        .expect("create dangling active snapshot");
+
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_DANGLING_DATA").expect("write nvram");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &dangling_snap_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Running,
+        vcpu_count: Some(4),
+        memory_kib: Some(8_388_608),
+        autostart: true,
+    };
+
+    let hypervisor = FakeHypervisor::new().with_domain(domain_info, &domain_xml);
+    let engine = BackupEngine::new(&hypervisor, &storage);
+
+    let manifest = engine
+        .backup_instance(
+            instance_name,
+            &backup_directory,
+            &BackupOptions::default(),
+            None,
+        )
+        .expect("Online backup must recover dangling active .snap via blockcommit and succeed");
+
+    assert_eq!(
+        manifest.consistency_level,
+        BackupConsistencyLevel::VssQuiesced
+    );
+    assert_eq!(manifest.disks.len(), 1);
+    assert_eq!(
+        manifest.disks[0].backing_file,
+        Some(base_path.clone()),
+        "Backup must archive the real overlay backed by the golden master, not the .snap delta"
+    );
+    assert!(
+        !dangling_snap_path.exists(),
+        "Dangling active snapshot must be unlinked after recovery and backup"
+    );
+    let snapshot = hypervisor.snapshot();
+    assert_eq!(
+        snapshot
+            .domains
+            .get(instance_name)
+            .expect("domain entry")
+            .block_devices[0]
+            .source_file,
+        Some(overlay_path),
+        "Running VM must be pivoted back onto its real overlay disk"
+    );
+    let archive_inspection = storage
+        .inspect_image(&backup_directory.join("sda.qcow2"))
+        .expect("inspect archive");
+    assert_eq!(archive_inspection.backing_file, Some(base_path));
+}
+
+#[test]
+fn test_offline_backup_rejects_dangling_snapshot() {
+    let instance_name = "win11-dangling-offline";
+    let instance_uuid_literal = "7b6c5d4e-3f2a-4109-c876-543210fedcba";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_directory = temporary_directory.path().join("depot");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = depot_directory.join("backup");
+    let nvram_directory = temporary_directory.path().join("nvram");
+
+    std::fs::create_dir_all(&depot_directory).expect("create depot dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let base_path = depot_directory.join("win11-base.qcow2");
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base disk");
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+    let dangling_snap_path = pool_directory.join(format!("{instance_name}.sda.snap"));
+    storage
+        .create_cow_overlay(&overlay_path, &dangling_snap_path)
+        .expect("create dangling snap");
+
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_OFFLINE_DANGLING").expect("write nvram");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &dangling_snap_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Shutoff,
+        vcpu_count: Some(4),
+        memory_kib: Some(8_388_608),
+        autostart: false,
+    };
+
+    let hypervisor = FakeHypervisor::new().with_domain(domain_info, &domain_xml);
+    let engine = BackupEngine::new(&hypervisor, &storage);
+
+    let result = engine.backup_instance(
+        instance_name,
+        &backup_directory,
+        &BackupOptions::default(),
+        None,
+    );
+
+    assert!(
+        matches!(result, Err(BackupError::DanglingOfflineSnapshot { .. })),
+        "Offline backup must reject a shutoff VM still attached to a dangling .snap file"
+    );
 }

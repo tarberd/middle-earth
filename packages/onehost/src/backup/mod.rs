@@ -53,6 +53,24 @@ pub enum BackupError {
     #[error("Invalid instance UUID: {0}")]
     InvalidInstanceUuid(#[from] ManifestValidationError),
 
+    #[error(
+        "Dangling active backup snapshot '{snapshot_path}' for '{instance_name}' ({target_device}) has no backing file to recover onto"
+    )]
+    DanglingSnapshotMissingBackingFile {
+        instance_name: String,
+        target_device: String,
+        snapshot_path: PathBuf,
+    },
+
+    #[error(
+        "Offline domain '{instance_name}' ({target_device}) is still attached to dangling backup snapshot '{snapshot_path}'; start the domain to auto-recover or commit the snapshot before offline backup"
+    )]
+    DanglingOfflineSnapshot {
+        instance_name: String,
+        target_device: String,
+        snapshot_path: PathBuf,
+    },
+
     #[error("I/O error during backup: {0}")]
     IoError(#[from] std::io::Error),
 }

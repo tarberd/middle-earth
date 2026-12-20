@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::hypervisor::traits::Hypervisor;
+use crate::storage::QemuImgStorage;
 
 /// Information tracking an individual active snapshot device during live backup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,9 +12,10 @@ pub struct ActiveSnapshotInfo {
 }
 
 /// RAII scope guard guaranteeing that active disk snapshots are collapsed via `blockcommit`
-/// if backup fails, panics, or is interrupted, preventing dangling `.snap` chains.
+/// and unlinked if backup fails, panics, or is interrupted, preventing dangling `.snap` chains.
 pub struct SnapshotCleanupGuard<'a, H: Hypervisor> {
     hypervisor: &'a H,
+    storage: &'a QemuImgStorage,
     domain_name: String,
     snapshots: Vec<ActiveSnapshotInfo>,
     armed: bool,
@@ -23,11 +25,13 @@ impl<'a, H: Hypervisor> SnapshotCleanupGuard<'a, H> {
     /// Creates and arms a new snapshot cleanup guard.
     pub fn new(
         hypervisor: &'a H,
+        storage: &'a QemuImgStorage,
         domain_name: impl Into<String>,
         snapshots: Vec<ActiveSnapshotInfo>,
     ) -> Self {
         Self {
             hypervisor,
+            storage,
             domain_name: domain_name.into(),
             snapshots,
             armed: true,
@@ -70,13 +74,28 @@ impl<'a, H: Hypervisor> Drop for SnapshotCleanupGuard<'a, H> {
                         true,
                     );
 
-                    if let Err(ref error) = blockcommit_result {
-                        tracing::error!(
-                            domain_name = %self.domain_name,
-                            target_device = %snapshot.target_device,
-                            error = %error,
-                            "Failed to execute rollback blockcommit during snapshot cleanup guard drop"
-                        );
+                    match &blockcommit_result {
+                        Ok(()) => {
+                            if let Err(delete_error) =
+                                self.storage.delete_image(&snapshot.snapshot_path)
+                            {
+                                tracing::error!(
+                                    domain_name = %self.domain_name,
+                                    target_device = %snapshot.target_device,
+                                    snapshot_path = %snapshot.snapshot_path.display(),
+                                    error = %delete_error,
+                                    "Failed to unlink rolled-back snapshot file during cleanup guard drop"
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!(
+                                domain_name = %self.domain_name,
+                                target_device = %snapshot.target_device,
+                                error = %error,
+                                "Failed to execute rollback blockcommit during snapshot cleanup guard drop"
+                            );
+                        }
                     }
 
                     blockcommit_result
