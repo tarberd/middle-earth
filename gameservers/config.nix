@@ -1,6 +1,7 @@
 {
   mkFlakeModule,
   super,
+  flake,
   ...
 }:
 mkFlakeModule { } (
@@ -10,6 +11,8 @@ mkFlakeModule { } (
   }:
   let
     instances = super.instances;
+    net = flake.middle-earth.network;
+    dmz = net.subnets.dmz;
   in
   {
     terraform.required_providers.incus = {
@@ -30,21 +33,18 @@ mkFlakeModule { } (
           version: 2
           ethernets:
             eth0:
-              mtu: 1420
+              mtu: ${toString dmz.mtu}
               addresses:
-                - ${cfg.ip4}/24
-                - ${cfg.ip6}/64
+                - ${cfg.ip4}/${toString dmz.prefixLen4}
+                - ${cfg.ip6}/${toString dmz.prefixLen6}
               routes:
                 - to: default
-                  via: 10.100.2.1
+                  via: ${dmz.gateway4}
                 - to: "::/0"
-                  via: "2a0f:9400:738f:2::1"
+                  via: "${dmz.gateway6}"
               nameservers:
                 addresses:
-                  - 8.8.8.8
-                  - 8.8.4.4
-                  - 2001:4860:4860::8888
-                  - 2001:4860:4860::8844
+          ${lib.concatMapStringsSep "\n" (ns: "        - ${ns}") net.sauronWan.nameservers}
         '';
       }
       // (lib.optionalAttrs (cfg.cpu != null) { "limits.cpu" = toString cfg.cpu; })

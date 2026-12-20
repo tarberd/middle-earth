@@ -1,8 +1,10 @@
 {
   mkFlakeModule,
+  flake,
   ...
 }:
 let
+  net = flake.middle-earth.network;
   baseLocalPackages = [
     "looking-glass-idd"
     "intel-arc-pro-driver"
@@ -62,7 +64,7 @@ mkFlakeModule { } {
       revision = 1;
     };
     uuid = "e5a7d620-8931-4bf6-98ec-7e44a30e8c45";
-    mac = "52:54:00:11:00:01";
+    mac = net.hosts.gollum.mac;
     kvmfrDev = "/dev/kvmfr0";
     spicePort = 5900;
     vfFunction = "0x1";
@@ -87,7 +89,7 @@ mkFlakeModule { } {
       revision = 1;
     };
     uuid = "b2c81f24-4b38-4c7f-a0c7-cae44c33b063";
-    mac = "52:54:00:11:00:02";
+    mac = net.hosts.beruthiel.mac;
     kvmfrDev = "/dev/kvmfr1";
     spicePort = 5901;
     vfFunction = "0x2";

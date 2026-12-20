@@ -1,17 +1,61 @@
 {
   mkFlakeModule,
   flake,
+  nixpkgs,
   nixos-artifacts-agenix,
   ...
 }:
 let
+  pkgs = nixpkgs.legacyPackages.x86_64-linux;
+  net = flake.middle-earth.network;
   onehostApps = flake.middle-earth.hosts.gandalf.virtualization.onehost.apps;
+
+  mkDeployApp =
+    {
+      name,
+      flakeAttr,
+      targetHost,
+    }:
+    pkgs.writeShellApplication {
+      inherit name;
+      runtimeInputs = [
+        pkgs.nixos-rebuild
+        pkgs.openssh
+      ];
+      text = ''
+        exec nixos-rebuild switch \
+          --flake ".#${flakeAttr}" \
+          --target-host "${targetHost}" \
+          --use-substitutes \
+          "$@"
+      '';
+    };
+
+  deploySauron = mkDeployApp {
+    name = "deploy-sauron";
+    flakeAttr = "sauron";
+    targetHost = "root@${net.sauronWan.ipv4}";
+  };
+
+  deployShire = mkDeployApp {
+    name = "deploy-shire";
+    flakeAttr = "shire";
+    targetHost = "root@${net.hosts.shire.ipv4}";
+  };
 in
 mkFlakeModule { } {
   x86_64-linux = {
     artifacts = {
       type = "app";
       program = "${nixos-artifacts-agenix.packages.x86_64-linux.default}/bin/artifacts";
+    };
+    deploy-sauron = {
+      type = "app";
+      program = "${deploySauron}/bin/deploy-sauron";
+    };
+    deploy-shire = {
+      type = "app";
+      program = "${deployShire}/bin/deploy-shire";
     };
     plan = {
       type = "app";

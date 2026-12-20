@@ -1,12 +1,16 @@
 {
   mkFlakeModule,
+  flake,
   ...
 }:
+let
+  net = flake.middle-earth.network;
+in
 mkFlakeModule { } {
   palworld-arnh = {
     image = "palworld/v1";
-    ip4 = "10.100.2.100";
-    ip6 = "2a0f:9400:738f:2::100";
+    ip4 = net.hosts.palworld-arnh.ipv4;
+    ip6 = net.hosts.palworld-arnh.ipv6;
     cpu = 4;
     memory = "16GiB";
     autostart = true;
@@ -19,8 +23,8 @@ mkFlakeModule { } {
 
   factorio-trutas = {
     image = "images:archlinux/cloud";
-    ip4 = "10.100.2.101";
-    ip6 = "2a0f:9400:738f:2::101";
+    ip4 = net.hosts.factorio-trutas.ipv4;
+    ip6 = net.hosts.factorio-trutas.ipv6;
     cpu = 2;
     memory = "4GiB";
     autostart = true;

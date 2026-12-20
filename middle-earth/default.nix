@@ -5,6 +5,7 @@
 mkFlakeModule {
   public = [
     ./hosts
+    ./network
     ./users
   ];
 } { }

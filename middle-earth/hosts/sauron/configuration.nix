@@ -12,6 +12,10 @@ mkFlakeModule.withNixosModule { } (
     config,
     ...
   }:
+  let
+    net = flake.middle-earth.network;
+    activePeer = net.wireguard.homePeers.${net.wireguard.activeHomePeer};
+  in
   {
     imports = [
       (modulesPath + "/installer/scan/not-detected.nix")
@@ -43,14 +47,14 @@ mkFlakeModule.withNixosModule { } (
         eth0 = {
           ipv4.addresses = [
             {
-              address = "206.83.40.77";
-              prefixLength = 24;
+              address = net.sauronWan.ipv4;
+              prefixLength = net.sauronWan.prefixLen4;
             }
           ];
           ipv6.addresses = [
             {
-              address = "2a0f:9400:fa0:44::1";
-              prefixLength = 44;
+              address = net.sauronWan.ipv6;
+              prefixLength = net.sauronWan.prefixLen6;
             }
           ];
         };
@@ -58,42 +62,30 @@ mkFlakeModule.withNixosModule { } (
       wg-quick.interfaces = {
         wg0 = {
           address = [
-            "10.100.1.1/24"
-            "2a0f:9400:738f:1::1/64"
+            "${net.wireguard.sauron.ipv4}/${toString net.subnets.wg.prefixLen4}"
+            "${net.wireguard.sauron.ipv6}/${toString net.subnets.wg.prefixLen6}"
           ];
-          listenPort = 51820;
+          listenPort = net.wireguard.listenPort;
           privateKeyFile = config.artifacts.store.wireguard.files.private_key.path;
           peers = [
             {
-              # stanley
-              publicKey = "VNpR6K59HlEE9CRAiDxTkbFyZ0e5HCG8a+x7uyAdTmg=";
-              allowedIPs = [
-                "10.100.1.2/32"
-                "2a0f:9400:738f:1::2/128"
-                "10.100.2.0/24"
-                "2a0f:9400:738f:2::/64"
-              ];
+              inherit (activePeer) publicKey allowedIPs;
             }
           ];
         };
       };
       defaultGateway = {
-        address = "206.83.40.1";
+        address = net.sauronWan.gateway4;
         interface = "eth0";
       };
       defaultGateway6 = {
-        address = "2a0f:9400:fa0::1";
+        address = net.sauronWan.gateway6;
         interface = "eth0";
       };
-      nameservers = [
-        "8.8.8.8"
-        "8.8.4.4"
-        "2001:4860:4860::8888"
-        "2606:4700:4700::8844"
-      ];
+      nameservers = net.sauronWan.nameservers;
       firewall.enable = false;
       nftables.enable = true;
-      nftables.flushRuleset = true;
+      nftables.flushRuleset = false;
     };
 
     services.openssh.enable = true;
@@ -139,20 +131,11 @@ mkFlakeModule.withNixosModule { } (
             "ipv6-icmp"
           ];
           masquerade = true;
-          forwardPorts = [
-            {
-              port = 8211;
-              protocol = "udp";
-              to-port = 8211;
-              to-addr = "10.100.2.100";
-            }
-            {
-              port = 34197;
-              protocol = "udp";
-              to-port = 34197;
-              to-addr = "10.100.2.101";
-            }
-          ];
+          forwardPorts = map (fwd: {
+            inherit (fwd) port protocol;
+            to-port = fwd.toPort;
+            to-addr = fwd.toAddr;
+          }) net.portForwards;
         };
         trusted = {
           interfaces = [ "wg0" ];
