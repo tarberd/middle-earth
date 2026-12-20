@@ -99,7 +99,7 @@ mkFlakeModule.withNixosModule { } (
           </disk>
           <interface type='bridge'>
             <mac address='${net.shireNics.wan0}'/>
-            <source bridge='br-wan'/>
+            <source bridge='${net.wanBridge}'/>
             <model type='virtio'/>
           </interface>
           <interface type='bridge'>

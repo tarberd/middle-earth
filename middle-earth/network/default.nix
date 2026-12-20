@@ -9,11 +9,13 @@ let
   };
 
   prefixes = {
+    # Statically routed by sauron's VPS provider to sauron (see hosts/sauron/configuration.nix)
     publicV6 = "2a0f:9400:738f::/48";
     ulaV6 = "fdef:3e6f:5416::/48";
     tunnelV4 = "10.100.0.0/16";
   };
 
+  # VPS WAN interface details for sauron; provider statically routes prefixes.publicV6 here.
   sauronWan = {
     ipv4 = "206.83.40.77";
     prefixLen4 = 24;
@@ -70,6 +72,13 @@ let
       gateway6 = "fdef:3e6f:5416:10::1";
       mtu = 1500;
     };
+  };
+
+  wanBridge = "br-wan";
+
+  lanDhcp = {
+    range4 = "10.101.10.100,10.101.10.250,255.255.255.0,24h";
+    range6 = "fdef:3e6f:5416:10::100,fdef:3e6f:5416:10::fff,64,24h";
   };
 
   hosts = {
@@ -140,37 +149,21 @@ let
 
   wireguard = {
     listenPort = 51820;
-    endpoint = "[${sauronWan.ipv6}]:51820";
     sauron = {
       publicKey = "avUBAFdY8UIrBI2+FewyfKUH9n5v/fevKBLpOTLmuAU=";
       ipv4 = "10.100.1.1";
       ipv6 = "2a0f:9400:738f:1::1";
     };
-    # Active WireGuard peer on sauron for the home site ("gandalf" pre-cutover, "shire" post-cutover)
-    activeHomePeer = "shire";
-    homePeers = {
-      gandalf = {
-        publicKey = "VNpR6K59HlEE9CRAiDxTkbFyZ0e5HCG8a+x7uyAdTmg=";
-        ipv4 = "10.100.1.2";
-        ipv6 = "2a0f:9400:738f:1::2";
-        allowedIPs = [
-          "10.100.1.2/32"
-          "2a0f:9400:738f:1::2/128"
-          subnets.dmz.cidr4
-          subnets.dmz.cidr6
-        ];
-      };
-      shire = {
-        publicKey = "Hl8w5Ed6oyDvBg8k+VqnNiCDbjdxf4aa+qNy0CEcHBc=";
-        ipv4 = "10.100.1.2";
-        ipv6 = "2a0f:9400:738f:1::2";
-        allowedIPs = [
-          "10.100.1.2/32"
-          "2a0f:9400:738f:1::2/128"
-          subnets.dmz.cidr4
-          subnets.dmz.cidr6
-        ];
-      };
+    shire = {
+      publicKey = "Hl8w5Ed6oyDvBg8k+VqnNiCDbjdxf4aa+qNy0CEcHBc=";
+      ipv4 = "10.100.1.2";
+      ipv6 = "2a0f:9400:738f:1::2";
+      allowedIPs = [
+        "10.100.1.2/32"
+        "2a0f:9400:738f:1::2/128"
+        subnets.dmz.cidr4
+        subnets.dmz.cidr6
+      ];
     };
   };
 
@@ -198,6 +191,13 @@ let
     lan0 = "52:54:00:10:00:02";
     dmz0 = "52:54:00:10:00:03";
   };
+
+  # Physical NIC MAC addresses on gandalf so systemd-networkd binds WAN/LAN bridges
+  # deterministically independent of kernel driver probe order (atlantic vs igc).
+  gandalfNics = {
+    wan0 = "cc:28:aa:54:4b:fd";
+    lan0 = "cc:28:aa:54:4b:fc";
+  };
 in
 mkFlakeModule { } {
   inherit
@@ -205,9 +205,12 @@ mkFlakeModule { } {
     prefixes
     sauronWan
     subnets
+    wanBridge
+    lanDhcp
     hosts
     wireguard
     portForwards
     shireNics
+    gandalfNics
     ;
 }

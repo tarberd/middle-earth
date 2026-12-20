@@ -17,7 +17,7 @@ mkFlakeModule.withNixosModule { } (
     lan = net.subnets.lan;
     dmz = net.subnets.dmz;
     wg = net.subnets.wg;
-    shireWg = net.wireguard.homePeers.shire;
+    shireWg = net.wireguard.shire;
 
     staticDhcpHosts = lib.mapAttrsToList (
       name: host: "${host.mac},${host.ipv4},[${host.ipv6}],${name},infinite"
@@ -92,6 +92,7 @@ mkFlakeModule.withNixosModule { } (
         netdevConfig = {
           Name = "wg0";
           Kind = "wireguard";
+          MTUBytes = wg.mtu;
         };
         wireguardConfig = {
           PrivateKeyFile = config.artifacts.store.wireguard.files.private_key.path;
@@ -235,7 +236,7 @@ mkFlakeModule.withNixosModule { } (
       resolveLocalQueries = false;
       settings = {
         interface = "lan0";
-        bind-interfaces = true;
+        bind-dynamic = true;
         domain-needed = true;
         bogus-priv = true;
         no-resolv = true;
@@ -249,8 +250,8 @@ mkFlakeModule.withNixosModule { } (
         ];
         dhcp-authoritative = true;
         dhcp-range = [
-          "10.101.10.100,10.101.10.250,255.255.255.0,24h"
-          "fdef:3e6f:5416:10::100,fdef:3e6f:5416:10::fff,64,24h"
+          net.lanDhcp.range4
+          net.lanDhcp.range6
         ];
         dhcp-option = [
           "option:router,${lan.gateway4}"

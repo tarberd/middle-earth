@@ -4,10 +4,7 @@
   ...
 }:
 mkFlakeModule.withNixosModule { } (
-  {
-    pkgs,
-    ...
-  }:
+  { ... }:
   let
     net = flake.middle-earth.network;
     lan = net.subnets.lan;
@@ -15,15 +12,6 @@ mkFlakeModule.withNixosModule { } (
     gandalf = net.hosts.gandalf;
   in
   {
-    imports = [
-      flake.firewalld.firewalld-policies
-    ];
-
-    environment.systemPackages = with pkgs; [
-      wireguard-tools
-    ];
-
-    boot.kernelParams = [ "net.ifnames=0" ];
     boot.kernel.sysctl = {
       # gandalf is a single-homed host + transparent L2 bridge switch; shire handles all L3 routing
       "net.ipv4.conf.all.forwarding" = 0;
@@ -39,12 +27,13 @@ mkFlakeModule.withNixosModule { } (
       networkmanager = {
         enable = true;
         unmanaged = [
-          "eth0"
-          "eth1"
-          "br-wan"
-          "br-lan"
-          "br-dmz"
-          "incusbr0"
+          "mac:${net.gandalfNics.wan0}"
+          "mac:${net.gandalfNics.lan0}"
+          "wan0"
+          "lan0"
+          net.wanBridge
+          lan.bridge
+          dmz.bridge
           "interface-name:incus*"
           "interface-name:vnet*"
           "interface-name:veth*"
@@ -64,10 +53,21 @@ mkFlakeModule.withNixosModule { } (
     systemd.network = {
       enable = true;
 
+      links = {
+        "10-wan0" = {
+          matchConfig.MACAddress = net.gandalfNics.wan0;
+          linkConfig.Name = "wan0";
+        };
+        "10-lan0" = {
+          matchConfig.MACAddress = net.gandalfNics.lan0;
+          linkConfig.Name = "lan0";
+        };
+      };
+
       netdevs = {
         "10-br-wan" = {
           netdevConfig = {
-            Name = "br-wan";
+            Name = net.wanBridge;
             Kind = "bridge";
           };
           bridgeConfig = {
@@ -96,17 +96,17 @@ mkFlakeModule.withNixosModule { } (
       };
 
       networks = {
-        # eth0 (100M link) -> untrusted house LAN cable -> shire wan0 (no IP on gandalf)
-        "20-eth0-wan" = {
-          matchConfig.Name = "eth0";
+        # Untrusted house LAN cable -> shire wan0 (matched by MAC for live-switch & reboot safety)
+        "20-wan0" = {
+          matchConfig.MACAddress = net.gandalfNics.wan0;
           networkConfig = {
-            Bridge = "br-wan";
+            Bridge = net.wanBridge;
             LinkLocalAddressing = "no";
           };
           linkConfig.RequiredForOnline = false;
         };
         "10-br-wan" = {
-          matchConfig.Name = "br-wan";
+          matchConfig.Name = net.wanBridge;
           networkConfig = {
             LinkLocalAddressing = "no";
             ConfigureWithoutCarrier = true;
@@ -114,9 +114,9 @@ mkFlakeModule.withNixosModule { } (
           linkConfig.RequiredForOnline = false;
         };
 
-        # eth1 (1G link) -> room L2 switch + WAP + VMs + single-homed gandalf host IP
-        "20-eth1-lan" = {
-          matchConfig.Name = "eth1";
+        # Room L2 switch + WAP + VMs + single-homed gandalf host IP
+        "20-lan0" = {
+          matchConfig.MACAddress = net.gandalfNics.lan0;
           networkConfig = {
             Bridge = lan.bridge;
             LinkLocalAddressing = "no";

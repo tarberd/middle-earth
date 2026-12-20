@@ -86,6 +86,10 @@ mkFlakeModule.withNixosModule { } (
           };
         }
       ) cfg.policies;
+
+      systemd.services.firewalld.reloadTriggers = lib.mapAttrsToList (
+        name: _: config.environment.etc."firewalld/policies/${name}.xml".source
+      ) cfg.policies;
     };
   }
 )

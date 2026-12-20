@@ -1,5 +1,6 @@
 {
   mkFlakeModule,
+  flake,
   ...
 }:
 mkFlakeModule.withNixosModule { } (
@@ -7,6 +8,9 @@ mkFlakeModule.withNixosModule { } (
     pkgs,
     ...
   }:
+  let
+    lanBridge = flake.middle-earth.network.subnets.lan.bridge;
+  in
   {
     virtualisation.incus = {
       enable = true;
@@ -17,18 +21,6 @@ mkFlakeModule.withNixosModule { } (
         config = {
           "core.https_address" = "127.0.0.1:8443";
         };
-
-        networks = [
-          {
-            name = "incusbr0";
-            type = "bridge";
-            config = {
-              "ipv4.address" = "10.101.0.1/24";
-              "ipv4.nat" = "true";
-              "ipv6.address" = "none";
-            };
-          }
-        ];
 
         storage_pools = [
           {
@@ -53,7 +45,8 @@ mkFlakeModule.withNixosModule { } (
             devices = {
               eth0 = {
                 name = "eth0";
-                network = "incusbr0";
+                nictype = "bridged";
+                parent = lanBridge;
                 type = "nic";
               };
               root = {
