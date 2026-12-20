@@ -147,7 +147,7 @@ let
       ipv6 = "2a0f:9400:738f:1::1";
     };
     # Active WireGuard peer on sauron for the home site ("gandalf" pre-cutover, "shire" post-cutover)
-    activeHomePeer = "gandalf";
+    activeHomePeer = "shire";
     homePeers = {
       gandalf = {
         publicKey = "VNpR6K59HlEE9CRAiDxTkbFyZ0e5HCG8a+x7uyAdTmg=";

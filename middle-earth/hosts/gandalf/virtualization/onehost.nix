@@ -11,6 +11,7 @@ let
 
   windows = flake.middle-earth.hosts.gandalf.virtualization.images.windows;
   instances = flake.middle-earth.hosts.gandalf.virtualization.instances;
+  lanBridge = flake.middle-earth.network.subnets.lan.bridge;
   onehostPkg = flake.packages.x86_64-linux.onehost;
   virtioWinIso = flake.packages.x86_64-linux.virtio-win;
   lookingGlassB8 = flake.packages.x86_64-linux.looking-glass-b8;
@@ -226,6 +227,7 @@ let
             Set-Service -Name $svcName -StartupType Automatic -ErrorAction SilentlyContinue
             Start-Service -Name $svcName -ErrorAction SilentlyContinue
         }
+        Set-SmbClientConfiguration -KeepConn 65535 -Force -ErrorAction SilentlyContinue
 
         # 2. Reconcile declarative local (.nupkg on cidata) and community Chocolatey packages
         $cidataVol = Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystemLabel -eq 'cidata' } | Select-Object -First 1
@@ -511,9 +513,9 @@ let
           <controller type='virtio-serial' index='0'>
             <address type='pci' domain='0x0000' bus='0x03' slot='0x00' function='0x0'/>
           </controller>
-          <interface type='network'>
+          <interface type='bridge'>
             <mac address='${mac}'/>
-            <source network='default'/>
+            <source bridge='${lanBridge}'/>
             <model type='e1000e'/>
             <address type='pci' domain='0x0000' bus='0x01' slot='0x00' function='0x0'/>
           </interface>

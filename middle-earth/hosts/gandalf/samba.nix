@@ -1,5 +1,6 @@
 {
   mkFlakeModule,
+  flake,
   ...
 }:
 mkFlakeModule.withNixosModule { } (
@@ -8,6 +9,9 @@ mkFlakeModule.withNixosModule { } (
     config,
     ...
   }:
+  let
+    lanBridge = flake.middle-earth.network.subnets.lan.bridge;
+  in
   {
     systemd.tmpfiles.rules = [
       "d /data/depot/shared 0775 tarberd users -"
@@ -44,8 +48,8 @@ mkFlakeModule.withNixosModule { } (
           "map to guest" = "never";
           "server min protocol" = "SMB3";
           "server smb encrypt" = "desired";
-          # WireGuard (wg0) is a L3 POINTOPOINT interface, so Samba needs its explicit CIDRs to bind it
-          "interfaces" = "lo eth0 eth1 virbr0 10.100.1.2/24 2a0f:9400:738f:1::2/64";
+          "server multi channel support" = "no";
+          "interfaces" = "lo ${lanBridge}";
           "bind interfaces only" = "yes";
           "disable netbios" = "yes";
           "smb ports" = "445";
@@ -78,11 +82,7 @@ mkFlakeModule.withNixosModule { } (
       discovery = true;
       extraOptions = [
         "-i"
-        "virbr0"
-        "-i"
-        "eth0"
-        "-i"
-        "eth1"
+        lanBridge
       ];
     };
 

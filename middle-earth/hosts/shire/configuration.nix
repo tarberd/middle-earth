@@ -239,6 +239,7 @@ mkFlakeModule.withNixosModule { } (
         domain-needed = true;
         bogus-priv = true;
         no-resolv = true;
+        no-hosts = true;
         expand-hosts = true;
         domain = net.domains.shire;
         local = "/${net.domains.shire}/";

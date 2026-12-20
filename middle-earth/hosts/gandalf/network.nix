@@ -6,9 +6,14 @@
 mkFlakeModule.withNixosModule { } (
   {
     pkgs,
-    config,
     ...
   }:
+  let
+    net = flake.middle-earth.network;
+    lan = net.subnets.lan;
+    dmz = net.subnets.dmz;
+    gandalf = net.hosts.gandalf;
+  in
   {
     imports = [
       flake.firewalld.firewalld-policies
@@ -20,19 +25,29 @@ mkFlakeModule.withNixosModule { } (
 
     boot.kernelParams = [ "net.ifnames=0" ];
     boot.kernel.sysctl = {
-      "net.ipv4.conf.all.forwarding" = 1;
-      "net.ipv6.conf.all.forwarding" = 1;
+      # gandalf is a single-homed host + transparent L2 bridge switch; shire handles all L3 routing
+      "net.ipv4.conf.all.forwarding" = 0;
+      "net.ipv6.conf.all.forwarding" = 0;
+      "net.bridge.bridge-nf-call-iptables" = 0;
+      "net.bridge.bridge-nf-call-ip6tables" = 0;
+      "net.bridge.bridge-nf-call-arptables" = 0;
     };
 
     networking = {
       hostName = "gandalf";
+      domain = net.domains.shire;
       networkmanager = {
         enable = true;
         unmanaged = [
-          "br-public-hosts"
-          "wg0"
+          "eth0"
+          "eth1"
+          "br-wan"
+          "br-lan"
+          "br-dmz"
           "incusbr0"
           "interface-name:incus*"
+          "interface-name:vnet*"
+          "interface-name:veth*"
         ];
       };
 
@@ -40,131 +55,130 @@ mkFlakeModule.withNixosModule { } (
       nftables = {
         enable = true;
         flushRuleset = false;
-        tables.libvirt-multicast-fix = {
-          family = "ip";
-          content = ''
-            chain prerouting {
-              type filter hook prerouting priority raw; policy accept;
-              # Libvirt's guest_nat only exempts 224.0.0.0/24, masquerading WS-Discovery
-              # (239.255.255.250) from VMs to 10.101.1.1 so samba-wsdd ignores them.
-              iifname "virbr0" ip daddr 224.0.0.0/4 notrack
-            }
-          '';
+      };
+    };
+
+    # NetworkManager only manages optional emergency wlan0; do not block switch waiting for NM online
+    systemd.services.NetworkManager-wait-online.enable = false;
+
+    systemd.network = {
+      enable = true;
+
+      netdevs = {
+        "10-br-wan" = {
+          netdevConfig = {
+            Name = "br-wan";
+            Kind = "bridge";
+          };
+          bridgeConfig = {
+            STP = false;
+          };
+        };
+        "10-br-lan" = {
+          netdevConfig = {
+            Name = lan.bridge;
+            Kind = "bridge";
+          };
+          bridgeConfig = {
+            STP = false;
+          };
+        };
+        "10-br-dmz" = {
+          netdevConfig = {
+            Name = dmz.bridge;
+            Kind = "bridge";
+            MTUBytes = dmz.mtu;
+          };
+          bridgeConfig = {
+            STP = false;
+          };
         };
       };
-    };
 
-    systemd.network.enable = true;
+      networks = {
+        # eth0 (100M link) -> untrusted house LAN cable -> shire wan0 (no IP on gandalf)
+        "20-eth0-wan" = {
+          matchConfig.Name = "eth0";
+          networkConfig = {
+            Bridge = "br-wan";
+            LinkLocalAddressing = "no";
+          };
+          linkConfig.RequiredForOnline = false;
+        };
+        "10-br-wan" = {
+          matchConfig.Name = "br-wan";
+          networkConfig = {
+            LinkLocalAddressing = "no";
+            ConfigureWithoutCarrier = true;
+          };
+          linkConfig.RequiredForOnline = false;
+        };
 
-    systemd.network.netdevs."10-br-public-hosts" = {
-      netdevConfig = {
-        Name = "br-public-hosts";
-        Kind = "bridge";
-        MTUBytes = 1420;
-      };
-    };
-
-    systemd.network.networks."10-br-public-hosts" = {
-      matchConfig.Name = "br-public-hosts";
-      address = [
-        "10.100.2.1/24"
-        "2a0f:9400:738f:2::1/64"
-      ];
-      networkConfig = {
-        IPv4Forwarding = "yes";
-        IPv6Forwarding = "yes";
-        ConfigureWithoutCarrier = true;
-      };
-      linkConfig = {
-        RequiredForOnline = false;
-        MTUBytes = 1420;
-      };
-    };
-
-    artifacts.store.wireguard = {
-      prompts.private_key.description = "Enter WireGuard private key for Gandalf (or press Enter to generate new)";
-      generator = pkgs.writeShellScript "gen-wg-key" ''
-        KEY="$(tr -d '[:space:]' < "$prompts/private_key")"
-        if [ -n "$KEY" ]; then
-          echo "$KEY" > "$out/private_key"
-        else
-          ${pkgs.wireguard-tools}/bin/wg genkey > "$out/private_key"
-        fi
-      '';
-      files.private_key = {
-        owner = "root";
-        group = "systemd-network";
-        mode = "0440";
-      };
-    };
-
-    systemd.network.netdevs."10-wg0" = {
-      netdevConfig = {
-        Name = "wg0";
-        Kind = "wireguard";
-      };
-      wireguardConfig = {
-        PrivateKeyFile = config.artifacts.store.wireguard.files.private_key.path;
-      };
-      wireguardPeers = [
-        {
-          PublicKey = "avUBAFdY8UIrBI2+FewyfKUH9n5v/fevKBLpOTLmuAU=";
-          Endpoint = "[2a0f:9400:fa0:44::1]:51820";
-          AllowedIPs = [
-            "0.0.0.0/0"
-            "::/0"
+        # eth1 (1G link) -> room L2 switch + WAP + VMs + single-homed gandalf host IP
+        "20-eth1-lan" = {
+          matchConfig.Name = "eth1";
+          networkConfig = {
+            Bridge = lan.bridge;
+            LinkLocalAddressing = "no";
+          };
+          linkConfig.RequiredForOnline = false;
+        };
+        "10-br-lan" = {
+          matchConfig.Name = lan.bridge;
+          address = [
+            "${gandalf.ipv4}/${toString lan.prefixLen4}"
+            "${gandalf.ipv6}/${toString lan.prefixLen6}"
           ];
-          PersistentKeepalive = 25;
-          RouteTable = "100";
-        }
-      ];
-    };
+          gateway = [ lan.gateway4 ];
+          dns = [
+            lan.gateway4
+            lan.gateway6
+          ];
+          domains = [ net.domains.shire ];
+          routes = [
+            {
+              Destination = net.prefixes.ulaV6;
+              Gateway = lan.gateway6;
+            }
+            {
+              Destination = net.prefixes.publicV6;
+              Gateway = lan.gateway6;
+            }
+          ];
+          networkConfig = {
+            IPv6AcceptRA = false;
+            ConfigureWithoutCarrier = true;
+          };
+          linkConfig.RequiredForOnline = true;
+        };
 
-    systemd.network.networks."10-wg0" = {
-      matchConfig.Name = "wg0";
-      address = [
-        "10.100.1.2/24"
-        "2a0f:9400:738f:1::2/64"
-      ];
-      routingPolicyRules = [
-        # Keep local subnet traffic in the main routing table
-        {
-          To = "10.100.2.0/24";
-          Table = 254;
-          Priority = 990;
-        }
-        {
-          To = "2a0f:9400:738f:2::/64";
-          Table = 254;
-          Priority = 990;
-        }
-        # Route traffic originating from public IP block through table 100
-        {
-          From = "10.100.0.0/16";
-          Table = 100;
-          Priority = 999;
-        }
-        {
-          From = "2a0f:9400:738f::/48";
-          Table = 100;
-          Priority = 999;
-        }
-      ];
+        # Public-facing DMZ containers (routed by shire via wg0 -> sauron; no IP on gandalf)
+        "10-br-dmz" = {
+          matchConfig.Name = dmz.bridge;
+          networkConfig = {
+            LinkLocalAddressing = "no";
+            ConfigureWithoutCarrier = true;
+          };
+          linkConfig = {
+            MTUBytes = dmz.mtu;
+            RequiredForOnline = false;
+          };
+        };
+      };
     };
 
     services.firewalld = {
       enable = true;
 
       settings = {
-        DefaultZone = "home";
+        # Default drop protects gandalf if emergency wlan0 is toggled onto the untrusted house Wi-Fi
+        DefaultZone = "drop";
       };
 
       zones = {
-        home = {
-          interfaces = [
-            "eth0"
-            "eth1"
-          ];
+        lan = {
+          short = "lan";
+          interfaces = [ lan.bridge ];
           services = [
             "mdns"
             "llmnr"
@@ -176,60 +190,8 @@ mkFlakeModule.withNixosModule { } (
             "icmp"
             "ipv6-icmp"
           ];
-          masquerade = true;
-        };
-        libvirt = {
-          short = "libvirt";
-          target = "ACCEPT";
-          interfaces = [ "virbr0" ];
-          services = [
-            "dhcp"
-            "dhcpv6"
-            "dns"
-            "mdns"
-            "llmnr"
-            "ssh"
-            "tftp"
-            "samba"
-            "ws-discovery-host"
-          ];
-          protocols = [
-            "icmp"
-            "ipv6-icmp"
-          ];
-          rules = [
-            {
-              "@priority" = 32767;
-              reject = { };
-            }
-          ];
-        };
-        trusted = {
-          interfaces = [
-            "wg0"
-            "br-public-hosts"
-            "incusbr0"
-          ];
-        };
-      };
-
-      policies = {
-        home-to-trusted = {
-          target = "CONTINUE";
-          ingressZones = [ "home" ];
-          egressZones = [ "trusted" ];
-          protocols = [
-            "icmp"
-            "ipv6-icmp"
-          ];
-        };
-        trusted-to-home = {
-          target = "ACCEPT";
-          ingressZones = [ "trusted" ];
-          egressZones = [ "home" ];
         };
       };
     };
-
   }
 )

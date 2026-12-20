@@ -75,12 +75,8 @@ mkFlakeModule.withNixosModule { } (
       enable = true;
       nssmdns4 = true;
       settings = {
-        reflector.enable-reflector = true;
-        server.allow-interfaces = [
-          "eth0"
-          "eth1"
-          "virbr0"
-        ];
+        reflector.enable-reflector = false;
+        server.allow-interfaces = [ "br-lan" ];
       };
     };
 

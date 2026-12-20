@@ -65,7 +65,68 @@ mkFlakeModule.withNixosModule { } (
       '';
     };
 
+    net = flake.middle-earth.network;
     instances = flake.middle-earth.hosts.gandalf.virtualization.instances;
+
+    shireDomainXml = pkgs.writeText "shire-domain.xml" ''
+      <domain type='kvm'>
+        <name>shire</name>
+        <uuid>7c2d645b-3b31-49d0-943e-7f0606b6b8e1</uuid>
+        <memory unit='KiB'>1048576</memory>
+        <currentMemory unit='KiB'>1048576</currentMemory>
+        <vcpu placement='static'>2</vcpu>
+        <os>
+          <type arch='x86_64' machine='q35'>hvm</type>
+          <loader readonly='yes' type='pflash' format='raw'>/run/libvirt/nix-ovmf/edk2-x86_64-code.fd</loader>
+          <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd' templateFormat='raw' format='raw'>/var/lib/libvirt/qemu/nvram/shire_VARS.fd</nvram>
+          <boot dev='hd'/>
+        </os>
+        <features>
+          <acpi/>
+          <apic/>
+        </features>
+        <cpu mode='host-passthrough' check='none' migratable='on'/>
+        <clock offset='utc'/>
+        <on_poweroff>destroy</on_poweroff>
+        <on_reboot>restart</on_reboot>
+        <on_crash>restart</on_crash>
+        <devices>
+          <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
+          <disk type='file' device='disk'>
+            <driver name='qemu' type='qcow2' discard='unmap'/>
+            <source file='/var/lib/libvirt/images/shire.qcow2'/>
+            <target dev='vda' bus='virtio'/>
+          </disk>
+          <interface type='bridge'>
+            <mac address='${net.shireNics.wan0}'/>
+            <source bridge='br-wan'/>
+            <model type='virtio'/>
+          </interface>
+          <interface type='bridge'>
+            <mac address='${net.shireNics.lan0}'/>
+            <source bridge='${net.subnets.lan.bridge}'/>
+            <model type='virtio'/>
+          </interface>
+          <interface type='bridge'>
+            <mac address='${net.shireNics.dmz0}'/>
+            <source bridge='${net.subnets.dmz.bridge}'/>
+            <model type='virtio'/>
+          </interface>
+          <serial type='pty'>
+            <target port='0'/>
+          </serial>
+          <console type='pty'>
+            <target type='serial' port='0'/>
+          </console>
+          <channel type='unix'>
+            <target type='virtio' name='org.qemu.guest_agent.0'/>
+          </channel>
+          <rng model='virtio'>
+            <backend model='random'>/dev/urandom</backend>
+          </rng>
+        </devices>
+      </domain>
+    '';
 
     lookingGlassClients = lib.mapAttrsToList (
       name: cfg:
@@ -114,28 +175,7 @@ mkFlakeModule.withNixosModule { } (
     virtualisation.libvirt = {
       enable = true;
       connections."qemu:///system" = {
-        networks = [
-          {
-            definition = nixvirt.lib.network.writeXML {
-              name = "default";
-              uuid = "cda3b7dd-71fd-44e3-8093-340f47a88c83";
-              bridge.name = "virbr0";
-              forward = {
-                mode = "nat";
-              };
-              ip = {
-                address = "10.101.1.1";
-                netmask = "255.255.255.0";
-                dhcp.range = {
-                  start = "10.101.1.2";
-                  end = "10.101.1.254";
-                };
-              };
-            };
-            active = true;
-            restart = false;
-          }
-        ];
+        networks = [ ];
         pools = [
           {
             definition = nixvirt.lib.pool.writeXML {
@@ -165,8 +205,39 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    # Prevent nixos-rebuild switch from re-running nixvirt when libvirt objects are unchanged
-    systemd.services.nixvirt.serviceConfig.RemainAfterExit = true;
+    # Ensure host bridges exist before nixvirt runs, and avoid re-running on unchanged switches.
+    # NixVirt manages only pools/networks (domains left null so it never undefines onehost VMs).
+    systemd.services.nixvirt = {
+      after = [ "systemd-networkd.service" ];
+      serviceConfig.RemainAfterExit = true;
+    };
+
+    # Declaratively define, autostart, and boot the shire router VM without touching onehost domains
+    systemd.services.shire-vm = {
+      description = "Ensure shire router KVM domain is defined, autostarted, and running";
+      after = [
+        "libvirtd.service"
+        "systemd-networkd.service"
+        "nixvirt.service"
+      ];
+      requires = [ "libvirtd.service" ];
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.libvirt
+        pkgs.gnugrep
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        virsh -c qemu:///system define "${shireDomainXml}"
+        virsh -c qemu:///system autostart shire
+        if ! virsh -c qemu:///system domstate shire | grep -qx running; then
+          virsh -c qemu:///system start shire
+        fi
+      '';
+    };
 
     virtualisation.libvirtd = {
       enable = true;

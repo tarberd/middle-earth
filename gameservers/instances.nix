@@ -15,7 +15,7 @@ mkFlakeModule { } {
     memory = "16GiB";
     autostart = true;
     storagePool = "servers";
-    parentBridge = "br-public-hosts";
+    parentBridge = net.subnets.dmz.bridge;
     savesPath = "/data";
     extraConfig = { };
     extraDevices = [ ];
@@ -29,7 +29,7 @@ mkFlakeModule { } {
     memory = "4GiB";
     autostart = true;
     storagePool = "servers";
-    parentBridge = "br-public-hosts";
+    parentBridge = net.subnets.dmz.bridge;
     savesPath = "/data";
     extraConfig = { };
     extraDevices = [ ];
