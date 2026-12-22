@@ -2,19 +2,30 @@
 [[ $- == *i* ]] || return
 
 # load common shell rc file
-source ${HOME}/dotfiles/sushi/env/user_rc.sh
-
-# Path to your oh-my-zsh installation.
-if [[ -z "${XDG_CONFIG_HOME}" ]]; then
-  ZSH=${HOME}/.config/zsh/oh-my-zsh
-else
-  ZSH=${XDG_CONFIG_HOME}/zsh/oh-my-zsh
+if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/env/user_rc.sh" ]]; then
+  source "${XDG_CONFIG_HOME:-$HOME/.config}/env/user_rc.sh"
 fi
-export ZSH
 
-# download oh-my-zsh if not present
-[ ! -d "$ZSH" ] && \
-  sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended  --keep-zshrc
+# Respect pre-configured ZSH (e.g. NixOS pkgs.oh-my-zsh), else use XDG config dir
+if [[ -z "${ZSH:-}" ]]; then
+  ZSH="${XDG_CONFIG_HOME:-$HOME/.config}/zsh/oh-my-zsh"
+  export ZSH
+fi
+
+# Use a writable cache directory (required when $ZSH lives on a read-only Nix store)
+: "${ZSH_CACHE_DIR:=${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh}"
+mkdir -p "$ZSH_CACHE_DIR/completions"
+export ZSH_CACHE_DIR
+
+# Disable auto-updates when oh-my-zsh is managed read-only (e.g. Nix store)
+if [[ ! -w "$ZSH" ]]; then
+  DISABLE_AUTO_UPDATE="true"
+fi
+
+# Last-resort bootstrap on unmanaged non-NixOS hosts if oh-my-zsh is not installed
+if [[ ! -d "$ZSH" ]] && command -v curl >/dev/null 2>&1; then
+  sh -c "$(curl -fsSL --connect-timeout 5 https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc
+fi
 
 ZSH_THEME="simple"
 
@@ -26,4 +37,6 @@ VI_MODE_RESET_PROMPT_ON_MODE_CHANGE=true
 # Do not query the user before executing rm *
 setopt RM_STAR_SILENT
 
-source $ZSH/oh-my-zsh.sh
+if [[ -f "$ZSH/oh-my-zsh.sh" ]]; then
+  source "$ZSH/oh-my-zsh.sh"
+fi

@@ -16,6 +16,7 @@ mkFlakeModule.withNixosModule
   (
     {
       lib,
+      pkgs,
       config,
       ...
     }:
@@ -38,9 +39,14 @@ mkFlakeModule.withNixosModule
         };
       };
 
-      # 3. Automatically map each user's declared roles to the host's granted groups
-      config.users.users = lib.mapAttrs (_username: roles: {
-        extraGroups = lib.concatMap (role: config.middle-earth.roles.${role} or [ ]) roles;
-      }) config.middle-earth.userRoles;
+      config = {
+        # Provide pinned Oh My Zsh from the Nix store so interactive shells never curl-bootstrap on NixOS.
+        environment.variables.ZSH = "${pkgs.oh-my-zsh}/share/oh-my-zsh";
+
+        # 3. Automatically map each user's declared roles to the host's granted groups
+        users.users = lib.mapAttrs (_username: roles: {
+          extraGroups = lib.concatMap (role: config.middle-earth.roles.${role} or [ ]) roles;
+        }) config.middle-earth.userRoles;
+      };
     }
   )

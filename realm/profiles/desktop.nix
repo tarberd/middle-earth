@@ -43,6 +43,7 @@ mkFlakeModule.withNixosModule { } (
 
     programs.firefox.enable = true;
     programs.sway.enable = true;
+    security.soteria.enable = true;
 
     nixpkgs.config.allowUnfree = true;
 
@@ -64,8 +65,7 @@ mkFlakeModule.withNixosModule { } (
       swaybg
       waybar
       pavucontrol
-      polkit
-      polkit_gnome
+      xdg-user-dirs
     ];
   }
 )

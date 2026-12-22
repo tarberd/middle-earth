@@ -1,1 +1,1 @@
-swaylock -f --image $HOME/dotfiles/wallpaper/switch_sushi.png
+swaylock -f --image "$HOME/.local/share/wallpapers/switch_sushi.png"
