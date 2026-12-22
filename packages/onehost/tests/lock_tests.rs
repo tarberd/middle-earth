@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use onehost::cli::{
-    self, ApplyArgs, Cli, CliError, Commands, DestroyArgs, ImageBuildArgs, ImageCommand,
-    ImageSubcommands, PlanArgs, StatusArgs,
+    self, ApplyArgs, BackupArgs, Cli, CliError, Commands, DestroyArgs, ImageBuildArgs,
+    ImageCommand, ImageSubcommands, PlanArgs, RestoreArgs, StatusArgs,
 };
 use onehost::config::model::{
     FlavorConfiguration, InstanceConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
 };
-use onehost::lock::{ProcessLockError, ProcessLockGuard};
+use onehost::lock::{
+    DEFAULT_HOST_LOCK_PATH, LOCK_PATH_ENV_VAR, ProcessLockError, ProcessLockGuard,
+};
 use onehost::storage::QemuImgStorage;
 use onehost::xdg::XdgBaseDirectories;
 use onehost_test_support::FakeHypervisor;
@@ -17,7 +19,7 @@ struct LockCliFixture {
     temporary_directory: tempfile::TempDir,
     manifest_path: PathBuf,
     pool_directory: PathBuf,
-    state_home: PathBuf,
+    lock_path: PathBuf,
 }
 
 impl LockCliFixture {
@@ -32,7 +34,7 @@ impl LockCliFixture {
         let nvram_template = base_path.join("OVMF_VARS.fd");
         let ovmf_code = base_path.join("OVMF_CODE.fd");
         let pool_directory = base_path.join("pool-default");
-        let state_home = base_path.join("state-home");
+        let lock_path = base_path.join("run-lock").join("onehost.lock");
 
         std::fs::create_dir_all(&depot_store_dir).expect("create depot store");
         std::fs::create_dir_all(&depot_iso_dir).expect("create depot iso");
@@ -120,19 +122,19 @@ impl LockCliFixture {
             temporary_directory,
             manifest_path,
             pool_directory,
-            state_home,
+            lock_path,
         }
     }
 
     fn xdg(&self) -> XdgBaseDirectories {
-        let state_home_value = self.state_home.to_string_lossy().to_string();
+        let lock_path_value = self.lock_path.to_string_lossy().to_string();
         let home_value = self
             .temporary_directory
             .path()
             .to_string_lossy()
             .to_string();
         XdgBaseDirectories::from_environment_lookup(move |key| match key {
-            "XDG_STATE_HOME" => Some(state_home_value.clone()),
+            LOCK_PATH_ENV_VAR => Some(lock_path_value.clone()),
             "HOME" => Some(home_value.clone()),
             _ => None,
         })
@@ -146,8 +148,26 @@ impl LockCliFixture {
     }
 
     fn expected_lock_path(&self) -> PathBuf {
-        self.state_home.join("onehost").join("onehost.lock")
+        self.lock_path.clone()
     }
+}
+
+#[test]
+fn test_lock_path_defaults_to_host_global_path_and_rejects_relative_override() {
+    let default_env = XdgBaseDirectories::from_environment_lookup(|_| None);
+    let resolved_default =
+        ProcessLockGuard::resolve_lock_path(&default_env).expect("resolve default lock path");
+    assert_eq!(resolved_default, PathBuf::from(DEFAULT_HOST_LOCK_PATH));
+
+    let relative_env = XdgBaseDirectories::from_environment_lookup(|key| match key {
+        LOCK_PATH_ENV_VAR => Some("relative/onehost.lock".to_string()),
+        _ => None,
+    });
+    assert!(matches!(
+        ProcessLockGuard::resolve_lock_path(&relative_env),
+        Err(ProcessLockError::RelativeLockPath { provided_path })
+            if provided_path == std::path::Path::new("relative/onehost.lock")
+    ));
 }
 
 #[test]
@@ -155,11 +175,11 @@ fn test_process_lock_acquires_blocks_second_caller_and_releases_on_drop() {
     let fixture = LockCliFixture::new();
     let xdg = fixture.xdg();
 
-    let first_lock = ProcessLockGuard::acquire_from_xdg(&xdg).expect("first lock succeeds");
+    let first_lock = ProcessLockGuard::acquire_from_environment(&xdg).expect("first lock succeeds");
     assert_eq!(first_lock.lock_path, fixture.expected_lock_path());
     assert!(first_lock.lock_path.exists());
 
-    let second_attempt = ProcessLockGuard::acquire_from_xdg(&xdg);
+    let second_attempt = ProcessLockGuard::acquire_from_environment(&xdg);
     assert!(matches!(
         second_attempt,
         Err(ProcessLockError::AlreadyLocked { ref path }) if *path == fixture.expected_lock_path()
@@ -167,8 +187,8 @@ fn test_process_lock_acquires_blocks_second_caller_and_releases_on_drop() {
 
     drop(first_lock);
 
-    let reacquired =
-        ProcessLockGuard::acquire_from_xdg(&xdg).expect("lock reacquires cleanly after drop");
+    let reacquired = ProcessLockGuard::acquire_from_environment(&xdg)
+        .expect("lock reacquires cleanly after drop");
     assert_eq!(reacquired.lock_path, fixture.expected_lock_path());
 }
 
@@ -176,7 +196,7 @@ fn test_process_lock_acquires_blocks_second_caller_and_releases_on_drop() {
 fn test_mutating_commands_fail_immediately_when_lock_is_held() {
     let fixture = LockCliFixture::new();
     let xdg = fixture.xdg();
-    let held_lock = ProcessLockGuard::acquire_from_xdg(&xdg).expect("hold lock");
+    let held_lock = ProcessLockGuard::acquire_from_environment(&xdg).expect("hold lock");
 
     let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.pool_xml());
     let storage = QemuImgStorage::new();
@@ -190,6 +210,17 @@ fn test_mutating_commands_fail_immediately_when_lock_is_held() {
             instance: "win-lock-test".to_string(),
             force: true,
             auto_approve: true,
+        }),
+        Commands::Backup(BackupArgs {
+            instance: "win-lock-test".to_string(),
+            target_dir: Some(fixture.temporary_directory.path().join("backup-out")),
+            crash_consistent: true,
+            no_compress: false,
+        }),
+        Commands::Restore(RestoreArgs {
+            backup_dir: fixture.temporary_directory.path().join("backup-in"),
+            pool: Some("default".to_string()),
+            allow_overwrite: false,
         }),
         Commands::Image(ImageCommand {
             action: ImageSubcommands::Build(ImageBuildArgs {
@@ -216,7 +247,7 @@ fn test_mutating_commands_fail_immediately_when_lock_is_held() {
         })
         .collect();
 
-    assert_eq!(errors.len(), 3);
+    assert_eq!(errors.len(), 5);
     assert!(errors.iter().all(|error| matches!(
         error,
         CliError::ProcessLockError(ProcessLockError::AlreadyLocked { path })
@@ -230,7 +261,7 @@ fn test_mutating_commands_fail_immediately_when_lock_is_held() {
 fn test_non_mutating_commands_succeed_while_lock_is_held() {
     let fixture = LockCliFixture::new();
     let xdg = fixture.xdg();
-    let held_lock = ProcessLockGuard::acquire_from_xdg(&xdg).expect("hold lock");
+    let held_lock = ProcessLockGuard::acquire_from_environment(&xdg).expect("hold lock");
 
     let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.pool_xml());
     let storage = QemuImgStorage::new();
@@ -282,8 +313,8 @@ fn test_lock_is_released_after_mutating_command_completes_or_fails() {
     assert!(fail_result.is_err());
 
     // Lock must be free immediately after failure
-    let lock_after_failure =
-        ProcessLockGuard::acquire_from_xdg(&xdg).expect("lock released after failed command");
+    let lock_after_failure = ProcessLockGuard::acquire_from_environment(&xdg)
+        .expect("lock released after failed command");
     drop(lock_after_failure);
 
     // 2. Successful mutating command must release lock upon completion
@@ -296,13 +327,18 @@ fn test_lock_is_released_after_mutating_command_completes_or_fails() {
         }),
     };
     let mut ok_output = Vec::new();
-    let ok_exit =
-        cli::dispatch_with_xdg(succeeding_apply, &hypervisor, &storage, &xdg, &mut ok_output)
-            .expect("apply succeeds");
+    let ok_exit = cli::dispatch_with_xdg(
+        succeeding_apply,
+        &hypervisor,
+        &storage,
+        &xdg,
+        &mut ok_output,
+    )
+    .expect("apply succeeds");
     assert_eq!(ok_exit, 0);
 
-    let lock_after_success =
-        ProcessLockGuard::acquire_from_xdg(&xdg).expect("lock released after successful command");
+    let lock_after_success = ProcessLockGuard::acquire_from_environment(&xdg)
+        .expect("lock released after successful command");
     drop(lock_after_success);
 }
 
@@ -310,10 +346,10 @@ fn test_lock_is_released_after_mutating_command_completes_or_fails() {
 fn test_onehost_binary_exits_nonzero_with_lock_contention_error_across_processes() {
     let fixture = LockCliFixture::new();
     let xdg = fixture.xdg();
-    let held_lock = ProcessLockGuard::acquire_from_xdg(&xdg).expect("hold parent lock");
+    let held_lock = ProcessLockGuard::acquire_from_environment(&xdg).expect("hold parent lock");
 
     let binary_output = std::process::Command::new(env!("CARGO_BIN_EXE_onehost"))
-        .env("XDG_STATE_HOME", &fixture.state_home)
+        .env(LOCK_PATH_ENV_VAR, &fixture.lock_path)
         .args([
             "apply",
             "--manifest",

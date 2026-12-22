@@ -5,8 +5,7 @@ use onehost::backup::model::{
     BackupConsistencyLevel, BackupManifest, BackupOptions, DiskBackupEntry, RestoreOptions,
 };
 use onehost::backup::{
-    BackupEngine, BackupError, RestoreEngine, RestoreError,
-    format_epoch_seconds_to_backup_dir_name,
+    BackupEngine, BackupError, RestoreEngine, RestoreError, format_epoch_seconds_to_backup_dir_name,
 };
 use onehost::config::model::InstanceUuid;
 use onehost::hypervisor::traits::{DomainInfo, DomainState};
@@ -1483,5 +1482,84 @@ fn test_offline_backup_rejects_dangling_snapshot() {
     assert!(
         matches!(result, Err(BackupError::DanglingOfflineSnapshot { .. })),
         "Offline backup must reject a shutoff VM still attached to a dangling .snap file"
+    );
+}
+
+#[test]
+fn test_online_backup_vss_fallback_cleans_leftover_unattached_snapshot_file() {
+    let instance_name = "win11-vss-leftover-snap";
+    let instance_uuid_literal = "8c7d6e5f-4a3b-4210-d987-543210fedcba";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_directory = temporary_directory.path().join("depot");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = depot_directory.join("backup");
+    let nvram_directory = temporary_directory.path().join("nvram");
+
+    std::fs::create_dir_all(&depot_directory).expect("create depot dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let base_path = depot_directory.join("win11-base.qcow2");
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base disk");
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_VSS_FALLBACK").expect("write nvram");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &overlay_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Running,
+        vcpu_count: Some(4),
+        memory_kib: Some(8_388_608),
+        autostart: true,
+    };
+
+    let hypervisor = FakeHypervisor::new()
+        .with_domain(domain_info, &domain_xml)
+        .with_quiesce_failure_leaving_snapshot_files(true);
+    let engine = BackupEngine::new(&hypervisor, &storage);
+
+    let manifest = engine
+        .backup_instance(
+            instance_name,
+            &backup_directory,
+            &BackupOptions::default(),
+            None,
+        )
+        .expect("Crash-consistent fallback must clean leftover .snap file from failed VSS quiesce");
+
+    let leftover_snap_path = pool_directory.join(format!("{instance_name}.sda.snap"));
+    assert_eq!(
+        manifest.consistency_level,
+        BackupConsistencyLevel::CrashConsistent
+    );
+    assert_eq!(manifest.disks.len(), 1);
+    assert_eq!(manifest.disks[0].backing_file, Some(base_path));
+    assert!(
+        !leftover_snap_path.exists(),
+        "Snapshot file must be unlinked after fallback backup completes"
+    );
+    let snapshot = hypervisor.snapshot();
+    assert_eq!(
+        snapshot
+            .domains
+            .get(instance_name)
+            .expect("domain entry")
+            .block_devices[0]
+            .source_file,
+        Some(overlay_path)
     );
 }

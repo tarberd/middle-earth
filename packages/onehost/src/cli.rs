@@ -15,8 +15,8 @@ use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
 };
-use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
 use crate::image::iso_builder::BaseIsoBuilder;
+use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
 use crate::lifecycle::{
     DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
     InstancePlanAction, LifecycleError, OnehostPlan, find_primary_disk_path,
@@ -270,11 +270,13 @@ fn resolve_manifest_path_with_xdg(
     xdg_directories: &XdgBaseDirectories,
 ) -> Result<PathBuf, CliError> {
     match explicit_path {
-        Some(path) => (path.exists())
-            .then(|| path.to_path_buf())
-            .ok_or_else(|| CliError::ManifestNotFound {
-                path: path.to_path_buf(),
-            }),
+        Some(path) => {
+            (path.exists())
+                .then(|| path.to_path_buf())
+                .ok_or_else(|| CliError::ManifestNotFound {
+                    path: path.to_path_buf(),
+                })
+        }
         None => {
             let current_dir_manifest = PathBuf::from("onehost.json");
             if current_dir_manifest.exists() {
@@ -422,7 +424,9 @@ pub fn collect_status_reports<H: Hypervisor>(
             let inspection = storage.inspect_image(&overlay_path).ok();
             let overlay_exists = inspection.is_some();
 
-            let domain_state = domain_info.as_ref().map(|info| format_domain_state(info.state));
+            let domain_state = domain_info
+                .as_ref()
+                .map(|info| format_domain_state(info.state));
             let vcpus = domain_info.as_ref().and_then(|info| info.vcpu_count);
             let memory_kib = domain_info.as_ref().and_then(|info| info.memory_kib);
             let virtual_size_bytes = inspection.as_ref().map(|info| info.virtual_size_bytes);
@@ -479,7 +483,9 @@ pub fn collect_status_reports<H: Hypervisor>(
             Ok(InstanceStatusReport {
                 instance_name: domain_name,
                 management,
-                domain_state: domain_info.as_ref().map(|info| format_domain_state(info.state)),
+                domain_state: domain_info
+                    .as_ref()
+                    .map(|info| format_domain_state(info.state)),
                 vcpus: domain_info.as_ref().and_then(|info| info.vcpu_count),
                 memory_kib: domain_info.as_ref().and_then(|info| info.memory_kib),
                 declared_pool: None,
@@ -492,10 +498,7 @@ pub fn collect_status_reports<H: Hypervisor>(
         })
         .collect::<Result<Vec<InstanceStatusReport>, CliError>>()?;
 
-    Ok(declared_reports
-        .into_iter()
-        .chain(extra_reports)
-        .collect())
+    Ok(declared_reports.into_iter().chain(extra_reports).collect())
 }
 
 fn format_domain_state(state: DomainState) -> String {
@@ -584,7 +587,14 @@ pub fn dispatch<H: Hypervisor, W: Write>(
 ) -> Result<i32, CliError> {
     let xdg_directories = XdgBaseDirectories::from_process_environment();
     let mut stdin_lock = io::stdin().lock();
-    dispatch_with_io(cli, hypervisor, storage, &xdg_directories, &mut stdin_lock, output)
+    dispatch_with_io(
+        cli,
+        hypervisor,
+        storage,
+        &xdg_directories,
+        &mut stdin_lock,
+        output,
+    )
 }
 
 /// Dispatches a parsed CLI command with an explicit XDG directory resolver and process stdin.
@@ -596,7 +606,14 @@ pub fn dispatch_with_xdg<H: Hypervisor, W: Write>(
     output: &mut W,
 ) -> Result<i32, CliError> {
     let mut stdin_lock = io::stdin().lock();
-    dispatch_with_io(cli, hypervisor, storage, xdg_directories, &mut stdin_lock, output)
+    dispatch_with_io(
+        cli,
+        hypervisor,
+        storage,
+        xdg_directories,
+        &mut stdin_lock,
+        output,
+    )
 }
 
 /// Dispatches a parsed CLI command to the appropriate imperative lifecycle shell with explicit XDG and I/O handles.
@@ -633,7 +650,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
         }
 
         Commands::Apply(args) => {
-            let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+            let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
@@ -654,11 +671,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
             if !args.auto_approve && has_mutations {
                 let formatted_plan = format_plan_human_readable(&plan);
                 writeln!(output, "{formatted_plan}\n")?;
-                confirm_operator_approval(
-                    "Do you want to perform these actions?",
-                    input,
-                    output,
-                )?;
+                confirm_operator_approval("Do you want to perform these actions?", input, output)?;
             }
 
             let applier = DomainLifecycleApplier::new(hypervisor, storage);
@@ -674,7 +687,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
         }
 
         Commands::Destroy(args) => {
-            let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+            let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
@@ -706,6 +719,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
         }
 
         Commands::Backup(args) => {
+            let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
             let manifest = match manifest_path {
@@ -725,7 +739,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     let base_depot_backups = manifest
                         .as_ref()
                         .map(|item| item.storage.depot_backup_dir.clone())
-                        .unwrap_or_else(|| PathBuf::from("/data/depot/backups"));
+                        .unwrap_or_else(|| PathBuf::from("/data/state/onehost/backup"));
 
                     let timestamp = generate_utc_backup_dir_name();
 
@@ -752,11 +766,13 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     target_directory.display()
                 )?;
             }
+            drop(lock_guard);
 
             Ok(0)
         }
 
         Commands::Restore(args) => {
+            let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
             let manifest = match manifest_path {
@@ -787,13 +803,14 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                 "Restore complete! Instance successfully restored from: {}",
                 args.backup_dir.display()
             )?;
+            drop(lock_guard);
 
             Ok(0)
         }
 
         Commands::Image(ImageCommand { action }) => match action {
             ImageSubcommands::Build(args) => {
-                let lock_guard = ProcessLockGuard::acquire_from_xdg(xdg_directories)?;
+                let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
                 let manifest_path =
                     resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
                 let manifest = ManifestLoader::load_from_path(&manifest_path)?;
@@ -806,8 +823,8 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     cpu_count: args.cpus,
                 };
 
-                let builder = ImageBuilder::new(storage)
-                    .with_base_iso_builder(BaseIsoBuilder::new(storage));
+                let builder =
+                    ImageBuilder::new(storage).with_base_iso_builder(BaseIsoBuilder::new(storage));
                 let outcome = builder.build_image(&manifest, &image_tag, &build_options)?;
 
                 match outcome {

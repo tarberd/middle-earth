@@ -114,12 +114,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         });
 
         let golden_master_filename = match (instance_declaration, &base_image_hash) {
-            (Some(declaration), Some(hash)) => Some(
-                ContentAddressedImageResolver::resolve_base_image_filename(
+            (Some(declaration), Some(hash)) => {
+                Some(ContentAddressedImageResolver::resolve_base_image_filename(
                     &declaration.image,
                     hash,
-                ),
-            ),
+                ))
+            }
             _ => disk_entries
                 .iter()
                 .find_map(|disk| disk.backing_file.as_ref())
@@ -134,8 +134,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             .map(|backing_path| self.storage.compute_file_sha256(backing_path))
             .transpose()?;
 
-        let storage_pool = instance_declaration
-            .and_then(|declaration| declaration.effective_pool(instance_name).ok().map(ToString::to_string));
+        let storage_pool = instance_declaration.and_then(|declaration| {
+            declaration
+                .effective_pool(instance_name)
+                .ok()
+                .map(ToString::to_string)
+        });
 
         let timestamp = options
             .timestamp
@@ -219,6 +223,30 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             .collect()
     }
 
+    fn remove_unattached_snapshot_files(
+        &self,
+        instance_name: &str,
+        active_snapshots: &[ActiveSnapshotInfo],
+        attached_paths: &[PathBuf],
+        warning_message: &str,
+    ) -> Result<(), BackupError> {
+        active_snapshots.iter().try_fold((), |(), snapshot| {
+            let is_attached = attached_paths
+                .iter()
+                .any(|attached_path| attached_path == &snapshot.snapshot_path);
+            if snapshot.snapshot_path.exists() && !is_attached {
+                tracing::warn!(
+                    instance_name = %instance_name,
+                    target_device = %snapshot.target_device,
+                    snapshot_path = %snapshot.snapshot_path.display(),
+                    "{warning_message}"
+                );
+                self.storage.delete_image(&snapshot.snapshot_path)?;
+            }
+            Ok::<(), BackupError>(())
+        })
+    }
+
     fn perform_online_backup(
         &self,
         instance_name: &str,
@@ -234,18 +262,17 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             .filter_map(|device| build_active_snapshot_info(instance_name, device))
             .collect();
 
-        active_snapshots.iter().try_fold((), |(), snapshot| {
-            if snapshot.snapshot_path.exists() {
-                tracing::warn!(
-                    instance_name = %instance_name,
-                    target_device = %snapshot.target_device,
-                    snapshot_path = %snapshot.snapshot_path.display(),
-                    "Removing stale unattached backup snapshot before creating new snapshot"
-                );
-                self.storage.delete_image(&snapshot.snapshot_path)?;
-            }
-            Ok::<(), BackupError>(())
-        })?;
+        let initial_attached_paths: Vec<PathBuf> = recovered_devices
+            .iter()
+            .filter_map(|device| device.source_file.clone())
+            .collect();
+
+        self.remove_unattached_snapshot_files(
+            instance_name,
+            &active_snapshots,
+            &initial_attached_paths,
+            "Removing stale unattached backup snapshot before creating new snapshot",
+        )?;
 
         let disk_specifications: Vec<DiskSnapshotSpecification> = active_snapshots
             .iter()
@@ -271,6 +298,20 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                         error = %quiesce_error,
                         "VSS quiesced snapshot failed; falling back to crash-consistent snapshot"
                     );
+
+                    let post_quiesce_attached_paths: Vec<PathBuf> = self
+                        .hypervisor
+                        .list_block_devices(instance_name)?
+                        .into_iter()
+                        .filter_map(|device| device.source_file)
+                        .collect();
+
+                    self.remove_unattached_snapshot_files(
+                        instance_name,
+                        &active_snapshots,
+                        &post_quiesce_attached_paths,
+                        "Removing leftover unattached backup snapshot from failed VSS quiesce before crash-consistent retry",
+                    )?;
 
                     self.hypervisor.create_snapshot(
                         instance_name,
@@ -427,7 +468,8 @@ fn build_active_snapshot_info(
 ) -> Option<ActiveSnapshotInfo> {
     let base_path = device.source_file.clone()?;
     let parent_directory = base_path.parent().unwrap_or_else(|| Path::new("."));
-    let snapshot_path = parent_directory.join(snapshot_filename(instance_name, &device.target_device));
+    let snapshot_path =
+        parent_directory.join(snapshot_filename(instance_name, &device.target_device));
 
     Some(ActiveSnapshotInfo {
         target_device: device.target_device.clone(),

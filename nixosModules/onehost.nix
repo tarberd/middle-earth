@@ -63,9 +63,8 @@ mkFlakeModule.withNixosModule { } (
 
             local BACKUPS=()
             mapfile -t BACKUPS < <(
-              find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%T@ %h\n' \
-                | sort -rn \
-                | cut -d' ' -f2-
+              find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%h\n' \
+                | LC_ALL=C sort -r
             )
 
             local TOTAL="''${#BACKUPS[@]}"
@@ -174,6 +173,11 @@ mkFlakeModule.withNixosModule { } (
     };
 
     config = lib.mkIf cfg.enable {
+      systemd.tmpfiles.rules = [
+        "d /run/lock/onehost 2775 root libvirtd -"
+        "f /run/lock/onehost/onehost.lock 0660 root libvirtd -"
+      ];
+
       systemd.services.onehost-backup = {
         description = "Scheduled thin backup for onehost-managed Libvirt VMs";
         after = [ "libvirtd.service" ];

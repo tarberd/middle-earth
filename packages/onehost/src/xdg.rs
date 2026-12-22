@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -17,17 +16,6 @@ pub enum XdgDirectoryResolutionError {
         "Cannot resolve fallback for '{fallback_target}': the $HOME environment variable is not set"
     )]
     MissingHomeDirectory { fallback_target: String },
-
-    #[error(
-        "XDG_RUNTIME_DIR environment variable is not set and no secure user runtime directory could be determined"
-    )]
-    MissingRuntimeDirectory,
-
-    #[error("Failed to create application directory at '{path}': {source}")]
-    DirectoryCreationFailed {
-        path: PathBuf,
-        source: std::io::Error,
-    },
 }
 
 /// Type alias for environment lookup functions facilitating hermetic unit testing.
@@ -57,6 +45,11 @@ impl XdgBaseDirectories {
         }
     }
 
+    /// Looks up an environment variable using this resolver's configured lookup strategy.
+    pub fn lookup_variable(&self, variable_name: &str) -> Option<String> {
+        (self.environment_lookup)(variable_name)
+    }
+
     /// Resolves `$XDG_CONFIG_HOME`, falling back to `$HOME/.config` if unset.
     pub fn configuration_home(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
         self.resolve_directory_with_fallback("XDG_CONFIG_HOME", ".config")
@@ -65,23 +58,6 @@ impl XdgBaseDirectories {
     /// Resolves `$XDG_CACHE_HOME`, falling back to `$HOME/.cache` if unset.
     pub fn cache_home(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
         self.resolve_directory_with_fallback("XDG_CACHE_HOME", ".cache")
-    }
-
-    /// Resolves `$XDG_DATA_HOME`, falling back to `$HOME/.local/share` if unset.
-    pub fn data_home(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        self.resolve_directory_with_fallback("XDG_DATA_HOME", ".local/share")
-    }
-
-    /// Resolves `$XDG_STATE_HOME`, falling back to `$HOME/.local/state` if unset.
-    pub fn state_home(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        self.resolve_directory_with_fallback("XDG_STATE_HOME", ".local/state")
-    }
-
-    /// Resolves `$XDG_RUNTIME_DIR`. Fails explicitly if unset to adhere to zero-default safety.
-    pub fn runtime_directory(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        (self.environment_lookup)("XDG_RUNTIME_DIR")
-            .ok_or(XdgDirectoryResolutionError::MissingRuntimeDirectory)
-            .and_then(|raw_value| validate_absolute_path("XDG_RUNTIME_DIR", raw_value))
     }
 
     /// Returns the application configuration directory: `$XDG_CONFIG_HOME/onehost`.
@@ -93,43 +69,6 @@ impl XdgBaseDirectories {
     /// Returns the application cache directory: `$XDG_CACHE_HOME/onehost`.
     pub fn onehost_cache_directory(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
         self.cache_home().map(|directory| directory.join("onehost"))
-    }
-
-    /// Returns the application data directory: `$XDG_DATA_HOME/onehost`.
-    pub fn onehost_data_directory(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        self.data_home().map(|directory| directory.join("onehost"))
-    }
-
-    /// Returns the application state directory: `$XDG_STATE_HOME/onehost`.
-    pub fn onehost_state_directory(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        self.state_home().map(|directory| directory.join("onehost"))
-    }
-
-    /// Returns the application runtime directory: `$XDG_RUNTIME_DIR/onehost`.
-    pub fn onehost_runtime_directory(&self) -> Result<PathBuf, XdgDirectoryResolutionError> {
-        self.runtime_directory()
-            .map(|directory| directory.join("onehost"))
-    }
-
-    /// Creates all application directories on the filesystem if they do not already exist.
-    pub fn ensure_application_directories_exist(&self) -> Result<(), XdgDirectoryResolutionError> {
-        [
-            self.onehost_configuration_directory()?,
-            self.onehost_cache_directory()?,
-            self.onehost_data_directory()?,
-            self.onehost_state_directory()?,
-            self.onehost_runtime_directory()?,
-        ]
-        .into_iter()
-        .filter(|directory| !directory.exists())
-        .try_fold((), |(), directory| {
-            fs::create_dir_all(&directory).map_err(|source| {
-                XdgDirectoryResolutionError::DirectoryCreationFailed {
-                    path: directory,
-                    source,
-                }
-            })
-        })
     }
 
     fn resolve_directory_with_fallback(

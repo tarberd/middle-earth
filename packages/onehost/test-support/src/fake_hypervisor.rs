@@ -24,6 +24,7 @@ pub struct FakeHypervisorState {
     pub injected_domain_errors: HashMap<String, String>,
     pub injected_pool_errors: HashMap<String, String>,
     pub fail_quiesce: bool,
+    pub fail_quiesce_leaving_snapshot_files: bool,
 }
 
 /// In-memory fake hypervisor implementing the `Hypervisor` trait boundary port.
@@ -162,6 +163,16 @@ impl FakeHypervisor {
     pub fn with_quiesce_failure(self, fail_quiesce: bool) -> Self {
         if let Ok(mut locked_state) = self.state.lock() {
             locked_state.fail_quiesce = fail_quiesce;
+        }
+        self
+    }
+
+    /// Functional builder: simulates a libvirt `--quiesce` failure that creates
+    /// unattached `.snap` files on disk before failing guest freeze.
+    pub fn with_quiesce_failure_leaving_snapshot_files(self, leave_files: bool) -> Self {
+        if let Ok(mut locked_state) = self.state.lock() {
+            locked_state.fail_quiesce = leave_files;
+            locked_state.fail_quiesce_leaving_snapshot_files = leave_files;
         }
         self
     }
@@ -401,6 +412,19 @@ impl Hypervisor for FakeHypervisor {
             .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
 
         if quiesce && locked_state.fail_quiesce {
+            if locked_state.fail_quiesce_leaving_snapshot_files {
+                let created_leftovers: Vec<std::io::Result<std::fs::File>> = disk_specifications
+                    .iter()
+                    .filter(|spec| {
+                        spec.snapshot_file_path
+                            .parent()
+                            .is_some_and(|parent| parent.exists())
+                    })
+                    .map(|spec| std::fs::File::create(&spec.snapshot_file_path))
+                    .collect();
+                drop(created_leftovers);
+            }
+
             Err(HypervisorError::CommandExecutionFailed {
                 command: format!(
                     "virsh snapshot-create-as {domain_name} {snapshot_name} --quiesce"

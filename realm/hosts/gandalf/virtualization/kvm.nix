@@ -243,6 +243,9 @@ mkFlakeModule.withNixosModule { } (
 
     virtualisation.libvirtd = {
       enable = true;
+      onBoot = "ignore";
+      onShutdown = "shutdown";
+      parallelShutdown = 4;
       qemu = {
         package = pkgs.qemu_kvm;
         runAsRoot = true;

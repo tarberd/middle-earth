@@ -4,16 +4,21 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::xdg::{XdgBaseDirectories, XdgDirectoryResolutionError};
+use crate::xdg::XdgBaseDirectories;
+
+/// Default host-global advisory lock path shared across root services and libvirtd operators.
+pub const DEFAULT_HOST_LOCK_PATH: &str = "/run/lock/onehost/onehost.lock";
+
+/// Environment variable overriding the host-global lock file path (must be absolute).
+pub const LOCK_PATH_ENV_VAR: &str = "ONEHOST_LOCK_PATH";
 
 /// Enumerates errors that can occur when acquiring the exclusive host process lock.
 #[derive(Debug, Error)]
 pub enum ProcessLockError {
-    #[error("Failed to resolve XDG state directory for process lock: {source}")]
-    StateDirectoryResolutionFailed {
-        #[from]
-        source: XdgDirectoryResolutionError,
-    },
+    #[error(
+        "Environment variable '{LOCK_PATH_ENV_VAR}' must be an absolute path, but got relative path: {provided_path}"
+    )]
+    RelativeLockPath { provided_path: PathBuf },
 
     #[error("Failed to create process lock parent directory '{path}': {source}")]
     DirectoryCreationFailed { path: PathBuf, source: io::Error },
@@ -38,13 +43,32 @@ pub struct ProcessLockGuard {
 }
 
 impl ProcessLockGuard {
-    /// Resolves `$XDG_STATE_HOME/onehost/onehost.lock` and acquires an exclusive non-blocking advisory lock.
-    pub fn acquire_from_xdg(
+    /// Resolves the effective host-global lock path (`$ONEHOST_LOCK_PATH` if set, otherwise
+    /// `/run/lock/onehost/onehost.lock`) without touching the filesystem.
+    pub fn resolve_lock_path(
+        xdg_directories: &XdgBaseDirectories,
+    ) -> Result<PathBuf, ProcessLockError> {
+        match xdg_directories.lookup_variable(LOCK_PATH_ENV_VAR) {
+            Some(raw_path) => {
+                let candidate = PathBuf::from(raw_path);
+                if candidate.is_absolute() {
+                    Ok(candidate)
+                } else {
+                    Err(ProcessLockError::RelativeLockPath {
+                        provided_path: candidate,
+                    })
+                }
+            }
+            None => Ok(PathBuf::from(DEFAULT_HOST_LOCK_PATH)),
+        }
+    }
+
+    /// Resolves `$ONEHOST_LOCK_PATH` (or defaults to `/run/lock/onehost/onehost.lock`)
+    /// and acquires an exclusive non-blocking advisory lock.
+    pub fn acquire_from_environment(
         xdg_directories: &XdgBaseDirectories,
     ) -> Result<Self, ProcessLockError> {
-        let lock_path = xdg_directories
-            .onehost_state_directory()?
-            .join("onehost.lock");
+        let lock_path = Self::resolve_lock_path(xdg_directories)?;
         Self::acquire_at(&lock_path)
     }
 

@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use onehost::cli::{
-    self, Cli, Commands, DomainManagementKind, InstanceStatusReport, StatusArgs,
-};
+use onehost::cli::{self, Cli, Commands, DomainManagementKind, InstanceStatusReport, StatusArgs};
 use onehost::config::model::{
     FlavorConfiguration, InstanceConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
 };
@@ -135,10 +133,11 @@ impl OrphanTestFixture {
     }
 
     fn xdg(&self) -> XdgBaseDirectories {
-        let state_home = self
+        let lock_path = self
             .temporary_directory
             .path()
-            .join("state")
+            .join("run-lock")
+            .join("onehost.lock")
             .to_string_lossy()
             .to_string();
         let home_dir = self
@@ -147,7 +146,7 @@ impl OrphanTestFixture {
             .to_string_lossy()
             .to_string();
         XdgBaseDirectories::from_environment_lookup(move |key| match key {
-            "XDG_STATE_HOME" => Some(state_home.clone()),
+            "ONEHOST_LOCK_PATH" => Some(lock_path.clone()),
             "HOME" => Some(home_dir.clone()),
             _ => None,
         })
@@ -289,7 +288,11 @@ fn test_destroy_always_unlinks_overlay_disk_along_with_undefining_domain() {
 
     let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &fixture.storage);
     destroyer
-        .destroy("win11-gollum", &fixture.manifest, &DestroyOptions::default())
+        .destroy(
+            "win11-gollum",
+            &fixture.manifest,
+            &DestroyOptions::default(),
+        )
         .expect("destroy succeeds");
 
     assert!(hypervisor.domain_info("win11-gollum").is_err());

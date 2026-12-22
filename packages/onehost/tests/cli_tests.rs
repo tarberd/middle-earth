@@ -12,10 +12,10 @@ use onehost::config::model::{
 };
 use onehost::hypervisor::Hypervisor;
 use onehost::hypervisor::traits::{DomainInfo, DomainState};
-use onehost_test_support::FakeHypervisor;
 use onehost::lifecycle::planner::OnehostPlan;
 use onehost::storage::QemuImgStorage;
 use onehost::xdg::XdgBaseDirectories;
+use onehost_test_support::FakeHypervisor;
 
 pub struct CliTestFixture {
     pub temporary_directory: tempfile::TempDir,
@@ -171,10 +171,11 @@ impl CliTestFixture {
     }
 
     fn xdg(&self) -> XdgBaseDirectories {
-        let state_home = self
+        let lock_path = self
             .temporary_directory
             .path()
-            .join("xdg-state")
+            .join("run-lock")
+            .join("onehost.lock")
             .to_string_lossy()
             .to_string();
         let home_dir = self
@@ -183,7 +184,7 @@ impl CliTestFixture {
             .to_string_lossy()
             .to_string();
         XdgBaseDirectories::from_environment_lookup(move |key| match key {
-            "XDG_STATE_HOME" => Some(state_home.clone()),
+            "ONEHOST_LOCK_PATH" => Some(lock_path.clone()),
             "HOME" => Some(home_dir.clone()),
             _ => None,
         })
@@ -357,12 +358,10 @@ fn test_cli_backup_creates_staged_artifacts() {
     let nvram_path = fixture.nvram_directory.join("win-workstation_VARS.fd");
     std::fs::write(&nvram_path, b"NVRAM_DATA").expect("write nvram");
 
-    let domain_xml = fixture
-        .template_xml_content()
-        .replace(
-            "/dummy-template-disk.qcow2",
-            &overlay_path.to_string_lossy(),
-        );
+    let domain_xml = fixture.template_xml_content().replace(
+        "/dummy-template-disk.qcow2",
+        &overlay_path.to_string_lossy(),
+    );
     let target_backup_directory = fixture
         .temporary_directory
         .path()
@@ -389,8 +388,14 @@ fn test_cli_backup_creates_staged_artifacts() {
     };
 
     let mut output_buffer = Vec::new();
-    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
-        .expect("dispatch backup succeeds");
+    let exit_code = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    )
+    .expect("dispatch backup succeeds");
 
     assert_eq!(exit_code, 0);
 
@@ -463,8 +468,14 @@ fn test_cli_restore_restores_from_staged_directory() {
     };
 
     let mut output_buffer = Vec::new();
-    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
-        .expect("dispatch restore succeeds");
+    let exit_code = cli::dispatch_with_xdg(
+        cli_args,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output_buffer,
+    )
+    .expect("dispatch restore succeeds");
 
     assert_eq!(exit_code, 0);
 
@@ -693,7 +704,10 @@ fn test_cli_apply_requires_confirmation_when_auto_approve_is_false() {
         &mut decline_input,
         &mut decline_output,
     );
-    assert!(matches!(decline_result, Err(cli::CliError::OperationCancelled)));
+    assert!(matches!(
+        decline_result,
+        Err(cli::CliError::OperationCancelled)
+    ));
     assert!(hypervisor.domain_info("win-workstation").is_err());
 
     // 2. Typing "yes" proceeds and reconciles infrastructure
