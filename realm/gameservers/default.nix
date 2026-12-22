@@ -48,7 +48,7 @@ mkFlakeModule
     ];
   }
   {
-    inherit terraformConfiguration;
+    inherit terraformConfiguration tofuWithPlugins;
     plan = makeRunner "gameservers-plan" "plan";
     apply = makeRunner "gameservers-apply" "apply";
     destroy = makeRunner "gameservers-destroy" "destroy";

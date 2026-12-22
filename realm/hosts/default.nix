@@ -7,6 +7,5 @@ mkFlakeModule {
     ./gandalf
     ./sauron
     ./shire
-    ./smeagol
   ];
 } { }

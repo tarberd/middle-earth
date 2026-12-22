@@ -138,15 +138,6 @@ let
       aliases = [ "palworld-arnh.${domains.root}" ];
       dhcpStatic = false;
     };
-    factorio-trutas = {
-      subnet = "dmz";
-      ipv4 = "10.100.2.101";
-      ipv6 = "2a0f:9400:738f:2::101";
-      mac = null;
-      fqdn = "factorio-trutas.${domains.shire}";
-      aliases = [ "factorio-trutas.${domains.root}" ];
-      dhcpStatic = false;
-    };
   };
 
   wireguard = {
@@ -167,6 +158,11 @@ let
         subnets.dmz.cidr6
       ];
     };
+    clients = {
+      publicKey = "I18UNOfatBXOPFKNGPvcvcblT6u84Q+Tzgp6HzFr61w=";
+      listenPort = 51821;
+      peers = { };
+    };
   };
 
   portForwards = [
@@ -178,11 +174,11 @@ let
       toAddr = hosts.palworld-arnh.ipv4;
     }
     {
-      service = "factorio";
-      port = 34197;
+      service = "wg-clients";
+      port = wireguard.clients.listenPort;
       protocol = "udp";
-      toPort = 34197;
-      toAddr = hosts.factorio-trutas.ipv4;
+      toPort = wireguard.clients.listenPort;
+      toAddr = wireguard.shire.ipv4;
     }
   ];
 

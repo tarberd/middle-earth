@@ -7,7 +7,6 @@
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
-  lib = pkgs.lib;
 
   upstreamVersion = "B8-rc1";
   chocoVersion = "0.8.0-rc1";

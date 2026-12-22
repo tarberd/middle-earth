@@ -42,6 +42,16 @@ mkFlakeModule { } {
           HOME="$TMPDIR" tofu validate
           touch "$out"
         '';
-    gameservers-tf = flake.packages.x86_64-linux.gameservers-tf;
+    gameservers-tf =
+      pkgs.runCommand "check-gameservers-tf"
+        {
+          nativeBuildInputs = [ flake.realm.gameservers.tofuWithPlugins ];
+        }
+        ''
+          cp "${flake.packages.x86_64-linux.gameservers-tf}" config.tf.json
+          HOME="$TMPDIR" tofu init -backend=false
+          HOME="$TMPDIR" tofu validate
+          touch "$out"
+        '';
   };
 }

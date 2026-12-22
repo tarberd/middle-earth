@@ -20,18 +20,4 @@ mkFlakeModule { } {
     extraConfig = { };
     extraDevices = [ ];
   };
-
-  factorio-trutas = {
-    image = "images:archlinux/cloud";
-    ip4 = net.hosts.factorio-trutas.ipv4;
-    ip6 = net.hosts.factorio-trutas.ipv6;
-    cpu = 2;
-    memory = "4GiB";
-    autostart = true;
-    storagePool = "servers";
-    parentBridge = net.subnets.dmz.bridge;
-    savesPath = "/data";
-    extraConfig = { };
-    extraDevices = [ ];
-  };
 }

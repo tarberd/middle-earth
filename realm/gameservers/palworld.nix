@@ -235,11 +235,5 @@ let
   };
 in
 mkFlakeModule { } {
-  inherit
-    serviceFile
-    initScript
-    runScript
-    provisionScript
-    buildApp
-    ;
+  inherit buildApp;
 }
