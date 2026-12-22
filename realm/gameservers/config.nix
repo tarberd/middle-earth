@@ -72,7 +72,7 @@ mkFlakeModule { } (
           name = "saves";
           type = "disk";
           properties = {
-            source = "/data/depot/games/saves/${name}";
+            source = "/data/state/gameservers/saves/${name}";
             path = cfg.savesPath;
             shift = "true";
           };

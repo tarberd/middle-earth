@@ -19,7 +19,7 @@ let
     modules = [ self.config ];
   };
 
-  saveDirs = map (name: "/data/depot/games/saves/${name}") (builtins.attrNames self.instances);
+  saveDirs = map (name: "/data/state/gameservers/saves/${name}") (builtins.attrNames self.instances);
 
   makeRunner =
     name: op:

@@ -79,20 +79,75 @@ mkFlakeModule.withNixosModule { } (
             };
           };
         };
+
+        data = {
+          type = "disk";
+          device = "/dev/disk/by-id/nvme-Samsung_SSD_980_PRO_2TB_S6B0NL0W121717P";
+          content = {
+            type = "gpt";
+            partitions = {
+              data = {
+                size = "100%";
+                name = "data";
+                content = {
+                  type = "btrfs";
+                  extraArgs = [
+                    "-f"
+                    "-L stanley-data"
+                    "-O block-group-tree"
+                  ];
+                  postCreateHook = ''
+                    (
+                      MNTPOINT="$(mktemp -d)"
+                      mount "$device" "$MNTPOINT" -o subvol=@archive
+                      trap 'umount "$MNTPOINT"; rmdir "$MNTPOINT"' EXIT
+                      btrfs property set "$MNTPOINT" compression none
+                    )
+                  '';
+                  subvolumes = {
+                    "@state" = {
+                      mountpoint = "/data/state";
+                      mountOptions = [
+                        "compress=zstd"
+                        "discard=async"
+                        "nofail"
+                      ];
+                    };
+                    "@archive" = {
+                      mountpoint = "/data/archive";
+                      mountOptions = [
+                        "compress=zstd"
+                        "noatime"
+                        "discard=async"
+                        "nofail"
+                      ];
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
       };
     };
 
     zramSwap.enable = true;
 
-    fileSystems."/data" = {
-      device = "/dev/disk/by-label/stanley-data";
-      fsType = "btrfs";
-      options = [
-        "subvol=@"
-        "compress=zstd"
-        "discard=async"
-        "nofail"
-      ];
-    };
+    systemd.tmpfiles.rules = [
+      "d /data 0755 root root -"
+      "d /data/state 0755 root root -"
+      "d /data/state/gameservers 0775 tarberd users -"
+      "d /data/state/gameservers/saves 0775 tarberd users -"
+      "d /data/state/onehost 0755 tarberd users -"
+      "d /data/state/onehost/backup 0755 tarberd users -"
+      "d /data/state/onehost/store 0755 tarberd users -"
+      "d /data/state/samba 0755 root root -"
+      "d /data/archive 0755 root root -"
+      "d /data/archive/gameservers 0755 tarberd users -"
+      "d /data/archive/gameservers/images 0755 tarberd users -"
+      "d /data/archive/media 0755 tarberd users -"
+      "d /data/archive/onehost 0755 tarberd users -"
+      "d /data/archive/onehost/iso 0755 tarberd users -"
+    ];
   }
 )

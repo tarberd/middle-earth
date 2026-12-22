@@ -265,6 +265,7 @@ mkFlakeModule.withNixosModule { } (
     services.onehost.backup = {
       enable = true;
       manifest = super.onehost.manifest;
+      keepLast = 2;
     };
   }
 )

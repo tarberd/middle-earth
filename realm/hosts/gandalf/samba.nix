@@ -14,7 +14,7 @@ mkFlakeModule.withNixosModule { } (
   in
   {
     systemd.tmpfiles.rules = [
-      "d /data/depot/shared 0775 tarberd users -"
+      "d /data/state/samba/tarberd 0775 tarberd users -"
     ];
 
     artifacts.store.samba-tarberd = {
@@ -58,8 +58,8 @@ mkFlakeModule.withNixosModule { } (
           "printcap name" = "/dev/null";
           "disable spoolss" = "yes";
         };
-        shared = {
-          "path" = "/data/depot/shared";
+        tarberd = {
+          "path" = "/data/state/samba/tarberd";
           "browseable" = "yes";
           "read only" = "no";
           "guest ok" = "no";
@@ -104,5 +104,7 @@ mkFlakeModule.withNixosModule { } (
         fi
       '';
     };
+
+    systemd.services.samba-smbd.unitConfig.RequiresMountsFor = [ "/data/state" ];
   }
 )

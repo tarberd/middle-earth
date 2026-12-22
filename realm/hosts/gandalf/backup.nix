@@ -5,9 +5,65 @@
 mkFlakeModule.withNixosModule { } (
   {
     pkgs,
+    lib,
     config,
     ...
   }:
+  let
+    mkServiceResticBackup =
+      {
+        service,
+        paths,
+        timerConfig,
+        pruneOpts,
+      }:
+      {
+        repository = "rclone:gdrive:backups/gandalf/state/${service}";
+        rcloneConfigFile = config.artifacts.store.rclone-backup.files.config.path;
+        passwordFile = config.artifacts.store.restic-backup.files.password.path;
+        inherit paths timerConfig pruneOpts;
+        exclude = [
+          "*.tmp"
+          ".*.tmp"
+        ];
+        initialize = true;
+        extraOptions = [
+          "rclone.program=${pkgs.rclone}/bin/rclone"
+        ];
+      };
+
+    archiveSyncRunner = pkgs.writeShellApplication {
+      name = "rclone-archive-sync";
+      runtimeInputs = [
+        pkgs.coreutils
+        pkgs.gnugrep
+        pkgs.rclone
+      ];
+      text = ''
+        CONF="''${RUNTIME_DIRECTORY}/rclone.conf"
+        install -m 0600 /dev/null "$CONF"
+        cat "${config.artifacts.store.rclone-backup.files.config.path}" \
+          "${config.artifacts.store.rclone-archive-crypt.files.config.path}" > "$CONF"
+
+        TODAY="$(date -u +%F)"
+        echo "==> Syncing /data/archive to gdrive-archive-crypt:current (trash: $TODAY)..."
+        rclone --config "$CONF" sync /data/archive gdrive-archive-crypt:current \
+          --backup-dir "gdrive-archive-crypt:trash/$TODAY" \
+          --fast-list \
+          --transfers 2 \
+          --tpslimit 2 \
+          --drive-chunk-size 64M
+
+        if rclone --config "$CONF" lsf gdrive-archive-crypt: --dirs-only | grep -qx 'trash/'; then
+          echo "==> Pruning archive trash older than 30 days..."
+          rclone --config "$CONF" delete gdrive-archive-crypt:trash \
+            --min-age 30d \
+            --rmdirs \
+            --tpslimit 2
+        fi
+      '';
+    };
+  in
   {
     artifacts.store.rclone-backup = {
       prompts = {
@@ -50,26 +106,125 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.restic.backups.depot = {
-      repository = "rclone:gdrive:backups/gandalf-depot";
-      rcloneConfigFile = config.artifacts.store.rclone-backup.files.config.path;
-      passwordFile = config.artifacts.store.restic-backup.files.password.path;
-      paths = [ "/data/depot" ];
-      initialize = true;
-      extraOptions = [
-        "rclone.program=${pkgs.rclone}/bin/rclone"
-      ];
-      timerConfig = {
-        OnCalendar = "02:00";
-        Persistent = true;
+    artifacts.store.rclone-archive-crypt = {
+      prompts = {
+        password.description = "Enter rclone crypt password for /data/archive (or press Enter to auto-generate 32-char secret)";
+        salt.description = "Enter rclone crypt salt for /data/archive (or press Enter to auto-generate 32-char secret)";
       };
-      pruneOpts = [
-        "--keep-daily 7"
-        "--keep-weekly 4"
-        "--keep-monthly 12"
-      ];
+      generator = pkgs.writeShellScript "gen-rclone-archive-crypt" ''
+        export PATH="${
+          lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.pwgen
+            pkgs.rclone
+          ]
+        }:$PATH"
+
+        PASS="$(tr -d '[:space:]' < "$prompts/password")"
+        if [ -z "$PASS" ]; then
+          PASS="$(pwgen -s 32 1)"
+        fi
+
+        SALT="$(tr -d '[:space:]' < "$prompts/salt")"
+        if [ -z "$SALT" ]; then
+          SALT="$(pwgen -s 32 1)"
+        fi
+
+        OBSCURED_PASS="$(printf '%s' "$PASS" | RCLONE_CONFIG=/dev/null rclone obscure -)"
+        OBSCURED_SALT="$(printf '%s' "$SALT" | RCLONE_CONFIG=/dev/null rclone obscure -)"
+
+        printf '[gdrive-archive-crypt]\ntype = crypt\nremote = gdrive:backups/gandalf/archive\nfilename_encryption = standard\ndirectory_name_encryption = true\npassword = %s\npassword2 = %s\n' \
+          "$OBSCURED_PASS" "$OBSCURED_SALT" > "$out/config"
+      '';
+      files.config = {
+        owner = "root";
+        group = "root";
+        mode = "0400";
+      };
     };
 
-    systemd.services.restic-backups-depot.path = [ pkgs.rclone ];
+    services.restic.backups = {
+      onehost = mkServiceResticBackup {
+        service = "onehost";
+        paths = [ "/data/state/onehost" ];
+        timerConfig = null;
+        pruneOpts = [
+          "--keep-daily 3"
+          "--keep-weekly 3"
+          "--keep-monthly 2"
+        ];
+      };
+
+      gameservers = mkServiceResticBackup {
+        service = "gameservers";
+        paths = [ "/data/state/gameservers" ];
+        timerConfig = {
+          OnCalendar = "00/6:45";
+          Persistent = true;
+        };
+        pruneOpts = [
+          "--keep-daily 14"
+          "--keep-weekly 8"
+          "--keep-monthly 12"
+        ];
+      };
+
+      samba = mkServiceResticBackup {
+        service = "samba";
+        paths = [ "/data/state/samba" ];
+        timerConfig = {
+          OnCalendar = "03:00";
+          Persistent = true;
+        };
+        pruneOpts = [
+          "--keep-daily 7"
+          "--keep-weekly 4"
+          "--keep-monthly 12"
+        ];
+      };
+    };
+
+    systemd.services = {
+      onehost-backup = {
+        onSuccess = [ "restic-backups-onehost.service" ];
+        unitConfig.RequiresMountsFor = [ "/data/state" ];
+      };
+
+      restic-backups-onehost = {
+        path = [ pkgs.rclone ];
+        unitConfig.RequiresMountsFor = [ "/data/state" ];
+      };
+
+      restic-backups-gameservers = {
+        path = [ pkgs.rclone ];
+        unitConfig.RequiresMountsFor = [ "/data/state" ];
+      };
+
+      restic-backups-samba = {
+        path = [ pkgs.rclone ];
+        unitConfig.RequiresMountsFor = [ "/data/state" ];
+      };
+
+      rclone-archive-sync = {
+        description = "Encrypted rclone sync of /data/archive to Google Drive with 30-day trash";
+        unitConfig.RequiresMountsFor = [ "/data/archive" ];
+        serviceConfig = {
+          Type = "oneshot";
+          User = "root";
+          RuntimeDirectory = "rclone-archive-sync";
+          RuntimeDirectoryMode = "0700";
+          ExecStart = "${archiveSyncRunner}/bin/rclone-archive-sync";
+        };
+      };
+    };
+
+    systemd.timers.rclone-archive-sync = {
+      description = "Weekly encrypted off-site sync timer for /data/archive";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "Sun 04:00";
+        Persistent = true;
+      };
+    };
   }
 )

@@ -183,7 +183,7 @@ let
     text = ''
       TAG="''${1:-latest}"
       BUILDER="palworld-builder-$$"
-      ARCHIVE_DIR="/data/depot/games/images"
+      ARCHIVE_DIR="/data/archive/gameservers/images"
 
       cleanup() {
         if incus info "$BUILDER" >/dev/null 2>&1; then

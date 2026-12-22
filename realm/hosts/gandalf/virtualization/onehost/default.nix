@@ -63,9 +63,9 @@ let
     "$schema" = "https://middle-earth.internal/schemas/onehost.v1.json";
     version = "1.0";
     storage = {
-      depot_store_dir = "/data/depot/virtualization/libvirt/store";
-      depot_iso_dir = "/data/depot/virtualization/libvirt/iso";
-      depot_backup_dir = "/data/depot/virtualization/libvirt/backup";
+      depot_store_dir = "/data/state/onehost/store";
+      depot_iso_dir = "/data/archive/onehost/iso";
+      depot_backup_dir = "/data/state/onehost/backup";
       nvram_dir = "/var/lib/libvirt/qemu/nvram";
       nvram_template = "/run/libvirt/nix-ovmf/edk2-i386-vars.fd";
       ovmf_code = "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd";
