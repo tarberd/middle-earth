@@ -96,14 +96,6 @@ mkFlakeModule.withNixosModule { } (
                     "-L stanley-data"
                     "-O block-group-tree"
                   ];
-                  postCreateHook = ''
-                    (
-                      MNTPOINT="$(mktemp -d)"
-                      mount "$device" "$MNTPOINT" -o subvol=@archive
-                      trap 'umount "$MNTPOINT"; rmdir "$MNTPOINT"' EXIT
-                      btrfs property set "$MNTPOINT" compression none
-                    )
-                  '';
                   subvolumes = {
                     "@state" = {
                       mountpoint = "/data/state";
