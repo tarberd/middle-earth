@@ -82,9 +82,7 @@ set $layout_tabbed   w
 # My bindings:
 ###############################################################################
 
-#bindsym $mod+space exec $menu_command
-bindsym --no-repeat --release Super_L exec pkill $menu_command || $menu_command
-bindsym --no-repeat --release Super_R exec pkill $menu_command || $menu_command
+bindsym $mod+space exec $menu_command
 
 bindsym $mod+Return exec $terminal_command
 
