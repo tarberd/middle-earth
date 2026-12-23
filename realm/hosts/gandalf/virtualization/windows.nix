@@ -23,6 +23,7 @@ let
       edition,
       language,
       computerName,
+      virtioDriveLetter,
     }:
     let
       cleanEdition = lib.toLower edition;
@@ -135,10 +136,6 @@ let
                 <Order>7</Order>
                 <Path>cmd /c reg add "HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PNP0501\1\Device Parameters" /v PortName /t REG_SZ /d COM1 /f &amp; pnputil /restart-device "ACPI\PNP0501\1" &amp; mode COM1: baud=115200 parity=n data=8 stop=1 &amp; echo ==^&gt; [WinPE] VirtIO drivers loaded; starting unattended Windows 11 Setup... &gt; COM1 &amp; exit /b 0</Path>
               </RunSynchronousCommand>
-              <RunSynchronousCommand wcm:action="add">
-                <Order>8</Order>
-                <Path>cmd /c (for %d in (D E F G H) do if exist %d:\ErrorHandler.cmd (mkdir C:\Windows\Setup\Scripts 2&gt;nul &amp; copy /y %d:\ErrorHandler.cmd C:\Windows\Setup\Scripts\ErrorHandler.cmd)) &amp; exit /b 0</Path>
-              </RunSynchronousCommand>
             </RunSynchronous>
           </component>
           <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -155,13 +152,13 @@ let
           <component name="Microsoft-Windows-PnpCustomizationsNonWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
             <DriverPaths>
               <PathAndCredentials wcm:action="add" wcm:keyValue="1">
-                <Path>F:\viostor\w11\amd64</Path>
+                <Path>${virtioDriveLetter}:\viostor\w11\amd64</Path>
               </PathAndCredentials>
               <PathAndCredentials wcm:action="add" wcm:keyValue="2">
-                <Path>F:\vioscsi\w11\amd64</Path>
+                <Path>${virtioDriveLetter}:\vioscsi\w11\amd64</Path>
               </PathAndCredentials>
               <PathAndCredentials wcm:action="add" wcm:keyValue="3">
-                <Path>F:\NetKVM\w11\amd64</Path>
+                <Path>${virtioDriveLetter}:\NetKVM\w11\amd64</Path>
               </PathAndCredentials>
             </DriverPaths>
           </component>
@@ -286,26 +283,6 @@ let
       </unattend>
     '';
 
-  errorHandlerCmd = pkgs.writeText "ErrorHandler.cmd" ''
-    @echo off
-    echo ============================================================ > COM1
-    echo [ERROR] Windows Setup encountered a fatal error! >> COM1
-    echo ============================================================ >> COM1
-    if exist C:\Windows\Panther\setuperr.log (
-      echo --- C:\Windows\Panther\setuperr.log --- >> COM1
-      type C:\Windows\Panther\setuperr.log >> COM1
-    )
-    if exist C:\Windows\Panther\UnattendGC\setuperr.log (
-      echo --- C:\Windows\Panther\UnattendGC\setuperr.log --- >> COM1
-      type C:\Windows\Panther\UnattendGC\setuperr.log >> COM1
-    )
-    if exist C:\Windows\Panther\setupact.log (
-      echo --- Tail of C:\Windows\Panther\setupact.log --- >> COM1
-      powershell -Command "Get-Content C:\Windows\Panther\setupact.log -Tail 60" >> COM1
-    )
-    echo ============================================================ >> COM1
-  '';
-
   cloudbaseInitConf = pkgs.writeText "cloudbase-init.conf" ''
     [DEFAULT]
     username=Admin
@@ -373,42 +350,59 @@ let
           } catch {}
       }
 
+      function Fail-Build($msg) {
+          Log "[ERROR] $msg"
+          Log "[ERROR] Aborting Base Image build before Sysprep."
+          Close-ComPort
+          exit 1
+      }
+
       Log-WindowsVersion
 
       Log "==> [1/4] Installing VirtIO Guest Tools..."
       $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
-      if ($virtioVol) {
-          Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
-          Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait
-          Log "--> VirtIO Guest Tools installation complete."
+      if (-not $virtioVol) {
+          Fail-Build "Could not locate virtio-win-guest-tools.exe on any mounted volume."
       }
+      Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
+      $virtioProc = Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait -PassThru
+      if (@(0, 3010) -notcontains $virtioProc.ExitCode) {
+          Fail-Build "virtio-win-guest-tools.exe exited with code $($virtioProc.ExitCode)."
+      }
+      Log "--> VirtIO Guest Tools installation complete (exit $($virtioProc.ExitCode))."
 
       $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
+      if (-not $scriptVol) {
+          Fail-Build "Could not locate OEMDRV volume containing provision.ps1."
+      }
 
       Log "==> [2/4] Installing and configuring Cloudbase-Init..."
-      if ($scriptVol) {
-          $cbMsi = $scriptVol.DriveLetter + ':\${cloudbaseInitMsiName}'
-          if (Test-Path $cbMsi) {
-              Log "--> Installing $cbMsi..."
-              $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$cbMsi`"", "/qn", "/norestart", "USERNAME=Admin", "USERGROUPS=Administrators", "RUN_SERVICE_AS_LOCAL_SYSTEM=1", "SERIALPORTNAME=COM1" -Wait -PassThru
-              Log "--> Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
-              Stop-Service -Name cloudbase-init -Force -ErrorAction SilentlyContinue
-              $cbConfDir = "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
-              New-Item -ItemType Directory -Path $cbConfDir -Force | Out-Null
-              $srcConf = $scriptVol.DriveLetter + ':\cloudbase-init.conf'
-              if (Test-Path $srcConf) {
-                  Copy-Item -Path $srcConf -Destination (Join-Path $cbConfDir "cloudbase-init.conf") -Force
-              }
-              # Keep service Manual during Sysprep specialize/OOBE so it never races with Windows Setup;
-              # SetupComplete.cmd enables and starts it once OOBE finishes.
-              Set-Service -Name cloudbase-init -StartupType Manual -ErrorAction SilentlyContinue
-              $setupScriptsDir = "$env:SystemRoot\Setup\Scripts"
-              New-Item -ItemType Directory -Path $setupScriptsDir -Force | Out-Null
-              $setupComplete = "@echo off`r`nsc config cloudbase-init start= auto`r`nnet start cloudbase-init`r`n"
-              Set-Content -Path (Join-Path $setupScriptsDir "SetupComplete.cmd") -Value $setupComplete -Encoding Ascii
-              Log "--> Cloudbase-Init configured for NoCloud (cidata) datasource with SetupComplete.cmd handoff."
-          }
+      $cbMsi = $scriptVol.DriveLetter + ':\${cloudbaseInitMsiName}'
+      if (-not (Test-Path -LiteralPath $cbMsi)) {
+          Fail-Build "Cloudbase-Init MSI not found at $cbMsi."
       }
+      Log "--> Installing $cbMsi..."
+      $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$cbMsi`"", "/qn", "/norestart", "USERNAME=Admin", "USERGROUPS=Administrators", "RUN_SERVICE_AS_LOCAL_SYSTEM=1", "SERIALPORTNAME=COM1" -Wait -PassThru
+      if (@(0, 3010) -notcontains $msiProc.ExitCode) {
+          Fail-Build "Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
+      }
+      Log "--> Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
+      Stop-Service -Name cloudbase-init -Force -ErrorAction SilentlyContinue
+      $cbConfDir = "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
+      New-Item -ItemType Directory -Path $cbConfDir -Force | Out-Null
+      $srcConf = $scriptVol.DriveLetter + ':\cloudbase-init.conf'
+      if (-not (Test-Path -LiteralPath $srcConf)) {
+          Fail-Build "cloudbase-init.conf not found at $srcConf."
+      }
+      Copy-Item -Path $srcConf -Destination (Join-Path $cbConfDir "cloudbase-init.conf") -Force
+      # Keep service Manual during Sysprep specialize/OOBE so it never races with Windows Setup;
+      # SetupComplete.cmd enables and starts it once OOBE finishes.
+      Set-Service -Name cloudbase-init -StartupType Manual -ErrorAction SilentlyContinue
+      $setupScriptsDir = "$env:SystemRoot\Setup\Scripts"
+      New-Item -ItemType Directory -Path $setupScriptsDir -Force | Out-Null
+      $setupComplete = "@echo off`r`nsc config cloudbase-init start= auto`r`nnet start cloudbase-init`r`n"
+      Set-Content -Path (Join-Path $setupScriptsDir "SetupComplete.cmd") -Value $setupComplete -Encoding Ascii
+      Log "--> Cloudbase-Init configured for NoCloud (cidata) datasource with SetupComplete.cmd handoff."
 
       Log "==> [3/4] Tuning system power, privacy, and removing OneDrive..."
       powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
@@ -443,16 +437,15 @@ let
           Log "--> WARN: Failed to load Default User NTUSER.DAT (exit $LASTEXITCODE)."
       }
 
-      Log "==> [4/4] Generalizing golden image with Sysprep..."
+      Log "==> [4/4] Generalizing Base Image with Sysprep..."
 
-      if ($scriptVol) {
-          $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
-          if (Test-Path $sysprepXml) {
-              $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
-              Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
-              Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
-          }
+      $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
+      if (-not (Test-Path -LiteralPath $sysprepXml)) {
+          Fail-Build "sysprep.xml not found at $sysprepXml."
       }
+      $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
+      Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
+      Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
       Log-WindowsVersion
       Close-ComPort
       Start-Sleep -Seconds 5
@@ -465,6 +458,5 @@ mkFlakeModule { } {
     mkSysprepXml
     mkProvisionPs1
     cloudbaseInitConf
-    errorHandlerCmd
     ;
 }

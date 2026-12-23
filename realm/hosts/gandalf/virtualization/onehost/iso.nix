@@ -7,6 +7,7 @@
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
+  lib = pkgs.lib;
   windows = flake.realm.hosts.gandalf.virtualization.windows;
 
   cloudbaseInitMsiName = "CloudbaseInitSetup_1_1_6_x64.msi";
@@ -50,15 +51,37 @@ let
           root
       '';
 
+  # CD-ROMs are mounted in order: D: = Windows ISO, E: = OEMDRV, F:+ = extra_isos sorted by key.
+  extraIsoDriveLetters = [
+    "F"
+    "G"
+    "H"
+    "I"
+    "J"
+    "K"
+  ];
+
+  resolveExtraIsoDriveLetter =
+    targetKey: extraIsoKeys:
+    let
+      sortedKeys = builtins.sort builtins.lessThan extraIsoKeys;
+      idx = lib.lists.findFirstIndex (k: k == targetKey) null sortedKeys;
+    in
+    assert lib.assertMsg (idx != null)
+      "Required extra ISO key '${targetKey}' missing from extraIsoKeys: ${lib.concatStringsSep ", " sortedKeys}";
+    builtins.elemAt extraIsoDriveLetters idx;
+
   mkOemdrv =
     {
       flavor,
       edition,
       language,
+      extraIsoKeys,
     }:
     let
+      virtioDriveLetter = resolveExtraIsoDriveLetter "virtio" extraIsoKeys;
       autounattend = windows.mkAutounattendXml {
-        inherit edition language;
+        inherit edition language virtioDriveLetter;
         computerName = "WIN11-VM";
       };
       sysprep = windows.mkSysprepXml {
@@ -72,7 +95,6 @@ let
         cp "${autounattend}" root/autounattend.xml
         cp "${sysprep}" root/sysprep.xml
         cp "${provisionPs1}" root/provision.ps1
-        cp "${windows.errorHandlerCmd}" root/ErrorHandler.cmd
         cp "${cloudbaseInitMsi}" "root/${cloudbaseInitMsiName}"
         cp "${windows.cloudbaseInitConf}" root/cloudbase-init.conf
       '';

@@ -36,7 +36,19 @@ let
       acc // { ${spec.flavor} = spec; }
   ) { } (builtins.attrValues instances);
 
-  oemdrvFlavors = lib.mapAttrs (_name: spec: self.iso.mkOemdrv spec) oemdrvFlavorSpecs;
+  flavorExtraIsos = {
+    virtio = "${virtioWinIso}";
+  };
+
+  oemdrvFlavors = lib.mapAttrs (
+    _name: spec:
+    self.iso.mkOemdrv (
+      spec
+      // {
+        extraIsoKeys = builtins.attrNames flavorExtraIsos;
+      }
+    )
+  ) oemdrvFlavorSpecs;
 
   templateXmls = lib.mapAttrs (
     name: cfg:
@@ -109,9 +121,7 @@ let
       isos = declaredIsos;
       flavors = lib.mapAttrs (_name: oemdrv: {
         oemdrv_path = "${oemdrv}";
-        extra_isos = {
-          virtio = "${virtioWinIso}";
-        };
+        extra_isos = flavorExtraIsos;
       }) oemdrvFlavors;
       instances = lib.mapAttrs (name: cfg: {
         uuid = cfg.uuid;
