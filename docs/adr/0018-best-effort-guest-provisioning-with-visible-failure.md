@@ -1,0 +1,3 @@
+# Best-Effort Guest Provisioning with Visible Failure Signaling
+
+Guest first-boot provisioning reconciles both machine-critical offline packages and online community packages whose upstream feeds can transiently fail. Aborting on the first error lets a flaky community download block critical drivers, while swallowing errors silently produces degraded instances. Provisioning therefore attempts all declared packages, records every non-zero failure, and leaves the provisioning media mounted while exiting non-zero whenever any package fails so failures remain visible without halting unrelated setup.
