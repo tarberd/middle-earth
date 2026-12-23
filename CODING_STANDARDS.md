@@ -9,6 +9,9 @@ See [ADR-0021 (No Legacy Compatibility Fallbacks Without Explicit Approval)](doc
 - Never add fallback branches or compatibility shims for superseded contracts unless explicitly documented in an ADR.
 - Before changing a contract that affects existing live artifacts, persisted state, or external integrations, always sync with the user on whether to adapt, migrate, or replace them when the transition is non-trivial (multi-step temporal/spatial ordering) or touches sensitive data.
 
+### No Speculative Branches (YAGNI)
+- Do not add nullable guards, optional modes, or abstractions for callers or variants that do not exist in the repository yet. Only branch on variation that actually exists today.
+
 ## Rust (`packages/onehost`)
 
 See [ADR-0010 (Functional Rust Idioms and Pure Core Architecture)](docs/adr/0010-functional-rust-idioms.md).
