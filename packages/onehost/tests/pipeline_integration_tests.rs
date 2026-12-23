@@ -11,9 +11,12 @@ use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction};
 use onehost::storage::qemu_img::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
 
-const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <vcpu placement='static'>4</vcpu>
   <memory unit='KiB'>8388608</memory>
   <os>
@@ -21,15 +24,18 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://m
     <nvram>/var/lib/libvirt/qemu/nvram/TEMPLATE_VARS.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>
 </domain>"#;
 
-const MODIFIED_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+const MODIFIED_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <vcpu placement='static'>8</vcpu>
   <memory unit='KiB'>16777216</memory>
   <os>
@@ -37,7 +43,7 @@ const MODIFIED_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https:/
     <nvram>/var/lib/libvirt/qemu/nvram/TEMPLATE_VARS.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>

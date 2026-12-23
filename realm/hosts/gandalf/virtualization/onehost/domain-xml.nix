@@ -34,26 +34,30 @@ let
     assert lib.assertMsg (lib.mod cpus cpuThreadsPerCore == 0)
       "Instance '${name}': cpus (${toString cpus}) must be divisible by cpuThreadsPerCore (${toString cpuThreadsPerCore})";
     let
+      osDiskDev = "vda";
       cores = cpus / cpuThreadsPerCore;
       vcpuPinXml = lib.concatStringsSep "\n          " (
         lib.imap0 (idx: hostCpu: "<vcpupin vcpu='${toString idx}' cpuset='${toString hostCpu}'/>") vcpuPins
       );
     in
     pkgs.writeText "${name}-domain-template.xml" ''
-      <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0' xmlns:onehost='https://middle-earth.internal/onehost'>
+      <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
         <name>${esc name}</name>
         <uuid>${esc uuid}</uuid>
         <metadata>
           <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
             <libosinfo:os id="http://microsoft.com/win/11"/>
           </libosinfo:libosinfo>
+          <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true" os-disk="${esc osDiskDev}"/>
         </metadata>
         <memory unit='KiB'>${toString memory}</memory>
         <currentMemory unit='KiB'>${toString memory}</currentMemory>
         <vcpu placement='static'>${toString cpus}</vcpu>
+        <iothreads>1</iothreads>
         <cputune>
           ${vcpuPinXml}
           <emulatorpin cpuset='${esc emulatorCpuset}'/>
+          <iothreadpin iothread='1' cpuset='${esc emulatorCpuset}'/>
         </cputune>
         <os firmware='efi'>
           <!-- Pin machine type to prevent Windows virtual motherboard churn across QEMU bumps -->
@@ -104,9 +108,10 @@ let
         </pm>
         <devices>
           <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
-          <disk type='file' device='disk' onehost:role='os-disk'>
-            <target dev='sda' bus='sata'/>
-            <address type='drive' controller='0' bus='0' target='0' unit='0'/>
+          <disk type='file' device='disk'>
+            <driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>
+            <target dev='${esc osDiskDev}' bus='virtio'/>
+            <address type='pci' domain='0x0000' bus='0x06' slot='0x00' function='0x0'/>
           </disk>
           <disk type='file' device='cdrom'>
             <driver name='qemu' type='raw'/>

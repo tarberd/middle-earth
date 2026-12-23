@@ -4,9 +4,12 @@ use onehost::domain::template::{
     DomainTemplateEngine, DomainTemplateInjectionParameters, DomainTemplateSynthesisError,
 };
 
-const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
+const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <memory unit='KiB'>16777216</memory>
   <currentMemory unit='KiB'>16777216</currentMemory>
   <vcpu placement='static'>16</vcpu>
@@ -18,7 +21,7 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://m
   <devices>
     <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
     <!-- Managed OS Disk -->
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
       <address type='drive' controller='0' bus='0' target='0' unit='0'/>
     </disk>
@@ -109,8 +112,11 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
 }
 
 #[test]
-fn test_fails_when_no_disk_has_onehost_role() {
-    let xml_without_role = SAMPLE_TEMPLATE_XML.replace("onehost:role='os-disk'", "");
+fn test_fails_when_onehost_metadata_is_missing() {
+    let xml_without_metadata = SAMPLE_TEMPLATE_XML.replace(
+        "<onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>",
+        "",
+    );
     let parameters = DomainTemplateInjectionParameters {
         instance_name: "win11-gollum",
         instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
@@ -121,20 +127,16 @@ fn test_fails_when_no_disk_has_onehost_role() {
     };
 
     let result =
-        DomainTemplateEngine::synthesize_concrete_domain_xml(&xml_without_role, &parameters);
+        DomainTemplateEngine::synthesize_concrete_domain_xml(&xml_without_metadata, &parameters);
     assert_eq!(
         result,
-        Err(DomainTemplateSynthesisError::MissingDesignatedOsDisk)
+        Err(DomainTemplateSynthesisError::MissingOnehostMetadata)
     );
 }
 
 #[test]
-fn test_fails_when_multiple_disks_have_onehost_role() {
-    // Tag both sda and sdb with onehost:role='os-disk'
-    let xml_with_duplicate_role = SAMPLE_TEMPLATE_XML.replace(
-        "<disk type='file' device='disk'>",
-        "<disk type='file' device='disk' onehost:role='os-disk'>",
-    );
+fn test_fails_when_no_disk_matches_os_disk_metadata() {
+    let xml_mismatched_target = SAMPLE_TEMPLATE_XML.replace("os-disk='sda'", "os-disk='vda'");
     let parameters = DomainTemplateInjectionParameters {
         instance_name: "win11-gollum",
         instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
@@ -145,10 +147,40 @@ fn test_fails_when_multiple_disks_have_onehost_role() {
     };
 
     let result =
-        DomainTemplateEngine::synthesize_concrete_domain_xml(&xml_with_duplicate_role, &parameters);
+        DomainTemplateEngine::synthesize_concrete_domain_xml(&xml_mismatched_target, &parameters);
     assert_eq!(
         result,
-        Err(DomainTemplateSynthesisError::MultipleDesignatedOsDisksFound { count: 2 })
+        Err(DomainTemplateSynthesisError::MissingDesignatedOsDisk {
+            target_device: "vda".to_string(),
+        })
+    );
+}
+
+#[test]
+fn test_fails_when_multiple_disks_match_os_disk_metadata() {
+    // Give both disks target dev='sda'
+    let xml_with_duplicate_target = SAMPLE_TEMPLATE_XML.replace("dev='sdb'", "dev='sda'");
+    let parameters = DomainTemplateInjectionParameters {
+        instance_name: "win11-gollum",
+        instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
+        overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
+        instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
+        nvram_template_path: None,
+        ovmf_code_path: None,
+    };
+
+    let result = DomainTemplateEngine::synthesize_concrete_domain_xml(
+        &xml_with_duplicate_target,
+        &parameters,
+    );
+    assert_eq!(
+        result,
+        Err(
+            DomainTemplateSynthesisError::MultipleDesignatedOsDisksFound {
+                target_device: "sda".to_string(),
+                count: 2,
+            }
+        )
     );
 }
 
@@ -233,13 +265,14 @@ fn test_fails_when_uuid_element_missing() {
 
 #[test]
 fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_validate() {
-    let template_with_existing_metadata = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+    let template_with_existing_metadata = r#"<domain type='kvm'>
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
     <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
       <libosinfo:os id="http://microsoft.com/win/11"/>
     </libosinfo:libosinfo>
+    <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true" os-disk="sda"/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
@@ -249,7 +282,7 @@ fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_valid
     <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd'>/placeholder/nvram.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>
@@ -305,9 +338,12 @@ fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_valid
 
 #[test]
 fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
-    let template_with_virtio_driver = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+    let template_with_virtio_driver = r#"<domain type='kvm'>
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/>
+  </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
   <iothreads>1</iothreads>
@@ -317,7 +353,7 @@ fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
     <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd'>/placeholder/nvram.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <driver name='qemu' type='raw' discard='unmap' iothread='1'/>
       <target dev='vda' bus='virtio'/>
     </disk>

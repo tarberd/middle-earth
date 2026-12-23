@@ -50,9 +50,12 @@ impl CliTestFixture {
         let template_nvram_path = nvram_directory.join("win-workstation_VARS.fd");
         let template_xml_path = temporary_path.join("win-template.xml");
         let template_xml_content = format!(
-            r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+            r#"<domain type='kvm'>
   <name>win-workstation</name>
   <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>8</vcpu>
   <os>
@@ -60,7 +63,7 @@ impl CliTestFixture {
     <nvram>{}</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <driver name='qemu' type='qcow2'/>
       <source file='/dummy-template-disk.qcow2'/>
       <target dev='sda' bus='sata'/>
@@ -439,14 +442,7 @@ fn test_cli_restore_restores_from_staged_directory() {
 
     std::fs::create_dir_all(&backup_stage_directory).expect("create backup stage dir");
     std::fs::write(&backup_manifest_path, manifest_json).expect("write backup manifest");
-    std::fs::write(
-        &backup_xml_path,
-        fixture.template_xml_content().replace(
-            "<uuid>550e8400-e29b-41d4-a716-446655440000</uuid>",
-            "<uuid>550e8400-e29b-41d4-a716-446655440000</uuid>\n  <metadata><onehost:instance managed=\"true\" os-disk=\"sda\" xmlns:onehost=\"https://middle-earth.internal/onehost\"/></metadata>",
-        ),
-    )
-    .expect("write backup xml");
+    std::fs::write(&backup_xml_path, fixture.template_xml_content()).expect("write backup xml");
     std::fs::write(&backup_nvram_path, b"NVRAM_BINARY_DATA").expect("write backup nvram");
 
     let storage = QemuImgStorage::new();
@@ -868,7 +864,7 @@ fn test_cli_validate_rejects_missing_or_invalid_domain_template_xml() {
     let hypervisor = FakeHypervisor::new();
     let storage = QemuImgStorage::new();
 
-    // 1. Invalid domain template XML (missing onehost:role='os-disk')
+    // 1. Invalid domain template XML (missing <metadata><onehost:instance .../>)
     let invalid_template = r#"<domain type='kvm'>
   <name>win-workstation</name>
   <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
@@ -895,13 +891,13 @@ fn test_cli_validate_rejects_missing_or_invalid_domain_template_xml() {
         &fixture.xdg(),
         &mut invalid_output,
     )
-    .expect_err("template missing designated os-disk must fail validate");
+    .expect_err("template missing onehost metadata must fail validate");
     assert!(matches!(
         invalid_error,
         cli::CliError::TemplateValidationError {
             ref instance_name,
             ref path,
-            source: onehost::domain::template::DomainTemplateSynthesisError::MissingDesignatedOsDisk,
+            source: onehost::domain::template::DomainTemplateSynthesisError::MissingOnehostMetadata,
         } if instance_name == "win-workstation" && path == &fixture.template_xml_path
     ));
 
@@ -971,11 +967,14 @@ fn test_cli_validate_rejects_missing_cdrom_media_in_template() {
     let missing_seed_iso = fixture.temporary_directory.path().join("missing-seed.iso");
 
     let template_with_missing_cdrom = format!(
-        r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+        r#"<domain type='kvm'>
   <name>win-workstation</name>
   <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/>
+  </metadata>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='vda' bus='virtio'/>
     </disk>
     <disk type='file' device='cdrom'>

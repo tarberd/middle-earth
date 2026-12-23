@@ -13,9 +13,12 @@ use onehost::storage::QemuImgStorage;
 use onehost::xdg::XdgBaseDirectories;
 use onehost_test_support::FakeHypervisor;
 
-const TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+const TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
   <os>
@@ -23,7 +26,7 @@ const TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-e
     <nvram>/placeholder/nvram.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>

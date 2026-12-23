@@ -46,9 +46,12 @@ impl LockCliFixture {
 
         let template_xml_path = base_path.join("template.xml");
         let template_xml = format!(
-            r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+            r#"<domain type='kvm'>
   <name>win-lock-test</name>
   <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
   <os>
@@ -56,7 +59,7 @@ impl LockCliFixture {
     <nvram>{}</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>

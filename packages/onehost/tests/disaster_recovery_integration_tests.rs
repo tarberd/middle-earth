@@ -14,9 +14,12 @@ use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction};
 use onehost::storage::qemu_img::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
 
-const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <vcpu placement='static'>4</vcpu>
   <memory unit='KiB'>8388608</memory>
   <os>
@@ -24,15 +27,18 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://m
     <nvram>/var/lib/libvirt/qemu/nvram/TEMPLATE_VARS.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
   </devices>
 </domain>"#;
 
-const MULTI_DISK_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+const MULTI_DISK_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <metadata>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+  </metadata>
   <vcpu placement='static'>4</vcpu>
   <memory unit='KiB'>8388608</memory>
   <os>
@@ -40,7 +46,7 @@ const MULTI_DISK_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https
     <nvram>/var/lib/libvirt/qemu/nvram/TEMPLATE_VARS.fd</nvram>
   </os>
   <devices>
-    <disk type='file' device='disk' onehost:role='os-disk'>
+    <disk type='file' device='disk'>
       <target dev='sda' bus='sata'/>
     </disk>
     <disk type='file' device='disk'>
@@ -924,10 +930,12 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
 #[test]
 fn test_disaster_recovery_roundtrip_with_virtio_vda_primary_disk() {
     let workspace = DisasterRecoveryWorkspace::new(false);
-    let virtio_template = SAMPLE_TEMPLATE_XML.replace(
-        "<target dev='sda' bus='sata'/>",
-        "<driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>\n      <target dev='vda' bus='virtio'/>",
-    );
+    let virtio_template = SAMPLE_TEMPLATE_XML
+        .replace("os-disk='sda'", "os-disk='vda'")
+        .replace(
+            "<target dev='sda' bus='sata'/>",
+            "<driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>\n      <target dev='vda' bus='virtio'/>",
+        );
     let template_path = workspace
         .workspace_directory
         .path()

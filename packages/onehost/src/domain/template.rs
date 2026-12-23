@@ -28,19 +28,19 @@ pub enum DomainTemplateSynthesisError {
     MissingUuidElement,
 
     #[error(
-        "No designated OS disk found in template XML: expected exactly one <disk> element with onehost:role='os-disk'"
+        "Template XML is missing <metadata><onehost:instance xmlns:onehost='{ONEHOST_METADATA_NAMESPACE}' managed='true' os-disk='...'/>"
     )]
-    MissingDesignatedOsDisk,
+    MissingOnehostMetadata,
 
     #[error(
-        "Ambiguous template XML: expected exactly one designated OS disk, but found {count} <disk> elements with onehost:role='os-disk'"
+        "No designated OS disk found in template XML: expected exactly one <disk device='disk'> element with <target dev='{target_device}'/>"
     )]
-    MultipleDesignatedOsDisksFound { count: usize },
+    MissingDesignatedOsDisk { target_device: String },
 
     #[error(
-        "Designated OS disk in template XML is missing a non-empty <target dev='...'/> attribute"
+        "Ambiguous template XML: expected exactly one designated OS disk matching <target dev='{target_device}'/>, but found {count}"
     )]
-    MissingOsDiskTargetDevice,
+    MultipleDesignatedOsDisksFound { target_device: String, count: usize },
 }
 
 /// Parameters supplied to `DomainTemplateEngine` to synthesize concrete Domain XML.
@@ -76,33 +76,31 @@ impl DomainTemplateEngine {
             .then_some(())
             .ok_or(DomainTemplateSynthesisError::MissingUuidElement)?;
 
-        // Validate designated OS disk count and target device
-        let designated_disks: Vec<&DomainXmlElement> = template_root
+        let os_disk_target = Self::extract_os_disk_target_from_element(&template_root)
+            .ok_or(DomainTemplateSynthesisError::MissingOnehostMetadata)?;
+
+        let designated_disk_count = template_root
             .find_child_by_tag("devices")
             .map(|devices| {
                 devices
                     .find_children("disk")
-                    .filter(|device_child| Self::is_designated_os_disk(device_child))
-                    .collect()
+                    .filter(|disk| Self::is_matching_os_disk(disk, &os_disk_target))
+                    .count()
             })
-            .unwrap_or_default();
+            .unwrap_or(0);
 
-        let os_disk_target = match designated_disks.as_slice() {
-            [] => Err(DomainTemplateSynthesisError::MissingDesignatedOsDisk),
-            [os_disk] => os_disk
-                .child_attribute("target", "dev")
-                .map(str::trim)
-                .filter(|dev| !dev.is_empty())
-                .map(ToString::to_string)
-                .ok_or(DomainTemplateSynthesisError::MissingOsDiskTargetDevice),
-            multiple => Err(
+        match designated_disk_count {
+            0 => Err(DomainTemplateSynthesisError::MissingDesignatedOsDisk {
+                target_device: os_disk_target,
+            }),
+            1 => Ok((template_root, os_disk_target)),
+            count => Err(
                 DomainTemplateSynthesisError::MultipleDesignatedOsDisksFound {
-                    count: multiple.len(),
+                    target_device: os_disk_target,
+                    count,
                 },
             ),
-        }?;
-
-        Ok((template_root, os_disk_target))
+        }
     }
 
     /// Ingests a domain template XML string and returns the concrete Domain XML string via pure functional AST transformation.
@@ -113,43 +111,27 @@ impl DomainTemplateEngine {
         let (template_root, os_disk_target) =
             Self::parse_and_validate_template(template_xml_content)?;
 
-        // 1. Strip xmlns:onehost attributes and transform children purely
         let DomainXmlElement {
             attributes,
             children,
             ..
         } = template_root;
 
-        let sanitized_attributes: Vec<(String, String)> = attributes
-            .into_iter()
-            .filter(|(attribute_key, _)| {
-                !attribute_key.starts_with("xmlns:onehost") && attribute_key != "onehost"
-            })
-            .collect();
-
-        let has_metadata = children.iter().any(|child| child.tag_name == "metadata");
-
         let transformed_children: Vec<DomainXmlElement> = children
             .into_iter()
-            .flat_map(|child| match child.tag_name.as_str() {
-                "name" => vec![child.with_replaced_text(injection_parameters.instance_name)],
-                "uuid" => {
-                    let updated_uuid = child.with_replaced_text(injection_parameters.instance_uuid);
-                    if has_metadata {
-                        vec![updated_uuid]
-                    } else {
-                        vec![updated_uuid, Self::build_metadata_element(&os_disk_target)]
-                    }
+            .map(|child| match child.tag_name.as_str() {
+                "name" => child.with_replaced_text(injection_parameters.instance_name),
+                "uuid" => child.with_replaced_text(injection_parameters.instance_uuid),
+                "os" => Self::transform_os_node(child, injection_parameters),
+                "devices" => {
+                    Self::transform_devices_node(child, &os_disk_target, injection_parameters)
                 }
-                "metadata" => vec![Self::inject_onehost_metadata(child, &os_disk_target)],
-                "os" => vec![Self::transform_os_node(child, injection_parameters)],
-                "devices" => vec![Self::transform_devices_node(child, injection_parameters)],
-                _ => vec![child],
+                _ => child,
             })
             .collect();
 
         let transformed_domain = DomainXmlElement::new("domain")
-            .with_attributes(sanitized_attributes)
+            .with_attributes(attributes)
             .with_children(transformed_children);
 
         Ok(transformed_domain.to_xml_string(0))
@@ -171,7 +153,11 @@ impl DomainTemplateEngine {
     /// Extracts the designated OS disk target device (`os-disk` attribute) from Onehost domain metadata.
     pub fn extract_os_disk_target(domain_xml: &str) -> Result<Option<String>, DomainXmlParseError> {
         let root = DomainXmlElement::parse(domain_xml)?;
-        let target = root.find_child_by_tag("metadata").and_then(|metadata| {
+        Ok(Self::extract_os_disk_target_from_element(&root))
+    }
+
+    fn extract_os_disk_target_from_element(root: &DomainXmlElement) -> Option<String> {
+        root.find_child_by_tag("metadata").and_then(|metadata| {
             metadata.children.iter().find_map(|child| {
                 (child.tag_name == "onehost:instance"
                     && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
@@ -185,38 +171,12 @@ impl DomainTemplateEngine {
                 })
                 .flatten()
             })
-        });
-        Ok(target)
-    }
-
-    fn build_onehost_instance_marker(os_disk_target: &str) -> DomainXmlElement {
-        DomainXmlElement::new("onehost:instance")
-            .with_attribute("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
-            .with_attribute("managed", "true")
-            .with_attribute("os-disk", os_disk_target)
-    }
-
-    fn build_metadata_element(os_disk_target: &str) -> DomainXmlElement {
-        DomainXmlElement::new("metadata")
-            .with_child(Self::build_onehost_instance_marker(os_disk_target))
-    }
-
-    fn inject_onehost_metadata(
-        metadata_node: DomainXmlElement,
-        os_disk_target: &str,
-    ) -> DomainXmlElement {
-        metadata_node
-            .transform_children(|child| (child.tag_name != "onehost:instance").then_some(child))
-            .with_child(Self::build_onehost_instance_marker(os_disk_target))
-    }
-
-    fn is_designated_os_disk(element: &DomainXmlElement) -> bool {
-        element.has_matching_attribute(|attribute_key, attribute_value| {
-            (attribute_key == "onehost:role"
-                || attribute_key.ends_with(":role")
-                || attribute_key == "role")
-                && attribute_value == "os-disk"
         })
+    }
+
+    fn is_matching_os_disk(element: &DomainXmlElement, os_disk_target: &str) -> bool {
+        element.has_attribute_value("device", "disk")
+            && element.child_attribute("target", "dev") == Some(os_disk_target)
     }
 
     fn transform_os_node(
@@ -257,10 +217,11 @@ impl DomainTemplateEngine {
 
     fn transform_devices_node(
         devices_node: DomainXmlElement,
+        os_disk_target: &str,
         injection_parameters: &DomainTemplateInjectionParameters,
     ) -> DomainXmlElement {
         devices_node.transform_children(|child| {
-            if child.tag_name == "disk" && Self::is_designated_os_disk(&child) {
+            if child.tag_name == "disk" && Self::is_matching_os_disk(&child, os_disk_target) {
                 Some(Self::transform_designated_disk(
                     child,
                     injection_parameters.overlay_disk_path,
@@ -281,15 +242,6 @@ impl DomainTemplateEngine {
             children,
             ..
         } = disk;
-
-        let sanitized_attributes: Vec<(String, String)> = attributes
-            .into_iter()
-            .filter(|(attribute_key, _)| {
-                !(attribute_key == "onehost:role"
-                    || attribute_key.ends_with(":role")
-                    || attribute_key == "role")
-            })
-            .collect();
 
         let preserved_driver_attributes: Vec<(String, String)> = children
             .iter()
@@ -325,7 +277,7 @@ impl DomainTemplateEngine {
             .collect();
 
         DomainXmlElement::new(tag_name)
-            .with_attributes(sanitized_attributes)
+            .with_attributes(attributes)
             .with_children(final_children)
     }
 }
