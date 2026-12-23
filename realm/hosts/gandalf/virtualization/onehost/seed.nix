@@ -1,6 +1,5 @@
 {
   mkFlakeModule,
-  flake,
   super,
   nixpkgs,
   ...
@@ -10,11 +9,7 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
 
-  localPackageRegistry = {
-    intel-arc-pro-driver = flake.packages.x86_64-linux.intel-arc-pro-driver;
-    looking-glass-idd = flake.packages.x86_64-linux.looking-glass.iddNupkg;
-    winget-cli = flake.packages.x86_64-linux.winget-cli;
-  };
+  localPackageRegistry = super.packages.localPackages;
 
   ejectCidataPs1 = pkgs.writeText "eject-cidata.ps1" (builtins.readFile ./scripts/eject-cidata.ps1);
   userDataTemplate = builtins.readFile ./scripts/user-data.ps1;

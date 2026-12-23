@@ -52,7 +52,6 @@ mkFlakeModule { } {
           find "${nixSources}" -name '*.nix' -exec nixfmt --check {} +
           touch "$out"
         '';
-    dotman = flake.packages.${system}.dotman;
     onehost = onehostPkg;
     onehost-fmt =
       pkgs.runCommand "check-onehost-fmt"
@@ -93,19 +92,18 @@ mkFlakeModule { } {
           nativeBuildInputs = [ onehostPkg ];
         }
         ''
-          onehost validate --manifest "${flake.packages.${system}.onehost-manifest}"
+          onehost validate --manifest "${flake.realm.hosts.gandalf.virtualization.onehost.manifest}"
           touch "$out"
         '';
-    shifting = flake.packages.${system}.shifting;
     dns-tf = mkTofuValidateCheck {
       name = "dns-tf";
       tofu = flake.realm.dns.tofuWithPlugins;
-      config = flake.packages.${system}.dns-tf;
+      config = flake.realm.dns.terraformConfiguration;
     };
     gameservers-tf = mkTofuValidateCheck {
       name = "gameservers-tf";
       tofu = flake.realm.gameservers.tofuWithPlugins;
-      config = flake.packages.${system}.gameservers-tf;
+      config = flake.realm.gameservers.terraformConfiguration;
     };
     apps = pkgs.runCommand "check-apps" { } ''
       for prog in ${lib.escapeShellArgs appPrograms}; do

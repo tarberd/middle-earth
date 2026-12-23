@@ -1,6 +1,6 @@
 {
   mkFlakeModule,
-  flake,
+  super,
   nixpkgs,
   ...
 }:
@@ -8,7 +8,7 @@ let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
-  uupConverter = flake.packages.${system}.uup-converter;
+  uupConverter = super.uup-converter;
   onehostPkg = pkgs.rustPlatform.buildRustPackage {
     pname = "onehost";
     version = "0.1.0";

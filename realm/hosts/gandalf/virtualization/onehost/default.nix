@@ -17,7 +17,7 @@ let
   onehostState = storage.stateDir "onehost";
   onehostArchive = storage.archiveDir "onehost";
   onehostPkg = flake.packages.x86_64-linux.onehost;
-  virtioWinIso = flake.packages.x86_64-linux.virtio-win;
+  virtioWinIso = self.packages.virtio-win;
 
   # Derive OEMDRV flavor builds directly from the declared instance images,
   # failing immediately if two instances reuse a flavor name with different specs.
@@ -195,6 +195,7 @@ mkFlakeModule
   {
     private = [
       ./iso.nix
+      ./packages
       ./seed.nix
       ./domain-xml.nix
     ];

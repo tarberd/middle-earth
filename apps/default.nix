@@ -337,10 +337,6 @@ mkFlakeModule { } {
       program = "${flake.realm.gameservers.buildPalworldImage}/bin/build-palworld-image";
       description = "Build, publish, and archive the Palworld Incus container image";
     };
-    shift = mkApp {
-      program = "${flake.packages.x86_64-linux.shifting}/bin/shift";
-      description = "Run the shifting agentic loop orchestrator";
-    };
     onehost = mkApp {
       program = "${flake.packages.x86_64-linux.onehost}/bin/onehost";
       description = "Run the onehost Windows KVM lifecycle CLI";
