@@ -215,30 +215,26 @@ let
             <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1' primary='yes'/>
             <address type='pci' domain='0x0000' bus='0x00' slot='0x01' function='0x0'/>
           </video>
-          ${lib.optionalString (vfFunction != null) ''
-            <hostdev mode='subsystem' type='pci' managed='yes'>
-              <driver name='vfio'/>
-              <source>
-                <address domain='${esc gpu.pciDomain}' bus='${esc gpu.pciBus}' slot='${esc gpu.pciSlot}' function='${esc vfFunction}'/>
-              </source>
-              <address type='pci' domain='0x0000' bus='0x05' slot='0x00' function='0x0'/>
-            </hostdev>
-          ''}
+          <hostdev mode='subsystem' type='pci' managed='yes'>
+            <driver name='vfio'/>
+            <source>
+              <address domain='${esc gpu.pciDomain}' bus='${esc gpu.pciBus}' slot='${esc gpu.pciSlot}' function='${esc vfFunction}'/>
+            </source>
+            <address type='pci' domain='0x0000' bus='0x05' slot='0x00' function='0x0'/>
+          </hostdev>
           <watchdog model='itco' action='reset'/>
           <memballoon model='virtio'>
             <address type='pci' domain='0x0000' bus='0x04' slot='0x00' function='0x0'/>
           </memballoon>
         </devices>
-        ${lib.optionalString (kvmfr != null) ''
-          <qemu:commandline>
-            <qemu:arg value='-device'/>
-            <qemu:arg value='{&apos;driver&apos;:&apos;ivshmem-plain&apos;,&apos;id&apos;:&apos;shmem0&apos;,&apos;memdev&apos;:&apos;looking-glass&apos;}'/>
-            <qemu:arg value='-object'/>
-            <qemu:arg value='{&apos;qom-type&apos;:&apos;memory-backend-file&apos;,&apos;id&apos;:&apos;looking-glass&apos;,&apos;mem-path&apos;:&apos;${esc kvmfr.device}&apos;,&apos;size&apos;:${
-              toString (kvmfr.sizeMb * 1024 * 1024)
-            },&apos;share&apos;:true}'/>
-          </qemu:commandline>
-        ''}
+        <qemu:commandline>
+          <qemu:arg value='-device'/>
+          <qemu:arg value='{&apos;driver&apos;:&apos;ivshmem-plain&apos;,&apos;id&apos;:&apos;shmem0&apos;,&apos;memdev&apos;:&apos;looking-glass&apos;}'/>
+          <qemu:arg value='-object'/>
+          <qemu:arg value='{&apos;qom-type&apos;:&apos;memory-backend-file&apos;,&apos;id&apos;:&apos;looking-glass&apos;,&apos;mem-path&apos;:&apos;${esc kvmfr.device}&apos;,&apos;size&apos;:${
+            toString (kvmfr.sizeMb * 1024 * 1024)
+          },&apos;share&apos;:true}'/>
+        </qemu:commandline>
       </domain>
     '';
 in

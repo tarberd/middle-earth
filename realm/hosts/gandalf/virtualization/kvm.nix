@@ -146,7 +146,7 @@ mkFlakeModule.withNixosModule { } (
     '';
 
     kvmfrEntries = builtins.sort (a: b: a.device < b.device) (
-      map (cfg: cfg.kvmfr) (builtins.filter (cfg: cfg.kvmfr != null) (builtins.attrValues instances))
+      map (cfg: cfg.kvmfr) (builtins.attrValues instances)
     );
     kvmfrStaticSizes = lib.concatMapStringsSep "," (entry: toString entry.sizeMb) kvmfrEntries;
     kvmfrAclDevices = lib.concatMapStringsSep ",\n            " (
@@ -158,7 +158,7 @@ mkFlakeModule.withNixosModule { } (
       pkgs.writeShellScriptBin "looking-glass-${name}" ''
         exec ${flake.packages.x86_64-linux.looking-glass}/bin/looking-glass-client -f ${cfg.kvmfr.device} -p ${toString cfg.spicePort} "$@"
       ''
-    ) (lib.filterAttrs (_: cfg: cfg.kvmfr != null) instances);
+    ) instances;
 
   in
   {
@@ -269,9 +269,8 @@ mkFlakeModule.withNixosModule { } (
             "/dev/null", "/dev/full", "/dev/zero",
             "/dev/random", "/dev/urandom",
             "/dev/ptmx", "/dev/kvm", "/dev/kqemu",
-            "/dev/rtc","/dev/hpet", "/dev/vfio/vfio"${
-              lib.optionalString (kvmfrEntries != [ ]) ",\n            ${kvmfrAclDevices}"
-            }
+            "/dev/rtc","/dev/hpet", "/dev/vfio/vfio",
+            ${kvmfrAclDevices}
           ]
         '';
       };
