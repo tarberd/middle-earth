@@ -163,6 +163,7 @@ mkFlakeModule.withNixosModule { } (
           Persistent = true;
         };
         pruneOpts = [
+          "--keep-hourly 8"
           "--keep-daily 14"
           "--keep-weekly 8"
           "--keep-monthly 12"
