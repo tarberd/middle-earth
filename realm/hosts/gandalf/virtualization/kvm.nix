@@ -152,7 +152,7 @@ mkFlakeModule.withNixosModule { } (
     lookingGlassClients = lib.mapAttrsToList (
       name: cfg:
       pkgs.writeShellScriptBin "looking-glass-${name}" ''
-        exec ${flake.packages.x86_64-linux.looking-glass-b8}/bin/looking-glass-client -f ${cfg.kvmfr.device} -p ${toString cfg.spicePort} "$@"
+        exec ${flake.packages.x86_64-linux.looking-glass}/bin/looking-glass-client -f ${cfg.kvmfr.device} -p ${toString cfg.spicePort} "$@"
       ''
     ) (lib.filterAttrs (_: cfg: cfg.kvmfr != null) instances);
 
@@ -175,7 +175,7 @@ mkFlakeModule.withNixosModule { } (
       with pkgs;
       [
         virt-manager
-        flake.packages.x86_64-linux.looking-glass-b8
+        flake.packages.x86_64-linux.looking-glass
         intelGpuSriov
       ]
       ++ lookingGlassClients;

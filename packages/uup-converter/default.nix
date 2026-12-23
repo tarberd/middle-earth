@@ -13,12 +13,12 @@ let
 
   convertSh = pkgs.fetchurl {
     url = "https://git.uupdump.net/uup-dump/converter/raw/commit/${rev}/convert.sh";
-    sha256 = "fde98886a8d0c15de9c685a3b5bd19e66ddbbcde9fda634c7af1aa0720c2b9fc";
+    hash = "sha256-/emIhqjQwV3pxoWjtb0Z5m3bvN6f2mNMevGqByDCufw=";
   };
 
   convertVePlugin = pkgs.fetchurl {
     url = "https://git.uupdump.net/uup-dump/converter/raw/commit/${rev}/convert_ve_plugin";
-    sha256 = "02db2f5f2caf742daa6aeaa189d9af27775e8457db48fadd8d71bb1be5982eae";
+    hash = "sha256-AtsvXyyvdC2qauqhidmvJ3dehFfbSPrdjXG7G+WYLq4=";
   };
 
   # When UUP_PREPARE_ONLY=1, stop right before ISO mastering so onehost can
@@ -57,6 +57,7 @@ mkFlakeModule { } (
 
     dontUnpack = true;
     dontBuild = true;
+    nativeBuildInputs = [ pkgs.makeWrapper ];
 
     installPhase = ''
       runHook preInstall
@@ -76,12 +77,8 @@ mkFlakeModule { } (
 
       patchShebangs "$out/libexec/uup-converter/convert.sh"
 
-      cat > "$out/bin/uup-converter" <<EOF
-      #!${pkgs.bash}/bin/bash
-      export PATH="${lib.makeBinPath runtimeDeps}:\$PATH"
-      exec "$out/libexec/uup-converter/convert.sh" "\$@"
-      EOF
-      chmod 0755 "$out/bin/uup-converter"
+      makeWrapper "$out/libexec/uup-converter/convert.sh" "$out/bin/uup-converter" \
+        --prefix PATH : "${lib.makeBinPath runtimeDeps}"
 
       runHook postInstall
     '';

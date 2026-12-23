@@ -12,7 +12,7 @@ let
   cloudbaseInitMsi = pkgs.fetchurl {
     url = "https://www.cloudbase.it/downloads/CloudbaseInitSetup_1_1_6_x64.msi";
     name = "CloudbaseInitSetup_1_1_6_x64.msi";
-    sha256 = "06isjc93n59ch3nwzyivngg4si2wbjkyc4kxssw6sycxq98vr0gg";
+    hash = "sha256-74G8UcKdeW241n0S5qdcXERN3rM7+s/tgCwVOxKTOho=";
   };
 
   # Build a byte-for-byte deterministic ISO 9660 + Joliet + Rock Ridge image so

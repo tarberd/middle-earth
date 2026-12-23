@@ -49,9 +49,9 @@ let
       name,
       flakeAttr,
       hostKeyAgeFile,
-      mode,
-      libvirtDomain,
       defaultOutput,
+      extraRuntimeInputs,
+      finalizeScript,
     }:
     pkgs.writeShellApplication {
       inherit name;
@@ -64,13 +64,7 @@ let
         pkgs.systemd
         pkgs.util-linux
       ]
-      ++ lib.optionals (mode == "libvirt-qcow2") [
-        pkgs.libvirt
-        pkgs.qemu_kvm
-      ]
-      ++ lib.optionals (mode == "raw-zst") [
-        pkgs.zstd
-      ];
+      ++ extraRuntimeInputs;
       text = ''
         set -euo pipefail
 
@@ -192,64 +186,94 @@ let
         fi
 
         mkdir -p "$(dirname "$OUTPUT_PATH")"
-        ${
-          if mode == "libvirt-qcow2" then
-            ''
-              echo "==> Converting raw image to QCOW2..."
-              qemu-img convert -f raw -O qcow2 "$WORKDIR/disk1.raw" "''${OUTPUT_PATH}.tmp"
-
-              if [ "$OUTPUT_PATH" = "${defaultOutput}" ]; then
-                if virsh -c qemu:///system domstate "${libvirtDomain}" 2>/dev/null | grep -qx running; then
-                  echo "==> Stopping running domain ${libvirtDomain} for atomic disk swap..."
-                  virsh -c qemu:///system destroy "${libvirtDomain}"
-                fi
-                mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
-                echo "==> Starting ${libvirtDomain}..."
-                if systemctl cat "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
-                  systemctl restart "${libvirtDomain}-vm.service"
-                else
-                  virsh -c qemu:///system start "${libvirtDomain}"
-                fi
-              else
-                mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
-                if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
-                  chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
-                fi
-              fi
-              echo "==> Provisioned ${flakeAttr} at $OUTPUT_PATH"
-            ''
-          else if mode == "raw-zst" then
-            ''
-              echo "==> Compressing raw image with zstd..."
-              zstd -T0 -6 "$WORKDIR/disk1.raw" -o "''${OUTPUT_PATH}.tmp"
-              mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
-              if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
-                chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
-              fi
-              echo "==> Wrote ready-to-flash image to $OUTPUT_PATH"
-              echo "    Flash in rescue mode: zstdcat $OUTPUT_PATH | ssh root@<rescue-ip> 'dd of=/dev/sda bs=4M status=progress conv=fsync'"
-            ''
-          else
-            throw "Unsupported mode '${mode}' in mkDiskoProvisionApp"
-        }
+        ${finalizeScript}
       '';
     };
 
-  provisionShire = mkDiskoProvisionApp {
+  mkLibvirtQcow2ProvisionApp =
+    {
+      name,
+      flakeAttr,
+      hostKeyAgeFile,
+      libvirtDomain,
+      defaultOutput,
+    }:
+    mkDiskoProvisionApp {
+      inherit
+        name
+        flakeAttr
+        hostKeyAgeFile
+        defaultOutput
+        ;
+      extraRuntimeInputs = [
+        pkgs.libvirt
+        pkgs.qemu_kvm
+      ];
+      finalizeScript = ''
+        echo "==> Converting raw image to QCOW2..."
+        qemu-img convert -f raw -O qcow2 "$WORKDIR/disk1.raw" "''${OUTPUT_PATH}.tmp"
+
+        if [ "$OUTPUT_PATH" = "${defaultOutput}" ]; then
+          if virsh -c qemu:///system domstate "${libvirtDomain}" 2>/dev/null | grep -qx running; then
+            echo "==> Stopping running domain ${libvirtDomain} for atomic disk swap..."
+            virsh -c qemu:///system destroy "${libvirtDomain}"
+          fi
+          mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+          echo "==> Starting ${libvirtDomain}..."
+          if systemctl cat "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
+            systemctl restart "${libvirtDomain}-vm.service"
+          else
+            virsh -c qemu:///system start "${libvirtDomain}"
+          fi
+        else
+          mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+          if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
+            chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
+          fi
+        fi
+        echo "==> Provisioned ${flakeAttr} at $OUTPUT_PATH"
+      '';
+    };
+
+  mkRawZstProvisionApp =
+    {
+      name,
+      flakeAttr,
+      hostKeyAgeFile,
+      defaultOutput,
+    }:
+    mkDiskoProvisionApp {
+      inherit
+        name
+        flakeAttr
+        hostKeyAgeFile
+        defaultOutput
+        ;
+      extraRuntimeInputs = [ pkgs.zstd ];
+      finalizeScript = ''
+        echo "==> Compressing raw image with zstd..."
+        zstd -T0 -6 "$WORKDIR/disk1.raw" -o "''${OUTPUT_PATH}.tmp"
+        mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+        if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
+          chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
+        fi
+        echo "==> Wrote ready-to-flash image to $OUTPUT_PATH"
+        echo "    Flash in rescue mode: zstdcat $OUTPUT_PATH | ssh root@<rescue-ip> 'dd of=/dev/sda bs=4M status=progress conv=fsync'"
+      '';
+    };
+
+  provisionShire = mkLibvirtQcow2ProvisionApp {
     name = "provision-shire";
     flakeAttr = "shire";
     hostKeyAgeFile = ../secrets/host-keys/shire/ssh_host_ed25519_key.age;
-    mode = "libvirt-qcow2";
     libvirtDomain = "shire";
     defaultOutput = "/var/lib/libvirt/images/shire.qcow2";
   };
 
-  provisionSauron = mkDiskoProvisionApp {
+  provisionSauron = mkRawZstProvisionApp {
     name = "provision-sauron";
     flakeAttr = "sauron";
     hostKeyAgeFile = ../secrets/host-keys/sauron/ssh_host_ed25519_key.age;
-    mode = "raw-zst";
-    libvirtDomain = null;
     defaultOutput = "./sauron.raw.zst";
   };
   mkApp =

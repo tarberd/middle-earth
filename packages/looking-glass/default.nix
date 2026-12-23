@@ -14,13 +14,13 @@ let
   src = pkgs.fetchurl {
     name = "looking-glass-${upstreamVersion}.tar.gz";
     url = "https://looking-glass.io/artifact/${upstreamVersion}/source";
-    sha256 = "0wgrg5z5nrh32yl5v4l8lc46lgis3kdwvnqr1jz27y3839yaf848";
+    hash = "sha256-iCCnfBpo+CO+DBnbzdscOj5qCKOIkl2oFwNmW355+XE=";
   };
 
   iddZip = pkgs.fetchurl {
     name = "looking-glass-idd-${upstreamVersion}.zip";
     url = "https://looking-glass.io/artifact/${upstreamVersion}/idd";
-    sha256 = "03xmvlada254hpxvn6kid1wqzqddhc7hw7gimpbkqaivhwyjrpb5";
+    hash = "sha256-Zd0sPYc7KjzXrfEdDg+DreGPeWhxGrv7haQI1RTdtQ8=";
   };
 
   mkChocoPackage = super.mkChocoPackage;
@@ -47,28 +47,11 @@ let
         cp lgidd.cat "$out"
       '';
 
-  uninstallLookingGlassPs1 = ''
-    $uninstallKeys = @(
-      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-      'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    $existing = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
-      Where-Object { $_.DisplayName -like 'Looking Glass*' -and $_.UninstallString }
-    foreach ($entry in $existing) {
-      $raw = $entry.UninstallString.Trim()
-      if ($raw -match '^"([^"]+)"\s*(.*)$') {
-        $exe = $Matches[1]
-        $extra = $Matches[2]
-      } else {
-        $exe = $raw
-        $extra = ""
-      }
-      if (Test-Path $exe) {
-        $argList = if ($extra) { "$extra /S" } else { "/S" }
-        Start-Process -FilePath $exe -ArgumentList $argList -Wait
-      }
-    }
-  '';
+  uninstallLookingGlassPs1 = super.mkRegistryUninstallPs1 {
+    displayNamePattern = "Looking Glass*";
+    extraArgs = "/S";
+    fallbackArgs = "/S";
+  };
 
   iddNupkg = mkChocoPackage {
     id = "looking-glass-idd";

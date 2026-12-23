@@ -16,7 +16,7 @@ let
   driverExe = pkgs.fetchurl {
     name = exeName;
     url = "https://downloadmirror.intel.com/934965/${exeName}";
-    sha256 = "192wmjfqkcwi3p7br9k9dhbhp13iqsrc435a28d4gr8j6mbc0nci";
+    hash = "sha256-kVnAVjUS5UcaEqoMwrLGcYQLF2xpprzOHZGziZ2sXKQ=";
   };
 
   nupkg = mkChocoPackage {
@@ -55,26 +55,11 @@ let
     '';
     uninstallScript = ''
       $ErrorActionPreference = 'Stop'
-      $uninstallKeys = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-      )
-      $existing = Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like 'Intel*Graphics Driver*' -and $_.UninstallString }
-      foreach ($entry in $existing) {
-        $raw = $entry.UninstallString.Trim()
-        if ($raw -match '^"([^"]+)"\s*(.*)$') {
-          $exe = $Matches[1]
-          $extra = $Matches[2]
-        } else {
-          $exe = $raw
-          $extra = ""
-        }
-        if (Test-Path -LiteralPath $exe) {
-          $argList = if ($extra) { "$extra --silent" } else { "--uninstall --silent" }
-          Start-Process -FilePath $exe -ArgumentList $argList -Wait
-        }
-      }
+      ${super.mkRegistryUninstallPs1 {
+        displayNamePattern = "Intel*Graphics Driver*";
+        extraArgs = "--silent";
+        fallbackArgs = "--uninstall --silent";
+      }}
     '';
   };
 in

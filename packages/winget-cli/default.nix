@@ -15,19 +15,19 @@ let
   msixBundle = pkgs.fetchurl {
     name = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle";
     url = "https://github.com/microsoft/winget-cli/releases/download/v${version}/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle";
-    sha256 = "0g3sc8pgldsn287fnp9ig8kixh5rn7fhk9qjayb1hyvn9qd1drdj";
+    hash = "sha256-suUWGk52exiWVxKnCd2xucAeJ3oxXesOElY3+i5iejw=";
   };
 
   depsZip = pkgs.fetchurl {
     name = "DesktopAppInstaller_Dependencies-${version}.zip";
     url = "https://github.com/microsoft/winget-cli/releases/download/v${version}/DesktopAppInstaller_Dependencies.zip";
-    sha256 = "1800nl9w2asawp8kfd7kqvjws9pphr7pja97yb14w86jhix1l81h";
+    hash = "sha256-MCAaeoTSIE7C8icpeU+G9ybN5cbzNDfR5UorwRO1AKA=";
   };
 
   licenseXml = pkgs.fetchurl {
     name = "License-${version}.xml";
     url = "https://github.com/microsoft/winget-cli/releases/download/v${version}/e53e159d00e04f729cc2180cffd1c02e_License1.xml";
-    sha256 = "11gl07nv9j47zrhdckhhm2riafkw2h370fh1wvij9ps7xhc53cdw";
+    hash = "sha256-vLFRGOxH3yTj5gE6cAYUfDoVs6gQTtZg/ofItO0B9IU=";
   };
 
   extractDep =

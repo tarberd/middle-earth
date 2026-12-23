@@ -47,7 +47,10 @@ mkFlakeModule { } (
   in
   pkgs.runCommand filename
     {
-      nativeBuildInputs = [ pkgs.zip ];
+      nativeBuildInputs = [
+        pkgs.findutils
+        pkgs.zip
+      ];
       passthru = {
         inherit
           id
@@ -69,6 +72,7 @@ mkFlakeModule { } (
           cp "${path}" "pkg/tools/${name}"
         '') extraTools
       )}
-      (cd pkg && zip -q -r "$out" .)
+      find pkg -exec touch -h -d @315532800 {} +
+      (cd pkg && zip -q -r -X "$out" .)
     ''
 )

@@ -11,6 +11,7 @@ mkFlakeModule
       ./intel-arc-pro
       ./looking-glass
       ./mkChocoPackage.nix
+      ./mkRegistryUninstallPs1.nix
       ./onehost
       ./shifting
       ./uup-converter
@@ -24,7 +25,7 @@ mkFlakeModule
       dotman = self.dotman;
       gameservers-tf = flake.realm.gameservers.terraformConfiguration;
       intel-arc-pro-driver = self.intel-arc-pro;
-      looking-glass-b8 = self.looking-glass;
+      looking-glass = self.looking-glass;
       onehost = self.onehost;
       onehost-manifest = flake.realm.hosts.gandalf.virtualization.onehost.manifest;
       shifting = self.shifting;

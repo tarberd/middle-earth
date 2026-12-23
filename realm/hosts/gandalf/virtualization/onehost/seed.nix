@@ -12,7 +12,7 @@ let
 
   localPackageRegistry = {
     intel-arc-pro-driver = flake.packages.x86_64-linux.intel-arc-pro-driver;
-    looking-glass-idd = flake.packages.x86_64-linux.looking-glass-b8.iddNupkg;
+    looking-glass-idd = flake.packages.x86_64-linux.looking-glass.iddNupkg;
     winget-cli = flake.packages.x86_64-linux.winget-cli;
   };
 
