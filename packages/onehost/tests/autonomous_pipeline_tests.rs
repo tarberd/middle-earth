@@ -58,8 +58,6 @@ struct CleanDepotWorkspace {
     depot_iso_dir: PathBuf,
     pool_directory: PathBuf,
     bin_dir: PathBuf,
-    en_content_hash: String,
-    jp_content_hash: String,
     storage: QemuImgStorage,
 }
 
@@ -98,12 +96,6 @@ impl CleanDepotWorkspace {
 
         let extra_isos = HashMap::from([("virtio".to_string(), virtio_iso)]);
         let storage = QemuImgStorage::new();
-        let en_content_hash = storage
-            .compute_content_hash(&oemdrv_en, &extra_isos)
-            .expect("hash en");
-        let jp_content_hash = storage
-            .compute_content_hash(&oemdrv_jp, &extra_isos)
-            .expect("hash jp");
 
         // Fake toolchain scripts for hermetic end-to-end build from clean depot
         write_executable_script(
@@ -273,8 +265,6 @@ exec sleep 60
             depot_iso_dir,
             pool_directory,
             bin_dir,
-            en_content_hash,
-            jp_content_hash,
             storage,
         }
     }
@@ -305,17 +295,15 @@ exec sleep 60
     }
 
     fn en_golden_master_path(&self) -> PathBuf {
-        self.depot_store_dir.join(format!(
-            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-looking-glass-en-{}-r1.qcow2",
-            self.en_content_hash
-        ))
+        self.depot_store_dir.join(
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-looking-glass-en-r1.qcow2",
+        )
     }
 
     fn jp_golden_master_path(&self) -> PathBuf {
-        self.depot_store_dir.join(format!(
-            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-looking-glass-jp-{}-r1.qcow2",
-            self.jp_content_hash
-        ))
+        self.depot_store_dir.join(
+            "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-looking-glass-jp-r1.qcow2",
+        )
     }
 }
 

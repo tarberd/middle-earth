@@ -46,7 +46,6 @@ struct QuiescenceFixture {
     pool_directory: PathBuf,
     depot_store_dir: PathBuf,
     nvram_dir: PathBuf,
-    content_hash: String,
     storage: QemuImgStorage,
 }
 
@@ -75,13 +74,9 @@ impl QuiescenceFixture {
         std::fs::write(&oemdrv_path, b"oemdrv").expect("write oemdrv");
 
         let storage = QemuImgStorage::new();
-        let content_hash = storage
-            .compute_content_hash(&oemdrv_path, &HashMap::new())
-            .expect("compute content hash");
 
-        let golden_master_path = depot_store_dir.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}-r1.qcow2"
-        ));
+        let golden_master_path = depot_store_dir
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
             .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
             .expect("create golden master");
@@ -125,7 +120,6 @@ impl QuiescenceFixture {
             pool_directory,
             depot_store_dir,
             nvram_dir,
-            content_hash,
             storage,
         }
     }
@@ -286,14 +280,12 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
         );
 
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
-    let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
-    let golden_master_path = fixture.depot_store_dir.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let base_cache_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
+    let golden_master_path = fixture
+        .depot_store_dir
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let nvram_path = fixture.nvram_dir.join("win11-gollum_VARS.fd");
 
     let plan = OnehostPlan {

@@ -1,6 +1,6 @@
 use crate::config::model::OnehostManifest;
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
-use crate::image::tag::ContentAddressedImageResolver;
+use crate::image::tag::ImagePathResolver;
 use crate::lifecycle::LifecycleError;
 use crate::storage::QemuImgStorage;
 
@@ -61,10 +61,8 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
         }?;
 
         // Consistently unlink volatile instance CoW overlay disk
-        let overlay_path = ContentAddressedImageResolver::resolve_instance_overlay_path(
-            &target_pool_directory,
-            instance_name,
-        );
+        let overlay_path =
+            ImagePathResolver::resolve_instance_overlay_path(&target_pool_directory, instance_name);
         self.storage.delete_image(&overlay_path)?;
 
         // Refresh storage pool volume inventory

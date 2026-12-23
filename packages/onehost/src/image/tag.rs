@@ -1,5 +1,4 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -37,7 +36,7 @@ pub enum ImageTagParseError {
     InvalidRevision { raw_tag: String, revision: String },
 }
 
-/// Enumerates errors that can occur during content-addressed flavor resolution.
+/// Enumerates errors that can occur during base image flavor resolution.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum FlavorResolutionError {
     #[error(
@@ -47,12 +46,6 @@ pub enum FlavorResolutionError {
         requested_flavor: String,
         available_flavors: Vec<String>,
     },
-
-    #[error("Nix store path for flavor must be an absolute path, but got relative path: {path}")]
-    RelativeNixStorePathNotAllowed { path: PathBuf },
-
-    #[error("Content hash for flavor derivation cannot be empty")]
-    EmptyContentHash,
 }
 
 /// Helper function to validate if a string conforms to RFC-4122 8-4-4-4-12 hex syntax.
@@ -441,78 +434,17 @@ impl<'de> Deserialize<'de> for ImageTagSpecification {
     }
 }
 
-/// Represents declarative metadata describing a specific base image flavor's OEMDRV derivation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FlavorDerivationMetadata {
-    pub oemdrv_nix_store_path: PathBuf,
-    pub content_hash: String,
-}
+/// Utility for resolving image and ISO tags into concrete filesystem artifact paths.
+pub struct ImagePathResolver;
 
-impl FlavorDerivationMetadata {
-    /// Creates and validates a new `FlavorDerivationMetadata` instance.
-    pub fn new(
-        oemdrv_nix_store_path: PathBuf,
-        content_hash: String,
-    ) -> Result<Self, FlavorResolutionError> {
-        if !oemdrv_nix_store_path.is_absolute() {
-            Err(FlavorResolutionError::RelativeNixStorePathNotAllowed {
-                path: oemdrv_nix_store_path,
-            })
-        } else if content_hash.trim().is_empty() {
-            Err(FlavorResolutionError::EmptyContentHash)
-        } else {
-            Ok(Self {
-                oemdrv_nix_store_path,
-                content_hash,
-            })
-        }
-    }
-}
-
-/// Utility for resolving image tags and flavor metadata into concrete filesystem artifact paths.
-pub struct ContentAddressedImageResolver;
-
-impl ContentAddressedImageResolver {
-    /// Look up the `FlavorDerivationMetadata` corresponding to an `ImageTagSpecification`
-    /// from a registry of available flavors.
-    pub fn lookup_flavor<'a>(
-        image_tag: &ImageTagSpecification,
-        flavor_registry: &'a HashMap<String, FlavorDerivationMetadata>,
-    ) -> Result<&'a FlavorDerivationMetadata, FlavorResolutionError> {
-        flavor_registry.get(&image_tag.flavor).ok_or_else(|| {
-            let available_flavors: Vec<String> = flavor_registry
-                .keys()
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            FlavorResolutionError::UnknownFlavor {
-                requested_flavor: image_tag.flavor.clone(),
-                available_flavors,
-            }
-        })
-    }
-
-    /// Generates the canonical filename for a golden master QCOW2 image:
-    /// `${uup_id}-${edition}-${language}-${flavor}-${content_hash}-r${revision}.qcow2`
-    pub fn resolve_golden_master_filename(
-        image_tag: &ImageTagSpecification,
-        flavor_metadata: &FlavorDerivationMetadata,
-    ) -> String {
-        Self::resolve_base_image_filename(image_tag, &flavor_metadata.content_hash)
-    }
-
-    /// Generates the canonical base image filename from an image tag and content hash:
-    /// `${uup_id}-${edition}-${language}-${flavor}-${content_hash}-r${revision}.qcow2`
-    pub fn resolve_base_image_filename(
-        image_tag: &ImageTagSpecification,
-        content_hash: &str,
-    ) -> String {
+impl ImagePathResolver {
+    /// Generates the canonical base image filename from an image tag:
+    /// `${uup_id}-${edition}-${language}-${flavor}-r${revision}.qcow2`
+    pub fn resolve_base_image_filename(image_tag: &ImageTagSpecification) -> String {
         format!(
-            "{}-{}-{}-r{}.qcow2",
+            "{}-{}-r{}.qcow2",
             image_tag.release_tuple(),
             image_tag.flavor,
-            content_hash,
             image_tag.revision
         )
     }
@@ -532,29 +464,25 @@ impl ContentAddressedImageResolver {
         depot_iso_directory.join(Self::resolve_iso_filename(iso_tag))
     }
 
-    /// Resolves the absolute path to the golden master in the depot store directory:
-    /// `<depot_store_directory>/${master_filename}`
+    /// Resolves the absolute path to the base image in the depot store directory:
+    /// `<depot_store_directory>/${base_image_filename}`
     pub fn resolve_depot_master_path(
         depot_store_directory: &Path,
         image_tag: &ImageTagSpecification,
-        flavor_metadata: &FlavorDerivationMetadata,
     ) -> PathBuf {
-        let filename = Self::resolve_golden_master_filename(image_tag, flavor_metadata);
-        depot_store_directory.join(filename)
+        depot_store_directory.join(Self::resolve_base_image_filename(image_tag))
     }
 
     /// Resolves the absolute path to the cached base image in the local storage pool:
-    /// `<storage_pool_directory>/${master_filename}`
+    /// `<storage_pool_directory>/${base_image_filename}`
     pub fn resolve_storage_pool_base_path(
         storage_pool_directory: &Path,
         image_tag: &ImageTagSpecification,
-        flavor_metadata: &FlavorDerivationMetadata,
     ) -> PathBuf {
-        let filename = Self::resolve_golden_master_filename(image_tag, flavor_metadata);
-        storage_pool_directory.join(filename)
+        storage_pool_directory.join(Self::resolve_base_image_filename(image_tag))
     }
 
-    /// Resolves the absolute path to an instance's volatile CoW overlay disk:
+    /// Resolves the absolute path to an instance's CoW overlay disk:
     /// `<storage_pool_directory>/<instance_name>.qcow2`
     pub fn resolve_instance_overlay_path(
         storage_pool_directory: &Path,

@@ -656,7 +656,6 @@ fn test_restore_engine_success() {
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        base_image_hash: Some("hash123".to_string()),
         golden_master_filename: Some(golden_master_filename.to_string()),
         golden_master_sha256: Some(depot_golden_master_sha256),
         disks: vec![DiskBackupEntry {
@@ -781,7 +780,6 @@ fn test_restore_engine_rejects_already_existing_domain() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        base_image_hash: None,
         golden_master_filename: None,
         golden_master_sha256: None,
         disks: vec![DiskBackupEntry {
@@ -864,7 +862,6 @@ fn test_restore_engine_allows_overwrite_when_flag_set() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: None,
-        base_image_hash: None,
         golden_master_filename: None,
         golden_master_sha256: None,
         disks: vec![DiskBackupEntry {
@@ -924,7 +921,6 @@ fn test_restore_engine_fails_when_base_image_not_found() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        base_image_hash: Some("hash123".to_string()),
         golden_master_filename: Some("missing-master.qcow2".to_string()),
         golden_master_sha256: None,
         disks: vec![DiskBackupEntry {
@@ -979,7 +975,6 @@ fn test_restore_engine_empty_disks_validation() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        base_image_hash: None,
         golden_master_filename: None,
         golden_master_sha256: None,
         disks: Vec::new(),
@@ -1055,7 +1050,6 @@ fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some("default".to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        base_image_hash: Some("hash123".to_string()),
         golden_master_filename: Some(golden_master_filename.to_string()),
         golden_master_sha256: Some(wrong_sha256.clone()),
         disks: vec![DiskBackupEntry {
@@ -1132,7 +1126,6 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some("default".to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        base_image_hash: Some("hash123".to_string()),
         golden_master_filename: Some(golden_master_filename.to_string()),
         golden_master_sha256: Some(wrong_sha256),
         disks: vec![DiskBackupEntry {

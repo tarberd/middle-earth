@@ -52,7 +52,6 @@ pub struct TestWorkspace {
     pub default_pool_directory: std::path::PathBuf,
     pub nvme_pool_directory: std::path::PathBuf,
     pub oemdrv_path: std::path::PathBuf,
-    pub content_hash: String,
 }
 
 impl TestWorkspace {
@@ -87,15 +86,9 @@ impl TestWorkspace {
         let oemdrv_path = workspace_root_path.join("oemdrv");
         std::fs::write(&oemdrv_path, b"OEMDRV_PAYLOAD").expect("write oemdrv");
         let storage = QemuImgStorage::new();
-        let extra_isos = std::collections::HashMap::new();
-        let content_hash = storage
-            .compute_content_hash(&oemdrv_path, &extra_isos)
-            .expect("compute content hash");
 
-        let initial_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-            content_hash
-        ));
+        let initial_master_path = depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
             .create_empty_disk(&initial_master_path, 20 * 1024 * 1024)
             .expect("create golden master");
@@ -151,7 +144,6 @@ impl TestWorkspace {
             default_pool_directory,
             nvme_pool_directory,
             oemdrv_path,
-            content_hash,
         }
     }
 
@@ -242,10 +234,9 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
         .inspect_image(&expected_overlay_path)
         .expect("overlay image must exist and be valid qcow2");
     assert_eq!(overlay_inspection.format, "qcow2");
-    let expected_base_cache_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        workspace.content_hash
-    ));
+    let expected_base_cache_path = workspace
+        .default_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     assert_eq!(
         overlay_inspection.backing_file,
         Some(expected_base_cache_path)
@@ -377,10 +368,9 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
     let rebased_inspection = storage
         .inspect_image(&expected_new_overlay)
         .expect("inspect rebased image");
-    let expected_new_base = workspace.nvme_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        workspace.content_hash
-    ));
+    let expected_new_base = workspace
+        .nvme_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     assert_eq!(rebased_inspection.backing_file, Some(expected_new_base));
     assert!(storage.check_image(&expected_new_overlay).is_ok());
 
@@ -428,32 +418,42 @@ fn test_end_to_end_recreate_pipeline() {
     let initial_plan = planner.plan(&manifest).expect("initial plan");
     applier.apply(&initial_plan).expect("initial apply");
 
-    // 1. Simulate base image hash change by modifying oemdrv content
+    // 1. Modifying oemdrv content without bumping revision produces NoOp (ADR-0019)
     std::fs::write(&workspace.oemdrv_path, b"NEW_OEMDRV_PAYLOAD_CHANGED")
         .expect("write new oemdrv");
-    let new_hash = storage
-        .compute_content_hash(&workspace.oemdrv_path, &std::collections::HashMap::new())
-        .expect("compute new hash");
-
-    let new_golden_master = workspace.depot_store_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        new_hash
+    let unchanged_revision_manifest =
+        ManifestLoader::load_from_path(&workspace.manifest_path).expect("reload manifest");
+    let unchanged_plan = planner
+        .plan(&unchanged_revision_manifest)
+        .expect("plan after oemdrv edit at same revision");
+    assert!(matches!(
+        &unchanged_plan.actions[0],
+        InstancePlanAction::NoOp { .. }
     ));
+
+    // 2. Explicitly bumping Stage 2 revision r1 -> r2 emits Recreate
+    let new_golden_master = workspace
+        .depot_store_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2");
     storage
         .create_empty_disk(&new_golden_master, 20 * 1024 * 1024)
         .expect("create new golden master");
 
-    let drifted_manifest =
-        ManifestLoader::load_from_path(&workspace.manifest_path).expect("reload manifest");
+    let mut drifted_manifest = unchanged_revision_manifest;
+    if let Some(instance) = drifted_manifest.instances.get_mut("win11-gollum") {
+        instance.image = "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
+            .parse()
+            .expect("parse r2 tag");
+    }
 
-    // 2. Plan emits Recreate
+    // 3. Plan emits Recreate
     let recreate_plan = planner.plan(&drifted_manifest).expect("plan recreate");
     assert!(matches!(
         &recreate_plan.actions[0],
         InstancePlanAction::Recreate { .. }
     ));
 
-    // 3. Apply recreate succeeds
+    // 4. Apply recreate succeeds
     let success_result = applier.apply(&recreate_plan);
     assert!(success_result.is_ok());
 
@@ -472,10 +472,9 @@ fn test_end_to_end_recreate_pipeline() {
     let overlay_inspection = storage
         .inspect_image(&overlay_path)
         .expect("inspect recreated overlay");
-    let expected_new_base = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        new_hash
-    ));
+    let expected_new_base = workspace
+        .default_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2");
     assert_eq!(overlay_inspection.backing_file, Some(expected_new_base));
     assert!(storage.check_image(&overlay_path).is_ok());
 
@@ -515,10 +514,9 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
         .inspect_image(&overlay_path)
         .expect("inspect overlay before destroy");
     assert_eq!(pre_destroy_inspection.format, "qcow2");
-    let expected_base_cache_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        workspace.content_hash
-    ));
+    let expected_base_cache_path = workspace
+        .default_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     assert_eq!(
         pre_destroy_inspection.backing_file,
         Some(expected_base_cache_path.clone())

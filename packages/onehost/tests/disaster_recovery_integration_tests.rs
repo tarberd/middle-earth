@@ -58,7 +58,6 @@ pub struct DisasterRecoveryWorkspace {
     pub default_pool_directory: PathBuf,
     pub initial_golden_master_path: PathBuf,
     pub secondary_disk_path: Option<PathBuf>,
-    pub content_hash: String,
 }
 
 impl DisasterRecoveryWorkspace {
@@ -88,15 +87,9 @@ impl DisasterRecoveryWorkspace {
         let oemdrv_path = workspace_root_path.join("oemdrv");
         std::fs::write(&oemdrv_path, b"OEMDRV_PAYLOAD").expect("write oemdrv");
         let storage = QemuImgStorage::new();
-        let extra_isos = std::collections::HashMap::new();
-        let content_hash = storage
-            .compute_content_hash(&oemdrv_path, &extra_isos)
-            .expect("compute content hash");
 
-        let initial_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-            content_hash
-        ));
+        let initial_master_path = depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
 
         storage
             .create_empty_disk(&initial_master_path, 20 * 1024 * 1024)
@@ -171,7 +164,6 @@ impl DisasterRecoveryWorkspace {
             default_pool_directory,
             initial_golden_master_path: initial_master_path,
             secondary_disk_path,
-            content_hash,
         }
     }
 
@@ -306,7 +298,11 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
         restored_image_info
             .backing_file
             .as_ref()
-            .is_some_and(|backing| backing.to_string_lossy().contains(&workspace.content_hash))
+            .is_some_and(|backing| {
+                backing.to_string_lossy().ends_with(
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2",
+                )
+            })
     );
     assert!(storage.check_image(&overlay_path).is_ok());
 
@@ -564,10 +560,9 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
     let initial_plan = planner.plan(&manifest).expect("initial plan");
     applier.apply(&initial_plan).expect("initial apply");
 
-    let cached_master_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        workspace.content_hash
-    ));
+    let cached_master_path = workspace
+        .default_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     assert!(cached_master_path.exists());
     assert!(storage.inspect_image(&cached_master_path).is_ok());
 
@@ -899,10 +894,9 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
         .destroy("win11-gollum", &manifest, &DestroyOptions::default())
         .expect("destroy instance");
 
-    let cached_master_path = workspace.default_pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        workspace.content_hash
-    ));
+    let cached_master_path = workspace
+        .default_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     storage
         .delete_image(&cached_master_path)
         .expect("delete cached base");

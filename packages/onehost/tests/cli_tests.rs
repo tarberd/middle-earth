@@ -24,7 +24,6 @@ pub struct CliTestFixture {
     pub depot_store_directory: PathBuf,
     pub pool_directory: PathBuf,
     pub nvram_directory: PathBuf,
-    pub content_hash: String,
 }
 
 impl CliTestFixture {
@@ -85,9 +84,6 @@ impl CliTestFixture {
         let oemdrv_path = temporary_path.join("oemdrv");
         std::fs::write(&oemdrv_path, b"test-oemdrv-content").expect("write oemdrv");
         let extra_isos = HashMap::new();
-        let content_hash = QemuImgStorage::new()
-            .compute_content_hash(&oemdrv_path, &extra_isos)
-            .expect("compute content hash");
 
         let mut flavors = HashMap::new();
         flavors.insert(
@@ -123,9 +119,8 @@ impl CliTestFixture {
         let manifest_content = serde_json::to_string_pretty(&manifest).expect("serialize manifest");
         std::fs::write(&manifest_path, manifest_content).expect("write manifest");
 
-        let golden_master_path = depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{content_hash}-r1.qcow2"
-        ));
+        let golden_master_path = depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         let storage = QemuImgStorage::new();
         storage
             .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
@@ -138,15 +133,12 @@ impl CliTestFixture {
             depot_store_directory,
             pool_directory,
             nvram_directory,
-            content_hash,
         }
     }
 
     fn golden_master_path(&self) -> PathBuf {
-        self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-            self.content_hash
-        ))
+        self.depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
     }
 
     fn default_pool_xml(&self) -> String {
@@ -421,11 +413,9 @@ fn test_cli_restore_restores_from_staged_directory() {
         base_image_tag: Some(
             "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1".to_string(),
         ),
-        base_image_hash: Some(fixture.content_hash.clone()),
-        golden_master_filename: Some(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-            fixture.content_hash
-        )),
+        golden_master_filename: Some(
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2".to_string(),
+        ),
         golden_master_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),

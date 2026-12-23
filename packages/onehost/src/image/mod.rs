@@ -15,8 +15,8 @@ pub use qemu::{
     run_streaming_command, sanitize_terminal_line, stream_prefixed_serial,
 };
 pub use tag::{
-    ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
-    ImageTagParseError, ImageTagSpecification, IsoTagSpecification,
+    FlavorResolutionError, ImagePathResolver, ImageTagParseError, ImageTagSpecification,
+    IsoTagSpecification,
 };
 pub use uup::{
     Aria2ManifestEntry, UupMaterializedRelease, UupPackageFetchError, UupPackageFetcher,

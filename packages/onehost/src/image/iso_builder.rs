@@ -9,7 +9,7 @@ use crate::config::model::StorageDirectoriesConfiguration;
 use crate::image::qemu::{
     QemuRunnerError, build_ahci_cdrom_arguments, execute_headless_qemu, run_streaming_command,
 };
-use crate::image::tag::{ContentAddressedImageResolver, IsoTagSpecification};
+use crate::image::tag::{ImagePathResolver, IsoTagSpecification};
 use crate::image::uup::{
     UupPackageFetchError, UupPackageFetcher, is_non_empty_file, link_or_copy_file,
 };
@@ -447,10 +447,8 @@ impl<'a> BaseIsoBuilder<'a> {
         iso_tag: &IsoTagSpecification,
         progress_sink: &mut W,
     ) -> Result<BaseIsoBuildOutcome, BaseIsoBuildError> {
-        let final_iso_path = ContentAddressedImageResolver::resolve_depot_iso_path(
-            &storage_config.depot_iso_dir,
-            iso_tag,
-        );
+        let final_iso_path =
+            ImagePathResolver::resolve_depot_iso_path(&storage_config.depot_iso_dir, iso_tag);
 
         if is_non_empty_file(&final_iso_path) {
             tracing::info!(
@@ -613,7 +611,7 @@ impl<'a> BaseIsoBuilder<'a> {
             "Verifying and promoting Windows installation ISO to depot cache"
         );
         fs::create_dir_all(&storage_config.depot_iso_dir)?;
-        let iso_filename = ContentAddressedImageResolver::resolve_iso_filename(iso_tag);
+        let iso_filename = ImagePathResolver::resolve_iso_filename(iso_tag);
         let staging_tmp_path = storage_config
             .depot_iso_dir
             .join(format!("{iso_filename}.tmp"));

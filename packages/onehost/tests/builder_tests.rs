@@ -44,7 +44,6 @@ pub struct BuilderTestFixture {
     pub scratch_directory: PathBuf,
     pub swtpm_script_path: PathBuf,
     pub qemu_script_path: PathBuf,
-    pub content_hash: String,
 }
 
 impl BuilderTestFixture {
@@ -104,9 +103,6 @@ exec sleep 60
         );
 
         let extra_isos = HashMap::new();
-        let content_hash = QemuImgStorage::new()
-            .compute_content_hash(&oemdrv_path, &extra_isos)
-            .expect("compute content hash succeeds");
 
         let mut flavors = HashMap::new();
         flavors.insert(
@@ -143,7 +139,6 @@ exec sleep 60
             scratch_directory,
             swtpm_script_path,
             qemu_script_path,
-            content_hash,
         }
     }
 
@@ -154,17 +149,13 @@ exec sleep 60
     }
 
     fn golden_master_path(&self) -> PathBuf {
-        self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-            self.content_hash
-        ))
+        self.depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
     }
 
     fn temporary_master_path(&self) -> PathBuf {
-        self.depot_store_directory.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2.tmp",
-            self.content_hash
-        ))
+        self.depot_store_directory
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2.tmp")
     }
 
     fn scratch_disk_path(&self) -> PathBuf {
@@ -433,10 +424,9 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
         "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
             .parse()
             .expect("parse r2 tag");
-    let expected_r2_path = fixture.depot_store_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r2.qcow2",
-        fixture.content_hash
-    ));
+    let expected_r2_path = fixture
+        .depot_store_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2");
 
     let r2_outcome = builder
         .build_image(&fixture.manifest, &r2_tag, &options)
@@ -684,12 +674,9 @@ fn test_builder_mounts_extra_isos_in_alphabetical_order_and_streams_sanitized_se
 
     fixture.manifest.flavors.insert(
         "looking-glass".to_string(),
-        FlavorConfiguration::new(fixture.oemdrv_path.clone(), extra_isos.clone()),
+        FlavorConfiguration::new(fixture.oemdrv_path.clone(), extra_isos),
     );
     let storage = QemuImgStorage::new();
-    fixture.content_hash = storage
-        .compute_content_hash(&fixture.oemdrv_path, &extra_isos)
-        .expect("recompute hash with extra isos");
 
     let captured_args_path = fixture.scratch_directory.join("captured-qemu-args.txt");
     let fake_qemu_script = fixture.scratch_directory.join("fake-qemu-extra-iso.sh");

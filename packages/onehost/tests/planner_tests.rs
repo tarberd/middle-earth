@@ -36,7 +36,6 @@ pub struct PlannerTestFixture {
     pub nvram_dir: PathBuf,
     pub pool_directory: PathBuf,
     pub bulk_pool_directory: PathBuf,
-    pub content_hash: String,
     pub storage: QemuImgStorage,
 }
 
@@ -66,9 +65,6 @@ impl PlannerTestFixture {
         let oemdrv_path = temporary_path.join("oemdrv");
         std::fs::write(&oemdrv_path, b"test-oemdrv-content").expect("write oemdrv");
         let extra_isos = HashMap::new();
-        let content_hash = QemuImgStorage::new()
-            .compute_content_hash(&oemdrv_path, &extra_isos)
-            .expect("compute content hash");
 
         let storage_config = StorageDirectoriesConfiguration::new(
             depot_store_dir.clone(),
@@ -116,7 +112,6 @@ impl PlannerTestFixture {
             nvram_dir,
             pool_directory,
             bulk_pool_directory,
-            content_hash,
             storage: QemuImgStorage::new(),
         }
     }
@@ -170,17 +165,15 @@ fn test_plan_creates_new_domain_when_unregistered_in_hypervisor() {
             );
             assert_eq!(
                 base_cache_path,
-                &fixture.pool_directory.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-                    fixture.content_hash
-                ))
+                &fixture
+                    .pool_directory
+                    .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
                 golden_master_path,
-                &fixture.depot_store_dir.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-                    fixture.content_hash
-                ))
+                &fixture
+                    .depot_store_dir
+                    .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(nvram_path, &fixture.nvram_dir.join("win11-gollum_VARS.fd"));
             assert_eq!(
@@ -227,10 +220,9 @@ fn test_plan_emits_noop_when_live_state_matches_declared_state() {
         autostart: true,
     };
 
-    let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let base_cache_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -292,10 +284,9 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
         autostart: true,
     };
 
-    let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let base_cache_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -341,7 +332,7 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
 }
 
 #[test]
-fn test_plan_emits_recreate_when_base_image_hash_changes() {
+fn test_plan_emits_recreate_when_base_image_revision_changes() {
     let fixture = PlannerTestFixture::new();
     let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
 
@@ -364,7 +355,7 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
 
     let old_base_path = fixture
         .pool_directory
-        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-c001cafe1234.qcow2");
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r0.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -402,7 +393,11 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
         } => {
             assert_eq!(instance_name, "win11-gollum");
             assert_eq!(target_pool, "default");
-            assert!(reason.contains(&fixture.content_hash));
+            assert!(
+                reason.contains(
+                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2"
+                )
+            );
             assert!(reason.contains("forces replacement"));
         }
         other_action => {
@@ -412,7 +407,7 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
 }
 
 #[test]
-fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical_hash() {
+fn test_plan_emits_recreate_when_base_image_release_tuple_changes() {
     let fixture = PlannerTestFixture::new();
     let mut manifest = fixture.manifest.clone();
     manifest.isos.push(
@@ -445,10 +440,9 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical
         autostart: true,
     };
 
-    let old_pro_base_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let old_pro_base_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -524,10 +518,9 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
         autostart: false,
     };
 
-    let base_cache_path = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let base_cache_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -575,17 +568,15 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
             );
             assert_eq!(
                 target_base_cache_path,
-                &fixture.bulk_pool_directory.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-                    fixture.content_hash
-                ))
+                &fixture
+                    .bulk_pool_directory
+                    .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
                 golden_master_path,
-                &fixture.depot_store_dir.join(format!(
-                    "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-                    fixture.content_hash
-                ))
+                &fixture
+                    .depot_store_dir
+                    .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
         }
         other_action => {
@@ -724,14 +715,12 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
     let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
         .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
 
-    let r1_master_path = fixture.depot_store_dir.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
-    let r1_pool_base = fixture.pool_directory.join(format!(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
-        fixture.content_hash
-    ));
+    let r1_master_path = fixture
+        .depot_store_dir
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
+    let r1_pool_base = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -815,10 +804,9 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
     );
     assert_eq!(
         image_bumped_plan.prerequisite_image_builds[0].golden_master_path,
-        fixture.depot_store_dir.join(format!(
-            "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r2.qcow2",
-            fixture.content_hash
-        ))
+        fixture
+            .depot_store_dir
+            .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2")
     );
     assert!(matches!(
         image_bumped_plan.actions.as_slice(),

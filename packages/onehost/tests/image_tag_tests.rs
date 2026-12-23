@@ -1,10 +1,8 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use onehost::image::tag::{
-    ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
-    ImageTagParseError, ImageTagSpecification, IsoTagSpecification,
+    ImagePathResolver, ImageTagParseError, ImageTagSpecification, IsoTagSpecification,
 };
 
 #[test]
@@ -293,7 +291,7 @@ fn test_parse_rejects_invalid_bcp47_language_tags() {
 }
 
 #[test]
-fn test_resolve_golden_master_and_iso_artifact_paths() {
+fn test_resolve_base_image_and_iso_artifact_paths() {
     let iso_tag =
         IsoTagSpecification::from_str("ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1")
             .expect("parse valid iso tag");
@@ -301,41 +299,30 @@ fn test_resolve_golden_master_and_iso_artifact_paths() {
         "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2",
     )
     .expect("parse valid image tag");
-    let flavor_metadata = FlavorDerivationMetadata::new(
-        PathBuf::from("/nix/store/ba6eafb712345678-oemdrv-looking-glass"),
-        "ba6eafb71234".to_string(),
-    )
-    .expect("valid flavor metadata");
 
-    let master_filename =
-        ContentAddressedImageResolver::resolve_golden_master_filename(&tag, &flavor_metadata);
+    let master_filename = ImagePathResolver::resolve_base_image_filename(&tag);
     assert_eq!(
         master_filename,
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-ba6eafb71234-r2.qcow2"
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2"
     );
 
-    let iso_filename = ContentAddressedImageResolver::resolve_iso_filename(&iso_tag);
+    let iso_filename = ImagePathResolver::resolve_iso_filename(&iso_tag);
     assert_eq!(
         iso_filename,
         "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-r1.iso"
     );
 
     let depot_store_directory = Path::new("/data/depot/virtualization/libvirt/store");
-    let depot_path = ContentAddressedImageResolver::resolve_depot_master_path(
-        depot_store_directory,
-        &tag,
-        &flavor_metadata,
-    );
+    let depot_path = ImagePathResolver::resolve_depot_master_path(depot_store_directory, &tag);
     assert_eq!(
         depot_path,
         PathBuf::from(
-            "/data/depot/virtualization/libvirt/store/ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-ba6eafb71234-r2.qcow2"
+            "/data/depot/virtualization/libvirt/store/ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2"
         )
     );
 
     let depot_iso_directory = Path::new("/data/depot/virtualization/libvirt/iso");
-    let depot_iso_path =
-        ContentAddressedImageResolver::resolve_depot_iso_path(depot_iso_directory, &iso_tag);
+    let depot_iso_path = ImagePathResolver::resolve_depot_iso_path(depot_iso_directory, &iso_tag);
     assert_eq!(
         depot_iso_path,
         PathBuf::from(
@@ -344,85 +331,19 @@ fn test_resolve_golden_master_and_iso_artifact_paths() {
     );
 
     let storage_pool_directory = Path::new("/var/lib/libvirt/images");
-    let pool_base_path = ContentAddressedImageResolver::resolve_storage_pool_base_path(
-        storage_pool_directory,
-        &tag,
-        &flavor_metadata,
-    );
+    let pool_base_path =
+        ImagePathResolver::resolve_storage_pool_base_path(storage_pool_directory, &tag);
     assert_eq!(
         pool_base_path,
         PathBuf::from(
-            "/var/lib/libvirt/images/ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-ba6eafb71234-r2.qcow2"
+            "/var/lib/libvirt/images/ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2"
         )
     );
 
-    let instance_overlay_path = ContentAddressedImageResolver::resolve_instance_overlay_path(
-        storage_pool_directory,
-        "win11-gollum",
-    );
+    let instance_overlay_path =
+        ImagePathResolver::resolve_instance_overlay_path(storage_pool_directory, "win11-gollum");
     assert_eq!(
         instance_overlay_path,
         PathBuf::from("/var/lib/libvirt/images/win11-gollum.qcow2")
     );
-}
-
-#[test]
-fn test_resolve_with_flavor_registry() {
-    let flavor_registry: HashMap<String, FlavorDerivationMetadata> = [(
-        "looking-glass".to_string(),
-        FlavorDerivationMetadata::new(
-            PathBuf::from("/nix/store/ba6eafb712345678-oemdrv-looking-glass"),
-            "ba6eafb71234".to_string(),
-        )
-        .expect("valid metadata"),
-    )]
-    .into_iter()
-    .collect();
-
-    let valid_tag = ImageTagSpecification::from_str(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
-    )
-    .expect("parse valid tag");
-    let resolved_metadata =
-        ContentAddressedImageResolver::lookup_flavor(&valid_tag, &flavor_registry)
-            .expect("lookup valid flavor");
-    assert_eq!(resolved_metadata.content_hash, "ba6eafb71234");
-
-    let unknown_flavor_tag = ImageTagSpecification::from_str(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/unregistered/r1",
-    )
-    .expect("parse unknown flavor tag");
-    let resolution_error =
-        ContentAddressedImageResolver::lookup_flavor(&unknown_flavor_tag, &flavor_registry)
-            .expect_err("Expected UnknownFlavor error");
-    assert_eq!(
-        resolution_error,
-        FlavorResolutionError::UnknownFlavor {
-            requested_flavor: "unregistered".to_string(),
-            available_flavors: vec!["looking-glass".to_string()],
-        }
-    );
-}
-
-#[test]
-fn test_flavor_derivation_metadata_validation() {
-    // Relative nix store path is rejected
-    let relative_path_result = FlavorDerivationMetadata::new(
-        PathBuf::from("relative/nix/store/path"),
-        "ba6eafb71234".to_string(),
-    );
-    assert!(matches!(
-        relative_path_result,
-        Err(FlavorResolutionError::RelativeNixStorePathNotAllowed { .. })
-    ));
-
-    // Empty content hash is rejected
-    let empty_hash_result = FlavorDerivationMetadata::new(
-        PathBuf::from("/nix/store/ba6eafb712345678-oemdrv-looking-glass"),
-        "".to_string(),
-    );
-    assert!(matches!(
-        empty_hash_result,
-        Err(FlavorResolutionError::EmptyContentHash)
-    ));
 }

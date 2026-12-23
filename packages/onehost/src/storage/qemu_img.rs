@@ -562,32 +562,6 @@ impl QemuImgStorage {
         let final_hasher = stream_file_to_hasher(Sha256::new(), file_path)?;
         Ok(format!("{:x}", Digest::finalize(final_hasher)))
     }
-
-    /// Computes the dynamic SHA-256 Content Hash across OEMDRV and alphabetically sorted extra ISOs,
-    /// returning the first 12 hexadecimal characters.
-    pub fn compute_content_hash(
-        &self,
-        oemdrv_path: &Path,
-        extra_isos: &std::collections::HashMap<String, PathBuf>,
-    ) -> Result<String, StorageError> {
-        use sha2::{Digest, Sha256};
-
-        let hasher = stream_file_to_hasher(Sha256::new(), oemdrv_path)?;
-
-        let sorted_isos: std::collections::BTreeMap<&str, &PathBuf> = extra_isos
-            .iter()
-            .map(|(key, path)| (key.as_str(), path))
-            .collect();
-
-        let final_hasher = sorted_isos
-            .values()
-            .try_fold(hasher, |accumulated_hasher, iso_path| {
-                stream_file_to_hasher(accumulated_hasher, iso_path)
-            })?;
-
-        let full_hex = format!("{:x}", Digest::finalize(final_hasher));
-        Ok(full_hex[..12].to_string())
-    }
 }
 
 fn resolve_backing_flag_arguments(

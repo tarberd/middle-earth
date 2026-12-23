@@ -10,8 +10,7 @@ use crate::image::qemu::{
     sanitize_terminal_line, stream_prefixed_serial,
 };
 use crate::image::tag::{
-    ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
-    ImageTagParseError, ImageTagSpecification,
+    FlavorResolutionError, ImagePathResolver, ImageTagParseError, ImageTagSpecification,
 };
 use crate::storage::{QemuImgStorage, StorageError};
 
@@ -230,10 +229,8 @@ impl<'a> ImageBuilder<'a> {
                 }
             })?;
 
-            let candidate_path = ContentAddressedImageResolver::resolve_depot_iso_path(
-                &manifest.storage.depot_iso_dir,
-                iso_tag,
-            );
+            let candidate_path =
+                ImagePathResolver::resolve_depot_iso_path(&manifest.storage.depot_iso_dir, iso_tag);
 
             if self.storage.inspect_image(&candidate_path).is_ok() {
                 Ok(candidate_path)
@@ -325,24 +322,14 @@ impl<'a> ImageBuilder<'a> {
                     })
             })?;
 
-        let content_hash = self
-            .storage
-            .compute_content_hash(&flavor_config.oemdrv_path, &flavor_config.extra_isos)?;
-
-        let flavor_metadata =
-            FlavorDerivationMetadata::new(flavor_config.oemdrv_path.clone(), content_hash)?;
-
-        let golden_master_filename = ContentAddressedImageResolver::resolve_golden_master_filename(
-            image_tag,
-            &flavor_metadata,
-        );
+        let golden_master_filename = ImagePathResolver::resolve_base_image_filename(image_tag);
 
         let destination_master_path = manifest
             .storage
             .depot_store_dir
             .join(&golden_master_filename);
 
-        // 2. Preflight guardrail: check if golden master already exists (immutable store)
+        // 2. Preflight guardrail: check if base image already exists (immutable store)
         let master_already_exists = self.storage.inspect_image(&destination_master_path).is_ok();
         if master_already_exists {
             tracing::info!(
@@ -356,7 +343,7 @@ impl<'a> ImageBuilder<'a> {
             // 3. Locate required Windows installation ISO (Stage 1 builds and cleans its own scratch before returning)
             let win_iso_path = self.resolve_iso_path(manifest, image_tag, options)?;
 
-            let oemdrv_path = &flavor_metadata.oemdrv_nix_store_path;
+            let oemdrv_path = &flavor_config.oemdrv_path;
 
             // 4. Allocate short-path ephemeral scratch isolation directory (keeps UNIX socket paths < 108 bytes)
             let scratch_workspace = match options.scratch_dir {

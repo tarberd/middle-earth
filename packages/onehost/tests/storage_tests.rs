@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -369,74 +368,6 @@ fn test_qemu_img_storage_write_read_file_and_set_readonly() {
         let permissions_mode = metadata.permissions().mode() & 0o777;
         assert_eq!(permissions_mode, 0o444);
     }
-}
-
-#[test]
-fn test_qemu_img_storage_compute_content_hash_streaming_and_deterministic_order() {
-    let temp_dir = tempdir().expect("Failed to create temp dir");
-    let oemdrv_path = temp_dir.path().join("oemdrv.iso");
-    let virtio_path = temp_dir.path().join("virtio.iso");
-    let tools_path = temp_dir.path().join("tools.iso");
-
-    fs::write(&oemdrv_path, b"OEMDRV_PAYLOAD_CONTENT_DATA").expect("Failed to write oemdrv");
-    fs::write(&virtio_path, b"VIRTIO_DRIVER_DATA").expect("Failed to write virtio");
-    fs::write(&tools_path, b"GUEST_TOOLS_DATA").expect("Failed to write tools");
-
-    // Order 1: virtio then tools
-    let mut extra_isos_1 = HashMap::new();
-    extra_isos_1.insert("virtio".to_string(), virtio_path.clone());
-    extra_isos_1.insert("tools".to_string(), tools_path.clone());
-
-    // Order 2: tools then virtio
-    let mut extra_isos_2 = HashMap::new();
-    extra_isos_2.insert("tools".to_string(), tools_path.clone());
-    extra_isos_2.insert("virtio".to_string(), virtio_path.clone());
-
-    let storage = QemuImgStorage::new();
-
-    let hash_1 = storage
-        .compute_content_hash(&oemdrv_path, &extra_isos_1)
-        .expect("Content hash calculation should succeed");
-    let hash_2 = storage
-        .compute_content_hash(&oemdrv_path, &extra_isos_2)
-        .expect("Content hash calculation should succeed");
-
-    assert_eq!(
-        hash_1.len(),
-        12,
-        "Content hash must be exactly 12 characters"
-    );
-    assert_eq!(
-        hash_1, hash_2,
-        "Hash calculation must be deterministic regardless of map insertion order"
-    );
-
-    // Verify changing content changes hash
-    let modified_oemdrv_path = temp_dir.path().join("oemdrv_modified.iso");
-    fs::write(&modified_oemdrv_path, b"DIFFERENT_OEMDRV_PAYLOAD")
-        .expect("Failed to write modified oemdrv");
-    let hash_3 = storage
-        .compute_content_hash(&modified_oemdrv_path, &extra_isos_1)
-        .expect("Content hash calculation should succeed");
-    assert_ne!(
-        hash_1, hash_3,
-        "Different content must produce different hash"
-    );
-}
-
-#[test]
-fn test_qemu_img_storage_compute_content_hash_empty_extra_isos() {
-    let temp_dir = tempdir().expect("Failed to create temp dir");
-    let oemdrv_path = temp_dir.path().join("oemdrv.iso");
-    fs::write(&oemdrv_path, b"OEMDRV_STANDALONE_PAYLOAD").expect("Failed to write oemdrv");
-
-    let extra_isos = HashMap::new();
-    let storage = QemuImgStorage::new();
-    let hash = storage
-        .compute_content_hash(&oemdrv_path, &extra_isos)
-        .expect("compute_content_hash should succeed");
-
-    assert_eq!(hash.len(), 12);
 }
 
 #[test]

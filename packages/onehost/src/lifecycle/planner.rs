@@ -5,10 +5,7 @@ use crate::config::model::{InstanceConfiguration, OnehostManifest};
 use crate::domain::diff::DomainXmlDiffer;
 use crate::domain::template::{DomainTemplateEngine, DomainTemplateInjectionParameters};
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
-use crate::image::tag::{
-    ContentAddressedImageResolver, FlavorDerivationMetadata, FlavorResolutionError,
-    ImageTagSpecification,
-};
+use crate::image::tag::{FlavorResolutionError, ImagePathResolver, ImageTagSpecification};
 use crate::image::uup::is_non_empty_file;
 use serde::{Deserialize, Serialize};
 
@@ -279,37 +276,27 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
         let effective_pool = instance_configuration.effective_pool(instance_name)?;
         let target_pool_directory = self.hypervisor.resolve_pool_path(effective_pool)?;
 
-        let flavor_config = manifest
+        manifest
             .flavors
-            .get(&instance_configuration.image.flavor)
+            .contains_key(&instance_configuration.image.flavor)
+            .then_some(())
             .ok_or_else(|| FlavorResolutionError::UnknownFlavor {
                 requested_flavor: instance_configuration.image.flavor.clone(),
                 available_flavors: manifest.flavors.keys().cloned().collect(),
             })?;
 
-        let content_hash = self
-            .storage
-            .compute_content_hash(&flavor_config.oemdrv_path, &flavor_config.extra_isos)?;
-
-        let derivation_metadata =
-            FlavorDerivationMetadata::new(flavor_config.oemdrv_path.clone(), content_hash)?;
-
-        let golden_master_path = ContentAddressedImageResolver::resolve_depot_master_path(
+        let golden_master_path = ImagePathResolver::resolve_depot_master_path(
             &manifest.storage.depot_store_dir,
             &instance_configuration.image,
-            &derivation_metadata,
         );
 
-        let base_cache_path = ContentAddressedImageResolver::resolve_storage_pool_base_path(
+        let base_cache_path = ImagePathResolver::resolve_storage_pool_base_path(
             &target_pool_directory,
             &instance_configuration.image,
-            &derivation_metadata,
         );
 
-        let overlay_path = ContentAddressedImageResolver::resolve_instance_overlay_path(
-            &target_pool_directory,
-            instance_name,
-        );
+        let overlay_path =
+            ImagePathResolver::resolve_instance_overlay_path(&target_pool_directory, instance_name);
 
         let nvram_path = manifest
             .storage
@@ -382,10 +369,10 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     .map(|active_disk_path| -> Result<Option<InstancePlanAction>, LifecycleError> {
                         match self.storage.inspect_image(active_disk_path) {
                             Ok(inspection_info) => {
-                                let expected_base_filename = ContentAddressedImageResolver::resolve_golden_master_filename(
-                                    &instance_configuration.image,
-                                    &derivation_metadata,
-                                );
+                                let expected_base_filename =
+                                    ImagePathResolver::resolve_base_image_filename(
+                                        &instance_configuration.image,
+                                    );
                                 let backing_matches_base = inspection_info
                                     .backing_file
                                     .as_ref()
@@ -490,7 +477,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                             },
                         )
                     })?;
-                let depot_iso_path = ContentAddressedImageResolver::resolve_depot_iso_path(
+                let depot_iso_path = ImagePathResolver::resolve_depot_iso_path(
                     &manifest.storage.depot_iso_dir,
                     iso_tag,
                 );

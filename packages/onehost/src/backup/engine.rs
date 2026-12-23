@@ -11,7 +11,7 @@ use crate::domain::element::DomainXmlElement;
 use crate::hypervisor::traits::{
     BlockDeviceInfo, DiskSnapshotSpecification, DomainState, Hypervisor,
 };
-use crate::image::tag::ContentAddressedImageResolver;
+use crate::image::tag::ImagePathResolver;
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Engine orchestrating online and offline thin backup workflows.
@@ -100,33 +100,17 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             manifest_config.and_then(|config| config.instances.get(instance_name));
 
         let base_image_tag = instance_declaration.map(|declaration| declaration.image.to_string());
-        let base_image_hash = instance_declaration.and_then(|declaration| {
-            manifest_config.and_then(|config| {
-                config
-                    .flavors
-                    .get(&declaration.image.flavor)
-                    .and_then(|flavor| {
-                        self.storage
-                            .compute_content_hash(&flavor.oemdrv_path, &flavor.extra_isos)
-                            .ok()
-                    })
-            })
-        });
 
-        let golden_master_filename = match (instance_declaration, &base_image_hash) {
-            (Some(declaration), Some(hash)) => {
-                Some(ContentAddressedImageResolver::resolve_base_image_filename(
-                    &declaration.image,
-                    hash,
-                ))
-            }
-            _ => disk_entries
-                .iter()
-                .find_map(|disk| disk.backing_file.as_ref())
-                .and_then(|backing_file| backing_file.file_name())
-                .and_then(|file_name| file_name.to_str())
-                .map(ToString::to_string),
-        };
+        let golden_master_filename = instance_declaration
+            .map(|declaration| ImagePathResolver::resolve_base_image_filename(&declaration.image))
+            .or_else(|| {
+                disk_entries
+                    .iter()
+                    .find_map(|disk| disk.backing_file.as_ref())
+                    .and_then(|backing_file| backing_file.file_name())
+                    .and_then(|file_name| file_name.to_str())
+                    .map(ToString::to_string)
+            });
 
         let golden_master_sha256 = disk_entries
             .iter()
@@ -153,7 +137,6 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             consistency_level,
             storage_pool,
             base_image_tag,
-            base_image_hash,
             golden_master_filename,
             golden_master_sha256,
             disks: disk_entries,
