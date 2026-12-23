@@ -220,10 +220,8 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             );
 
         let orphan_actions = self.plan_orphan_domains(manifest)?;
-        let actions: Vec<InstancePlanAction> = declared_actions
-            .into_iter()
-            .chain(orphan_actions)
-            .collect();
+        let actions: Vec<InstancePlanAction> =
+            declared_actions.into_iter().chain(orphan_actions).collect();
 
         Ok(OnehostPlan {
             prerequisite_image_builds: deduplicated_prerequisites.into_values().collect(),

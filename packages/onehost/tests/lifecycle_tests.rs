@@ -89,9 +89,7 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
     };
 
     let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
-    applier
-        .apply(&plan)
-        .expect("apply create should succeed");
+    applier.apply(&plan).expect("apply create should succeed");
 
     // Verify physical storage state
     assert!(
@@ -171,9 +169,7 @@ fn test_apply_update_domain_xml_redefines_domain() {
     };
 
     let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
-    applier
-        .apply(&plan)
-        .expect("apply update should succeed");
+    applier.apply(&plan).expect("apply update should succeed");
 
     let snapshot = hypervisor.snapshot();
     assert!(snapshot.domains.contains_key("win11-gollum"));
@@ -249,9 +245,7 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
     };
 
     let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
-    applier
-        .apply(&plan)
-        .expect("apply recreate should succeed");
+    applier.apply(&plan).expect("apply recreate should succeed");
 
     // Physical storage state verification
     assert!(new_base_cache_path.exists());
@@ -384,7 +378,10 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
     let inspected_target = storage
         .inspect_image(&target_overlay_path)
         .expect("inspect relocated overlay");
-    assert_eq!(inspected_target.backing_file, Some(target_base_cache_path.clone()));
+    assert_eq!(
+        inspected_target.backing_file,
+        Some(target_base_cache_path.clone())
+    );
     assert!(storage.check_image(&target_overlay_path).is_ok());
     assert!(storage.check_image(&target_base_cache_path).is_ok());
 
@@ -611,7 +608,8 @@ fn test_destroyer_idempotent_undefine_ignores_domain_not_found_but_propagates_hy
     );
 
     // Case 1: Domain does not exist in hypervisor -> idempotent success
-    let hypervisor_without_domain = FakeHypervisor::new().with_pool_xml("default", pool_xml.clone());
+    let hypervisor_without_domain =
+        FakeHypervisor::new().with_pool_xml("default", pool_xml.clone());
     let storage = QemuImgStorage::new();
     let destroyer = DomainLifecycleDestroyer::new(&hypervisor_without_domain, &storage);
 
@@ -620,7 +618,12 @@ fn test_destroyer_idempotent_undefine_ignores_domain_not_found_but_propagates_hy
         result.is_ok(),
         "destroying when domain is not found in hypervisor must succeed idempotently"
     );
-    assert!(!hypervisor_without_domain.snapshot().domains.contains_key("win11-gollum"));
+    assert!(
+        !hypervisor_without_domain
+            .snapshot()
+            .domains
+            .contains_key("win11-gollum")
+    );
 
     // Case 2: Hypervisor undefine fails with fatal error -> bubbles up error
     let hypervisor_with_error = FakeHypervisor::new()

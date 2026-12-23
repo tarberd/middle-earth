@@ -156,34 +156,33 @@ pub fn run_streaming_command<W: Write + Send>(
         })?;
 
     let shared_sink = Mutex::new(progress_sink);
-    let (stdout_result, stderr_result) = std::thread::scope(|scope| {
-        let stderr_handle = scope.spawn(|| {
-            stream_captured_lines(BufReader::new(stderr_pipe), line_prefix, &shared_sink).map_err(
-                |io_error| QemuRunnerError::StreamReadFailed {
+    let (stdout_result, stderr_result) =
+        std::thread::scope(|scope| {
+            let stderr_handle = scope.spawn(|| {
+                stream_captured_lines(BufReader::new(stderr_pipe), line_prefix, &shared_sink)
+                    .map_err(|io_error| QemuRunnerError::StreamReadFailed {
+                        program: program_label.to_string(),
+                        details: io_error.to_string(),
+                    })
+            });
+
+            let stdout_outcome =
+                stream_captured_lines(BufReader::new(stdout_pipe), line_prefix, &shared_sink)
+                    .map_err(|io_error| QemuRunnerError::StreamReadFailed {
+                        program: program_label.to_string(),
+                        details: io_error.to_string(),
+                    });
+
+            let joined_stderr = match stderr_handle.join() {
+                Ok(outcome) => outcome,
+                Err(_) => Err(QemuRunnerError::StreamReadFailed {
                     program: program_label.to_string(),
-                    details: io_error.to_string(),
-                },
-            )
+                    details: "stderr reader thread terminated unexpectedly".to_string(),
+                }),
+            };
+
+            (stdout_outcome, joined_stderr)
         });
-
-        let stdout_outcome =
-            stream_captured_lines(BufReader::new(stdout_pipe), line_prefix, &shared_sink).map_err(
-                |io_error| QemuRunnerError::StreamReadFailed {
-                    program: program_label.to_string(),
-                    details: io_error.to_string(),
-                },
-            );
-
-        let joined_stderr = match stderr_handle.join() {
-            Ok(outcome) => outcome,
-            Err(_) => Err(QemuRunnerError::StreamReadFailed {
-                program: program_label.to_string(),
-                details: "stderr reader thread terminated unexpectedly".to_string(),
-            }),
-        };
-
-        (stdout_outcome, joined_stderr)
-    });
 
     let exit_status = child.wait()?;
     let captured_stdout = stdout_result?;
@@ -449,13 +448,14 @@ pub fn execute_headless_qemu<W: Write>(
             .stderr(Stdio::piped())
             .spawn()?;
 
-        let stdout_pipe = qemu_child
-            .stdout
-            .take()
-            .ok_or_else(|| QemuRunnerError::StreamUnavailable {
-                program: "qemu".to_string(),
-                stream: "stdout",
-            })?;
+        let stdout_pipe =
+            qemu_child
+                .stdout
+                .take()
+                .ok_or_else(|| QemuRunnerError::StreamUnavailable {
+                    program: "qemu".to_string(),
+                    stream: "stdout",
+                })?;
         let mut stderr_pipe =
             qemu_child
                 .stderr

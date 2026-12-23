@@ -7,12 +7,12 @@ use onehost::backup::model::{BackupConsistencyLevel, BackupOptions, RestoreOptio
 use onehost::backup::{BackupEngine, RestoreEngine, RestoreError};
 use onehost::config::loader::ManifestLoader;
 use onehost::hypervisor::traits::{DomainState, Hypervisor};
-use onehost_test_support::FakeHypervisor;
 use onehost::lifecycle::LifecycleError;
 use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::destroyer::{DestroyOptions, DomainLifecycleDestroyer};
 use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction};
 use onehost::storage::qemu_img::QemuImgStorage;
+use onehost_test_support::FakeHypervisor;
 
 const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
   <name>TEMPLATE</name>
@@ -337,9 +337,7 @@ fn test_end_to_end_disaster_recovery_round_trip_online() {
     let restore_engine = RestoreEngine::new(&hypervisor, &storage);
 
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     // Boot VM into running state
     hypervisor
@@ -460,9 +458,7 @@ fn test_end_to_end_disaster_recovery_with_real_qemu_img_toolchain() {
 
     // 1. Initial provision creates real QCOW2 overlay on disk
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     let overlay_path = workspace.default_pool_directory.join("win11-gollum.qcow2");
     assert!(overlay_path.exists());
@@ -566,9 +562,7 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
 
     // 1. Provision instance
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     let cached_master_path = workspace.default_pool_directory.join(format!(
         "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-{}-r1.qcow2",
@@ -594,11 +588,7 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
 
     // 3. Catastrophic Storage Failure: destroy VM and wipe the cached base image from the local pool
     destroyer
-        .destroy(
-            "win11-gollum",
-            &manifest,
-            &DestroyOptions::default(),
-        )
+        .destroy("win11-gollum", &manifest, &DestroyOptions::default())
         .expect("destroy instance");
 
     storage
@@ -653,9 +643,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
 
     // 1. Provision multi-disk instance
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     let block_devices = hypervisor
         .list_block_devices("win11-gollum")
@@ -710,11 +698,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
 
     // 3. Catastrophic Disaster: destroy instance and wipe both disk images
     destroyer
-        .destroy(
-            "win11-gollum",
-            &manifest,
-            &DestroyOptions::default(),
-        )
+        .destroy("win11-gollum", &manifest, &DestroyOptions::default())
         .expect("destroy instance");
 
     storage
@@ -838,9 +822,7 @@ fn test_disaster_recovery_guardrail_aborts_if_domain_exists_without_overwrite() 
 
     // Provision instance and take backup
     let plan = planner.plan(&manifest).expect("plan");
-    applier
-        .apply(&plan)
-        .expect("apply");
+    applier.apply(&plan).expect("apply");
 
     let backup_directory = workspace
         .depot_backup_directory
@@ -897,9 +879,7 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
     let restore_engine = RestoreEngine::new(&hypervisor, &storage);
 
     let plan = planner.plan(&manifest).expect("plan");
-    applier
-        .apply(&plan)
-        .expect("apply");
+    applier.apply(&plan).expect("apply");
 
     let backup_directory = workspace
         .depot_backup_directory
@@ -916,11 +896,7 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
 
     // Disaster: destroy instance, wipe base from pool, and wipe base from depot store
     destroyer
-        .destroy(
-            "win11-gollum",
-            &manifest,
-            &DestroyOptions::default(),
-        )
+        .destroy("win11-gollum", &manifest, &DestroyOptions::default())
         .expect("destroy instance");
 
     let cached_master_path = workspace.default_pool_directory.join(format!(

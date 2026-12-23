@@ -261,7 +261,10 @@ impl InstanceConfiguration {
 
     /// Resolves the declared storage pool to use.
     /// Returns an error if the pool is empty (zero implicit defaults).
-    pub fn effective_pool<'a>(&'a self, instance_name: &str) -> Result<&'a str, ManifestValidationError> {
+    pub fn effective_pool<'a>(
+        &'a self,
+        instance_name: &str,
+    ) -> Result<&'a str, ManifestValidationError> {
         let trimmed = self.pool.trim();
         if trimmed.is_empty() {
             Err(ManifestValidationError::MissingStoragePool {

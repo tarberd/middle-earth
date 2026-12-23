@@ -46,7 +46,9 @@ pub enum BaseIsoBuildError {
     #[error("Prepared UUP metadata file '{path}' is missing or invalid: {details}")]
     InvalidUupMetadata { path: PathBuf, details: String },
 
-    #[error("Failed to inspect or extract Setup Dynamic Update '{path}' via cabextract (exit code {exit_code:?}): {stderr}")]
+    #[error(
+        "Failed to inspect or extract Setup Dynamic Update '{path}' via cabextract (exit code {exit_code:?}): {stderr}"
+    )]
     CabextractFailed {
         path: PathBuf,
         exit_code: Option<i32>,
@@ -69,7 +71,9 @@ pub enum BaseIsoBuildError {
     #[error("Headless WinPE offline DISM slipstreaming failed: {details}")]
     WinPeSlipstreamFailed { details: String },
 
-    #[error("Failed to extract slipstreamed install.wim via 7z (exit code {exit_code:?}): {stderr}")]
+    #[error(
+        "Failed to extract slipstreamed install.wim via 7z (exit code {exit_code:?}): {stderr}"
+    )]
     SlipstreamExtractionFailed {
         exit_code: Option<i32>,
         stderr: String,
@@ -148,8 +152,7 @@ pub fn is_uup_update_filename(filename: &str) -> bool {
     let lower = filename.to_ascii_lowercase();
     lower.ends_with(".msu")
         || (lower.ends_with(".cab")
-            && (lower.starts_with("ssu-")
-                || (lower.contains("windows1") && lower.contains("-kb"))))
+            && (lower.starts_with("ssu-") || (lower.contains("windows1") && lower.contains("-kb"))))
 }
 
 /// Pure deterministic ordering for offline WinPE DISM update integration:
@@ -504,12 +507,12 @@ impl<'a> BaseIsoBuilder<'a> {
             "[uup]",
             progress_sink,
         )?;
-        (converter_status.success())
-            .then_some(())
-            .ok_or_else(|| BaseIsoBuildError::ConverterFailed {
+        (converter_status.success()).then_some(()).ok_or_else(|| {
+            BaseIsoBuildError::ConverterFailed {
                 exit_code: converter_status.code(),
                 stderr: converter_stderr,
-            })?;
+            }
+        })?;
 
         let metadata_path = scratch_path.join("uup-meta.env");
         let metadata_contents = fs::read_to_string(&metadata_path).map_err(|io_error| {
@@ -548,13 +551,13 @@ impl<'a> BaseIsoBuilder<'a> {
                     .arg(&setup_du_dir)
                     .arg(&cab_path)
                     .output()?;
-                (output.status.success())
-                    .then_some(())
-                    .ok_or_else(|| BaseIsoBuildError::CabextractFailed {
+                (output.status.success()).then_some(()).ok_or_else(|| {
+                    BaseIsoBuildError::CabextractFailed {
                         path: cab_path,
                         exit_code: output.status.code(),
                         stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-                    })
+                    }
+                })
             })?;
 
             let isodir_sources = isodir_path.join("sources");
@@ -814,12 +817,8 @@ impl<'a> BaseIsoBuilder<'a> {
             ])
             .arg(&payload_iso)
             .arg(&payload_dir);
-        let (payload_iso_status, payload_iso_stderr) = run_streaming_command(
-            &mut payload_iso_cmd,
-            "mkisofs",
-            "[uup]",
-            progress_sink,
-        )?;
+        let (payload_iso_status, payload_iso_stderr) =
+            run_streaming_command(&mut payload_iso_cmd, "mkisofs", "[uup]", progress_sink)?;
         (payload_iso_status.success())
             .then_some(())
             .ok_or_else(|| BaseIsoBuildError::MkisofsFailed {
@@ -855,10 +854,8 @@ impl<'a> BaseIsoBuilder<'a> {
             work_disk_path.display()
         );
         let monitor_arg = format!("unix:{},server,nowait", monitor_socket_path.display());
-        let cdrom_args = build_ahci_cdrom_arguments(
-            &[winpe_boot_iso.as_path(), payload_iso.as_path()],
-            1,
-        );
+        let cdrom_args =
+            build_ahci_cdrom_arguments(&[winpe_boot_iso.as_path(), payload_iso.as_path()], 1);
 
         let qemu_args: Vec<String> = [
             "-enable-kvm",

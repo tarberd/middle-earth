@@ -93,7 +93,9 @@ pub enum RestoreError {
     #[error("Base image not found at '{path}'")]
     BaseImageNotFound { path: PathBuf },
 
-    #[error("Base image SHA-256 checksum mismatch at '{path}': expected '{expected}', found '{actual}'")]
+    #[error(
+        "Base image SHA-256 checksum mismatch at '{path}': expected '{expected}', found '{actual}'"
+    )]
     BaseImageChecksumMismatch {
         path: PathBuf,
         expected: String,

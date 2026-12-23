@@ -70,7 +70,9 @@ fn test_valid_manifest_deserialization_and_validation() {
     assert_eq!(instance.image.language, "en-us");
     assert_eq!(instance.pool, "default");
     assert_eq!(
-        instance.effective_pool("win11-gollum").expect("effective pool"),
+        instance
+            .effective_pool("win11-gollum")
+            .expect("effective pool"),
         "default"
     );
 }
@@ -105,7 +107,10 @@ fn test_manifest_supports_structured_image_and_iso_objects() {
     assert_eq!(manifest.isos[0].revision, 2);
 
     let instance = manifest.instances.get("win11-gollum").expect("instance");
-    assert_eq!(instance.image.uup_id, "ce863cb6-6967-4632-a567-eb965a6f2ea3");
+    assert_eq!(
+        instance.image.uup_id,
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3"
+    );
     assert_eq!(instance.image.edition, "pro");
     assert_eq!(instance.image.language, "en-us");
     assert_eq!(instance.image.flavor, "looking-glass");
@@ -129,7 +134,10 @@ fn test_manifest_rejects_duplicate_iso_release_tuples_and_undeclared_iso_referen
         Err(ManifestLoadError::ValidationError {
             source: ManifestValidationError::DuplicateIsoReleaseTuple { release_tuple },
         }) => {
-            assert_eq!(release_tuple, "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us");
+            assert_eq!(
+                release_tuple,
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us"
+            );
         }
         other => unreachable!("Expected DuplicateIsoReleaseTuple error, got {other:?}"),
     }
@@ -148,7 +156,10 @@ fn test_manifest_rejects_duplicate_iso_release_tuples_and_undeclared_iso_referen
                 },
         }) => {
             assert_eq!(instance_name, "win11-gollum");
-            assert_eq!(release_tuple, "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us");
+            assert_eq!(
+                release_tuple,
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us"
+            );
             assert_eq!(
                 available_isos,
                 vec!["ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/ja-jp/r1".to_string()]

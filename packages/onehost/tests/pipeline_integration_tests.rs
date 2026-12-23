@@ -224,9 +224,7 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
     assert_eq!(domain_info.name, "win11-gollum");
     assert_eq!(domain_info.state, DomainState::Shutoff);
 
-    let registered_xml = hypervisor
-        .dump_xml("win11-gollum")
-        .expect("dump xml");
+    let registered_xml = hypervisor.dump_xml("win11-gollum").expect("dump xml");
     assert!(registered_xml.contains("<name>win11-gollum</name>"));
 
     let expected_overlay_path = workspace.default_pool_directory.join("win11-gollum.qcow2");
@@ -289,9 +287,7 @@ fn test_end_to_end_template_drift_reconciliation_pipeline() {
 
     // Initial provision
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     // 1. Modify the template XML file on disk (increase vcpu to 8)
     std::fs::write(&workspace.template_xml_path, MODIFIED_TEMPLATE_XML)
@@ -313,14 +309,10 @@ fn test_end_to_end_template_drift_reconciliation_pipeline() {
     ));
 
     // 3. Apply reconciliation without recreating overlay
-    applier
-        .apply(&drift_plan)
-        .expect("apply update");
+    applier.apply(&drift_plan).expect("apply update");
 
     assert!(hypervisor.snapshot().domains.contains_key("win11-gollum"));
-    let updated_xml = hypervisor
-        .dump_xml("win11-gollum")
-        .expect("dump xml");
+    let updated_xml = hypervisor.dump_xml("win11-gollum").expect("dump xml");
     assert!(updated_xml.contains(r#"<vcpu placement="static">8</vcpu>"#));
 
     // 4. Verify planner returns NoOp
@@ -349,9 +341,7 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
 
     // Initial provision in 'default' pool
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     // 1. Edit manifest file on disk: change pool to 'fast-nvme'
     let modified_manifest_content = std::fs::read_to_string(&workspace.manifest_path)
@@ -378,9 +368,7 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
     ));
 
     // 4. Apply relocation
-    applier
-        .apply(&relocation_plan)
-        .expect("apply relocation");
+    applier.apply(&relocation_plan).expect("apply relocation");
 
     // 5. Verify new overlay location and backing file rebase
     let expected_new_overlay = workspace.nvme_pool_directory.join("win11-gollum.qcow2");
@@ -397,9 +385,7 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
     assert!(storage.check_image(&expected_new_overlay).is_ok());
 
     // 6. Verify domain XML points to new disk
-    let updated_domain_xml = hypervisor
-        .dump_xml("win11-gollum")
-        .expect("dump xml");
+    let updated_domain_xml = hypervisor.dump_xml("win11-gollum").expect("dump xml");
     assert!(updated_domain_xml.contains(&expected_new_overlay.display().to_string()));
 
     // 7. Verify observable hypervisor and pool state
@@ -440,18 +426,13 @@ fn test_end_to_end_recreate_pipeline() {
 
     // Initial provision
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
 
     // 1. Simulate base image hash change by modifying oemdrv content
     std::fs::write(&workspace.oemdrv_path, b"NEW_OEMDRV_PAYLOAD_CHANGED")
         .expect("write new oemdrv");
     let new_hash = storage
-        .compute_content_hash(
-            &workspace.oemdrv_path,
-            &std::collections::HashMap::new(),
-        )
+        .compute_content_hash(&workspace.oemdrv_path, &std::collections::HashMap::new())
         .expect("compute new hash");
 
     let new_golden_master = workspace.depot_store_directory.join(format!(
@@ -522,13 +503,14 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
 
     // Initial provision
     let initial_plan = planner.plan(&manifest).expect("initial plan");
-    applier
-        .apply(&initial_plan)
-        .expect("initial apply");
+    applier.apply(&initial_plan).expect("initial apply");
     assert!(hypervisor.domain_info("win11-gollum").is_ok());
 
     let overlay_path = workspace.default_pool_directory.join("win11-gollum.qcow2");
-    assert!(overlay_path.exists(), "overlay must exist after initial apply");
+    assert!(
+        overlay_path.exists(),
+        "overlay must exist after initial apply"
+    );
     let pre_destroy_inspection = storage
         .inspect_image(&overlay_path)
         .expect("inspect overlay before destroy");
@@ -552,7 +534,10 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
     // 2. Verify domain undefined and overlay unlinked
     assert!(hypervisor.domain_info("win11-gollum").is_err());
     assert!(!hypervisor.snapshot().domains.contains_key("win11-gollum"));
-    assert!(!overlay_path.exists(), "overlay disk must be unlinked after destroy");
+    assert!(
+        !overlay_path.exists(),
+        "overlay disk must be unlinked after destroy"
+    );
     assert!(storage.inspect_image(&overlay_path).is_err());
     assert!(
         expected_base_cache_path.exists(),

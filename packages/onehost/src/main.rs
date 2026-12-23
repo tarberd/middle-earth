@@ -18,12 +18,7 @@ fn main() -> ExitCode {
     let storage = QemuImgStorage::new();
     let mut standard_output = std::io::stdout();
 
-    match cli::dispatch(
-        cli_arguments,
-        &hypervisor,
-        &storage,
-        &mut standard_output,
-    ) {
+    match cli::dispatch(cli_arguments, &hypervisor, &storage, &mut standard_output) {
         Ok(exit_code) => match u8::try_from(exit_code) {
             Ok(code_u8) => ExitCode::from(code_u8),
             Err(_) => ExitCode::FAILURE,

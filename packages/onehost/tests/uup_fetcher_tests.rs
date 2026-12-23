@@ -347,10 +347,9 @@ exit 0
 
 #[test]
 fn test_build_uup_aria2_script_url_formats_canonical_release_tuple() {
-    let tag: IsoTagSpecification =
-        "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/r1"
-            .parse()
-            .expect("valid iso tag");
+    let tag: IsoTagSpecification = "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3/professional/ja-jp/r1"
+        .parse()
+        .expect("valid iso tag");
     assert_eq!(
         build_uup_aria2_script_url(&tag),
         "https://uupdump.net/get.php?id=ba6eafb7-6fd3-4fb9-8462-3d86b81835b3&pack=ja-jp&edition=professional&aria2=2"
@@ -395,9 +394,8 @@ fn test_parse_aria2_manifest_entries_parses_hashed_and_unhashed_blocks_and_rejec
 
 #[test]
 fn test_rewrite_aria2_block_output_filename_replaces_only_out_directive() {
-    let block = format!(
-        "http://example.invalid/pkg\n  out=Original.msu\n  checksum=sha-1={SHARED_SHA1}"
-    );
+    let block =
+        format!("http://example.invalid/pkg\n  out=Original.msu\n  checksum=sha-1={SHARED_SHA1}");
     let rewritten = rewrite_aria2_block_output_filename(&block, SHARED_SHA1);
     assert_eq!(
         rewritten,
@@ -776,7 +774,10 @@ exit 0
         .ensure_iso(&fixture.storage_config, &fixture.iso_tag)
         .expect_err("missing slipstream.ok sentinel must fail");
 
-    assert!(matches!(error, BaseIsoBuildError::WinPeSlipstreamFailed { .. }));
+    assert!(matches!(
+        error,
+        BaseIsoBuildError::WinPeSlipstreamFailed { .. }
+    ));
     let depot_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.storage_config.depot_iso_dir)
         .expect("read depot iso dir")
         .map(|entry| entry.expect("dir entry").path())

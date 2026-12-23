@@ -60,9 +60,8 @@ fn test_parse_normalizes_case_and_whitespace() {
 #[test]
 fn test_rejects_legacy_informal_build_strings() {
     // Legacy 3-part tag (os/build_version/flavor) must be rejected
-    let segment_error =
-        ImageTagSpecification::from_str("win11/26300.9457.pro.en-us/looking-glass")
-            .expect_err("Expected InvalidSegmentCount error");
+    let segment_error = ImageTagSpecification::from_str("win11/26300.9457.pro.en-us/looking-glass")
+        .expect_err("Expected InvalidSegmentCount error");
     assert_eq!(
         segment_error,
         ImageTagParseError::InvalidSegmentCount {
@@ -161,7 +160,8 @@ fn test_parse_malformed_tags_and_invalid_revisions_are_strictly_rejected() {
     // Invalid revision formats (r0, leading zero, wrong prefix, bare integer)
     let invalid_revisions = ["r0", "r01", "v1", "1", "r", "r-1"];
     assert!(invalid_revisions.iter().all(|bad_rev| {
-        let image_tag = format!("ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/{bad_rev}");
+        let image_tag =
+            format!("ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/{bad_rev}");
         let iso_tag = format!("ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/{bad_rev}");
         matches!(
             ImageTagSpecification::from_str(&image_tag),
@@ -205,7 +205,10 @@ fn test_serde_json_roundtrip_from_string() {
     let parsed_json: serde_json::Value =
         serde_json::from_str(&json_serialized).expect("parse json value");
     assert!(parsed_json.is_object());
-    assert_eq!(parsed_json["uup_id"], "ce863cb6-6967-4632-a567-eb965a6f2ea3");
+    assert_eq!(
+        parsed_json["uup_id"],
+        "ce863cb6-6967-4632-a567-eb965a6f2ea3"
+    );
     assert_eq!(parsed_json["edition"], "pro");
     assert_eq!(parsed_json["language"], "en-us");
     assert_eq!(parsed_json["flavor"], "looking-glass");
@@ -283,15 +286,17 @@ fn test_parse_rejects_invalid_bcp47_language_tags() {
             Err(ImageTagParseError::InvalidLanguage { .. })
         )
     });
-    assert!(all_invalid, "Expected InvalidLanguage error for all invalid tags");
+    assert!(
+        all_invalid,
+        "Expected InvalidLanguage error for all invalid tags"
+    );
 }
 
 #[test]
 fn test_resolve_golden_master_and_iso_artifact_paths() {
-    let iso_tag = IsoTagSpecification::from_str(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1",
-    )
-    .expect("parse valid iso tag");
+    let iso_tag =
+        IsoTagSpecification::from_str("ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1")
+            .expect("parse valid iso tag");
     let tag = ImageTagSpecification::from_str(
         "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2",
     )

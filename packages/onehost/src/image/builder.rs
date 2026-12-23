@@ -262,10 +262,12 @@ impl<'a> ImageBuilder<'a> {
 
         self.storage
             .check_image(temporary_master_path)
-            .map_err(|corruption_error| ImageBuilderError::PromotionIntegrityCheckFailed {
-                path: temporary_master_path.to_path_buf(),
-                details: corruption_error.to_string(),
-            })
+            .map_err(
+                |corruption_error| ImageBuilderError::PromotionIntegrityCheckFailed {
+                    path: temporary_master_path.to_path_buf(),
+                    details: corruption_error.to_string(),
+                },
+            )
     }
 
     /// Builds a content-addressed golden master image according to the specified image tag and options,
@@ -314,12 +316,13 @@ impl<'a> ImageBuilder<'a> {
         sorted_extra_isos
             .iter()
             .try_fold((), |(), (iso_key, iso_path)| {
-                iso_path.exists().then_some(()).ok_or_else(|| {
-                    ImageBuilderError::ExtraIsoNotFound {
+                iso_path
+                    .exists()
+                    .then_some(())
+                    .ok_or_else(|| ImageBuilderError::ExtraIsoNotFound {
                         key: (*iso_key).to_string(),
                         path: (*iso_path).clone(),
-                    }
-                })
+                    })
             })?;
 
         let content_hash = self
@@ -484,24 +487,23 @@ impl<'a> ImageBuilder<'a> {
                     "Compressing and staging raw build disk to temporary golden master"
                 );
 
-                self.stage_and_verify_temporary_master(
-                    &scratch_disk_path,
-                    &temporary_master_path,
-                )
-                .inspect_err(|staging_error| {
-                    tracing::debug!(
-                        path = %temporary_master_path.display(),
-                        error = %staging_error,
-                        "Temporary master staging or integrity check failed"
-                    );
-                    if let Err(cleanup_error) = self.storage.delete_image(&temporary_master_path) {
+                self.stage_and_verify_temporary_master(&scratch_disk_path, &temporary_master_path)
+                    .inspect_err(|staging_error| {
                         tracing::debug!(
                             path = %temporary_master_path.display(),
-                            error = %cleanup_error,
-                            "Failed to delete temporary master during cleanup"
+                            error = %staging_error,
+                            "Temporary master staging or integrity check failed"
                         );
-                    }
-                })?;
+                        if let Err(cleanup_error) =
+                            self.storage.delete_image(&temporary_master_path)
+                        {
+                            tracing::debug!(
+                                path = %temporary_master_path.display(),
+                                error = %cleanup_error,
+                                "Failed to delete temporary master during cleanup"
+                            );
+                        }
+                    })?;
 
                 // Atomically rename temporary staged image to final immutable golden master
                 self.storage

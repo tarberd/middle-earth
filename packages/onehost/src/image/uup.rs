@@ -114,7 +114,9 @@ fn parse_sha1_checksum_line(trimmed_line: &str) -> Option<String> {
     let (prefix, digest) = trimmed_line.split_at_checked(SHA1_PREFIX.len())?;
     (prefix.eq_ignore_ascii_case(SHA1_PREFIX)
         && digest.len() == 40
-        && digest.chars().all(|character| character.is_ascii_hexdigit()))
+        && digest
+            .chars()
+            .all(|character| character.is_ascii_hexdigit()))
     .then(|| digest.to_ascii_lowercase())
 }
 
@@ -122,27 +124,27 @@ fn parse_sha1_checksum_line(trimmed_line: &str) -> Option<String> {
 pub fn parse_aria2_manifest_entries(
     aria2_manifest: &str,
 ) -> Result<Vec<Aria2ManifestEntry>, UupPackageFetchError> {
-    let grouped_blocks: Vec<Vec<&str>> = aria2_manifest.lines().fold(
-        Vec::new(),
-        |mut blocks, raw_line| {
-            let trimmed = raw_line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                blocks
-            } else {
-                let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
-                if is_indented {
-                    if let Some(current_block) = blocks.last_mut() {
-                        current_block.push(raw_line);
+    let grouped_blocks: Vec<Vec<&str>> =
+        aria2_manifest
+            .lines()
+            .fold(Vec::new(), |mut blocks, raw_line| {
+                let trimmed = raw_line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    blocks
+                } else {
+                    let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
+                    if is_indented {
+                        if let Some(current_block) = blocks.last_mut() {
+                            current_block.push(raw_line);
+                        } else {
+                            blocks.push(vec![raw_line]);
+                        }
                     } else {
                         blocks.push(vec![raw_line]);
                     }
-                } else {
-                    blocks.push(vec![raw_line]);
+                    blocks
                 }
-                blocks
-            }
-        },
-    );
+            });
 
     grouped_blocks
         .into_iter()
@@ -308,7 +310,11 @@ impl<'a> UupPackageFetcher<'a> {
 
         // 2. Partition entries against content-addressed SHA-1 blob cache
         let (cached_hits, hashed_pending_blocks, unhashed_pending_blocks) = entries.iter().fold(
-            (0usize, BTreeMap::<String, String>::new(), Vec::<String>::new()),
+            (
+                0usize,
+                BTreeMap::<String, String>::new(),
+                Vec::<String>::new(),
+            ),
             |(cached, mut hashed_pending, mut unhashed_pending), entry| match entry.sha1 {
                 Some(ref sha1) => {
                     if is_non_empty_file(&sha1_cache_dir.join(sha1)) {
@@ -373,12 +379,12 @@ impl<'a> UupPackageFetcher<'a> {
                 }
             });
 
-            (aria2_status.success())
-                .then_some(())
-                .ok_or_else(|| UupPackageFetchError::Aria2DownloadFailed {
+            (aria2_status.success()).then_some(()).ok_or_else(|| {
+                UupPackageFetchError::Aria2DownloadFailed {
                     exit_code: aria2_status.code(),
                     stderr: aria2_stderr,
-                })?;
+                }
+            })?;
 
             promotion_result?;
         }
@@ -386,7 +392,10 @@ impl<'a> UupPackageFetcher<'a> {
         // 3b. Download any unhashed entries directly into target_uups_dir (never placed into SHA-1 cache)
         if !unhashed_pending_blocks.is_empty() {
             let unhashed_manifest_path = staging_root.join("aria2_unhashed_pending.txt");
-            fs::write(&unhashed_manifest_path, unhashed_pending_blocks.join("\n\n"))?;
+            fs::write(
+                &unhashed_manifest_path,
+                unhashed_pending_blocks.join("\n\n"),
+            )?;
 
             tracing::info!(
                 tag = %iso_tag,
@@ -400,12 +409,12 @@ impl<'a> UupPackageFetcher<'a> {
                 &unhashed_manifest_path,
                 progress_sink,
             )?;
-            (aria2_status.success())
-                .then_some(())
-                .ok_or_else(|| UupPackageFetchError::Aria2DownloadFailed {
+            (aria2_status.success()).then_some(()).ok_or_else(|| {
+                UupPackageFetchError::Aria2DownloadFailed {
                     exit_code: aria2_status.code(),
                     stderr: aria2_stderr,
-                })?;
+                }
+            })?;
         }
 
         // 4. Materialize hermetic target_uups_dir via zero-copy hardlinks (with EXDEV copy fallback)

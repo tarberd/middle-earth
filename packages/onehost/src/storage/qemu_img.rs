@@ -228,7 +228,8 @@ impl QemuImgStorage {
                     details: "Image path contains invalid UTF-8".to_string(),
                 })?;
 
-        let raw_json = self.execute_command(&["info", "-U", "--output=json", rendered_image_path])?;
+        let raw_json =
+            self.execute_command(&["info", "-U", "--output=json", rendered_image_path])?;
         parse_qemu_img_info_json(&raw_json)
     }
 
@@ -283,7 +284,6 @@ impl QemuImgStorage {
 
         Ok(())
     }
-
 
     /// Converts and compresses a frozen overlay disk to a standalone or thin backup archive.
     pub fn convert_thin_backup(
@@ -386,12 +386,11 @@ impl QemuImgStorage {
                 path: source_path.to_path_buf(),
             })?;
 
-        let destination_parent =
-            destination_path
-                .parent()
-                .ok_or_else(|| StorageError::DestinationDirectoryNotFound {
-                    path: destination_path.to_path_buf(),
-                })?;
+        let destination_parent = destination_path.parent().ok_or_else(|| {
+            StorageError::DestinationDirectoryNotFound {
+                path: destination_path.to_path_buf(),
+            }
+        })?;
 
         destination_parent.exists().then_some(()).ok_or_else(|| {
             StorageError::DestinationDirectoryNotFound {
@@ -444,8 +443,8 @@ impl QemuImgStorage {
         match fs::rename(source_path, destination_path) {
             Ok(()) => Ok(()),
             Err(error) => {
-                let is_cross_device =
-                    error.kind() == io::ErrorKind::CrossesDevices || error.raw_os_error() == Some(18); // 18 is EXDEV on Linux
+                let is_cross_device = error.kind() == io::ErrorKind::CrossesDevices
+                    || error.raw_os_error() == Some(18); // 18 is EXDEV on Linux
 
                 if is_cross_device {
                     self.move_file_cross_device(source_path, destination_path)

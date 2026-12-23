@@ -5,12 +5,12 @@ use onehost::config::model::{
     FlavorConfiguration, InstanceConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
 };
 use onehost::hypervisor::traits::{BlockDeviceInfo, DomainInfo, DomainState};
-use onehost_test_support::FakeHypervisor;
 use onehost::image::tag::FlavorResolutionError;
 use onehost::lifecycle::{
     DanglingSnapshotAlert, DomainLifecyclePlanner, InstancePlanAction, LifecycleError,
 };
 use onehost::storage::QemuImgStorage;
+use onehost_test_support::FakeHypervisor;
 
 const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
   <name>TEMPLATE-PLACEHOLDER</name>
@@ -182,23 +182,22 @@ fn test_plan_creates_new_domain_when_unregistered_in_hypervisor() {
                     fixture.content_hash
                 ))
             );
-            assert_eq!(
-                nvram_path,
-                &fixture.nvram_dir.join("win11-gollum_VARS.fd")
-            );
+            assert_eq!(nvram_path, &fixture.nvram_dir.join("win11-gollum_VARS.fd"));
             assert_eq!(
                 nvram_template_path,
                 &fixture.manifest.storage.nvram_template
             );
             assert!(concrete_xml.contains("<name>win11-gollum</name>"));
             assert!(concrete_xml.contains("<uuid>e5a7d620-8931-4bf6-98ec-7e44a30e8c45</uuid>"));
-            assert!(concrete_xml.contains(
-                &fixture
-                    .pool_directory
-                    .join("win11-gollum.qcow2")
-                    .to_string_lossy()
-                    .to_string()
-            ));
+            assert!(
+                concrete_xml.contains(
+                    &fixture
+                        .pool_directory
+                        .join("win11-gollum.qcow2")
+                        .to_string_lossy()
+                        .to_string()
+                )
+            );
         }
         other_action => {
             unreachable!("expected Create action, but got: {:?}", other_action);
@@ -363,9 +362,9 @@ fn test_plan_emits_recreate_when_base_image_hash_changes() {
         autostart: true,
     };
 
-    let old_base_path = fixture.pool_directory.join(
-        "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-c001cafe1234.qcow2",
-    );
+    let old_base_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-c001cafe1234.qcow2");
     let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
     fixture
         .storage
@@ -473,9 +472,7 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes_with_identical
     let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
         .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
 
-    let plan = planner
-        .plan(&manifest)
-        .expect("planning should succeed");
+    let plan = planner.plan(&manifest).expect("planning should succeed");
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
@@ -554,9 +551,7 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
     let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
         .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
 
-    let plan = planner
-        .plan(&manifest)
-        .expect("planning should succeed");
+    let plan = planner.plan(&manifest).expect("planning should succeed");
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
@@ -707,9 +702,8 @@ fn test_plan_propagates_domain_synthesis_error_on_invalid_template() {
     let fixture = PlannerTestFixture::new();
     let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
 
-    let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage).with_template_resolver(
-        |_| Ok("<invalid>Not a domain template</invalid>".to_string()),
-    );
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok("<invalid>Not a domain template</invalid>".to_string()));
 
     let plan_result = planner.plan(&fixture.manifest);
 

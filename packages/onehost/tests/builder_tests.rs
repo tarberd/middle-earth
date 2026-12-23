@@ -204,7 +204,9 @@ fn test_builder_already_existing_master_returns_early_without_modifying_storage(
     let current_metadata = std::fs::metadata(&golden_master_path).expect("read current metadata");
     assert_eq!(
         initial_modified,
-        current_metadata.modified().expect("read current modified time")
+        current_metadata
+            .modified()
+            .expect("read current modified time")
     );
 
     // Verify scratch directory has no build artifacts
@@ -559,11 +561,14 @@ fn test_builder_qemu_process_failure_aborts_and_cleans_up() {
     let fixture = BuilderTestFixture::new();
 
     let failing_qemu_script = fixture.scratch_directory.join("failing-qemu.sh");
-    let script_content = "#!/bin/sh\necho \"KVM hardware virtualization unavailable\" >&2\nexit 1\n";
+    let script_content =
+        "#!/bin/sh\necho \"KVM hardware virtualization unavailable\" >&2\nexit 1\n";
     write_executable_script(&failing_qemu_script, script_content);
 
     let storage = QemuImgStorage::new();
-    let builder = fixture.builder(&storage).with_qemu_binary(&failing_qemu_script);
+    let builder = fixture
+        .builder(&storage)
+        .with_qemu_binary(&failing_qemu_script);
     let options = ImageBuildOptions {
         scratch_dir: Some(fixture.scratch_directory.clone()),
         ..Default::default()
@@ -605,7 +610,9 @@ fn test_builder_swtpm_process_failure_aborts_and_cleans_up() {
     let storage = QemuImgStorage::new();
 
     let nonexistent_swtpm = fixture.scratch_directory.join("nonexistent-swtpm");
-    let builder = fixture.builder(&storage).with_swtpm_binary(&nonexistent_swtpm);
+    let builder = fixture
+        .builder(&storage)
+        .with_swtpm_binary(&nonexistent_swtpm);
     let options = ImageBuildOptions {
         scratch_dir: Some(fixture.scratch_directory.clone()),
         ..Default::default()
@@ -731,7 +738,9 @@ exit 0
         "expected OVMF secure pflash flag, got: {captured_args}"
     );
     assert!(
-        captured_args.lines().any(|line| line == "tpm-crb,tpmdev=tpm0"),
+        captured_args
+            .lines()
+            .any(|line| line == "tpm-crb,tpmdev=tpm0"),
         "expected tpm-crb device flag, got: {captured_args}"
     );
 
@@ -777,7 +786,10 @@ exit 0
 #[test]
 fn test_builder_missing_extra_iso_fails_fast() {
     let mut fixture = BuilderTestFixture::new();
-    let missing_iso = fixture.temporary_directory.path().join("missing-virtio.iso");
+    let missing_iso = fixture
+        .temporary_directory
+        .path()
+        .join("missing-virtio.iso");
 
     let mut extra_isos = HashMap::new();
     extra_isos.insert("virtio".to_string(), missing_iso.clone());
@@ -863,8 +875,7 @@ fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit()
         .expect("default scratch build succeeds");
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
 
-    let captured_args =
-        std::fs::read_to_string(&captured_args_path).expect("read captured args");
+    let captured_args = std::fs::read_to_string(&captured_args_path).expect("read captured args");
     let swtpm_sock_path = captured_args
         .lines()
         .find_map(|line| line.strip_prefix("socket,id=chrtpm,path="))

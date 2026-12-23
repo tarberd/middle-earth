@@ -5,9 +5,9 @@ use onehost::config::model::{
     FlavorConfiguration, InstanceConfiguration, OnehostManifest, StorageDirectoriesConfiguration,
 };
 use onehost::hypervisor::traits::{DomainInfo, DomainState, Hypervisor};
+use onehost::lifecycle::LifecycleError;
 use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction, OnehostPlan};
-use onehost::lifecycle::LifecycleError;
 use onehost::storage::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
 

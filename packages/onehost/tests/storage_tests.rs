@@ -251,7 +251,6 @@ fn test_storage_manager_move_file_safely_same_filesystem() {
     );
 }
 
-
 #[test]
 fn test_qemu_img_storage_convert_thin_backup() {
     let temp_workspace = tempdir().expect("Failed to create temporary workspace");
@@ -268,12 +267,7 @@ fn test_qemu_img_storage_convert_thin_backup() {
         .expect("Overlay creation should succeed");
 
     storage
-        .convert_thin_backup(
-            &source_disk,
-            &destination_archive,
-            Some(&base_disk),
-            true,
-        )
+        .convert_thin_backup(&source_disk, &destination_archive, Some(&base_disk), true)
         .expect("Thin backup conversion should succeed");
 
     assert!(destination_archive.exists());

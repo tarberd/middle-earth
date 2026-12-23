@@ -447,12 +447,11 @@ impl Hypervisor for FakeHypervisor {
                 ),
             })
         } else {
-            let domain_entry = locked_state
-                .domains
-                .get_mut(domain_name)
-                .ok_or_else(|| HypervisorError::DomainNotFound {
+            let domain_entry = locked_state.domains.get_mut(domain_name).ok_or_else(|| {
+                HypervisorError::DomainNotFound {
                     domain_name: domain_name.to_string(),
-                })?;
+                }
+            })?;
 
             let created_files: Vec<std::io::Result<std::fs::File>> = disk_specifications
                 .iter()
@@ -465,10 +464,8 @@ impl Hypervisor for FakeHypervisor {
                 .collect();
             drop(created_files);
 
-            let updated_existing_devices = domain_entry
-                .block_devices
-                .iter()
-                .map(|existing_device| {
+            let updated_existing_devices =
+                domain_entry.block_devices.iter().map(|existing_device| {
                     let updated_source = disk_specifications
                         .iter()
                         .find(|spec| spec.target_device == existing_device.target_device)
@@ -522,12 +519,11 @@ impl Hypervisor for FakeHypervisor {
                 stderr: error_details.clone(),
             })
         } else {
-            let domain_entry = locked_state
-                .domains
-                .get_mut(domain_name)
-                .ok_or_else(|| HypervisorError::DomainNotFound {
+            let domain_entry = locked_state.domains.get_mut(domain_name).ok_or_else(|| {
+                HypervisorError::DomainNotFound {
                     domain_name: domain_name.to_string(),
-                })?;
+                }
+            })?;
 
             if active && pivot {
                 domain_entry.block_devices = domain_entry

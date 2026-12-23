@@ -26,10 +26,14 @@ pub enum ImageTagParseError {
     #[error("Invalid image tag format '{raw_tag}': UUP ID '{uup_id}' is not a valid RFC-4122 UUID")]
     InvalidUupId { raw_tag: String, uup_id: String },
 
-    #[error("Invalid image tag format '{raw_tag}': language '{language}' is not a valid BCP-47 language tag")]
+    #[error(
+        "Invalid image tag format '{raw_tag}': language '{language}' is not a valid BCP-47 language tag"
+    )]
     InvalidLanguage { raw_tag: String, language: String },
 
-    #[error("Invalid image tag format '{raw_tag}': revision '{revision}' must be a positive integer prefixed with 'r' (e.g. 'r1')")]
+    #[error(
+        "Invalid image tag format '{raw_tag}': revision '{revision}' must be a positive integer prefixed with 'r' (e.g. 'r1')"
+    )]
     InvalidRevision { raw_tag: String, revision: String },
 }
 
@@ -64,14 +68,18 @@ pub fn is_valid_bcp47(tag: &str) -> bool {
     }
     let primary = subtags[0];
     if !(primary.len() == 2 || primary.len() == 3)
-        || !primary.chars().all(|character| character.is_ascii_alphabetic())
+        || !primary
+            .chars()
+            .all(|character| character.is_ascii_alphabetic())
     {
         return false;
     }
     subtags.iter().skip(1).all(|subtag| {
         subtag.len() >= 2
             && subtag.len() <= 8
-            && subtag.chars().all(|character| character.is_ascii_alphanumeric())
+            && subtag
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric())
     })
 }
 

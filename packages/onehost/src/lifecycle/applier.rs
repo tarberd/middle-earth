@@ -63,15 +63,11 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
     ) -> Result<(), LifecycleError> {
         ensure_hypervisor_quiescent(
             self.hypervisor,
-            manifest
-                .instances
-                .keys()
-                .cloned()
-                .chain(
-                    plan.actions
-                        .iter()
-                        .map(|action| action.instance_name().to_string()),
-                ),
+            manifest.instances.keys().cloned().chain(
+                plan.actions
+                    .iter()
+                    .map(|action| action.instance_name().to_string()),
+            ),
         )?;
 
         plan.prerequisite_image_builds
@@ -84,7 +80,11 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
                     "Building prerequisite base image"
                 );
                 self.image_builder
-                    .build_image(manifest, &prerequisite.image_tag, &ImageBuildOptions::default())
+                    .build_image(
+                        manifest,
+                        &prerequisite.image_tag,
+                        &ImageBuildOptions::default(),
+                    )
                     .map(|_| ())
                     .map_err(LifecycleError::from)
             })?;
