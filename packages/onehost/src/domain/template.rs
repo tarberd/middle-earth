@@ -52,11 +52,16 @@ pub struct DomainTemplateInjectionParameters<'a> {
 pub struct DomainTemplateEngine;
 
 impl DomainTemplateEngine {
-    /// Ingests a domain template XML string and returns the concrete Domain XML string via pure functional AST transformation.
-    pub fn synthesize_concrete_domain_xml(
+    /// Parses and validates a domain template XML string against the Onehost contract without mutating it.
+    pub fn validate_template_xml(
         template_xml_content: &str,
-        injection_parameters: &DomainTemplateInjectionParameters,
-    ) -> Result<String, DomainTemplateSynthesisError> {
+    ) -> Result<(), DomainTemplateSynthesisError> {
+        Self::parse_and_validate_template(template_xml_content).map(|_| ())
+    }
+
+    fn parse_and_validate_template(
+        template_xml_content: &str,
+    ) -> Result<DomainXmlElement, DomainTemplateSynthesisError> {
         let template_root = DomainXmlElement::parse(template_xml_content)?;
 
         (template_root.tag_name == "domain")
@@ -86,9 +91,17 @@ impl DomainTemplateEngine {
 
         match designated_disk_count {
             0 => Err(DomainTemplateSynthesisError::MissingDesignatedOsDisk),
-            1 => Ok(()),
+            1 => Ok(template_root),
             count => Err(DomainTemplateSynthesisError::MultipleDesignatedOsDisksFound { count }),
-        }?;
+        }
+    }
+
+    /// Ingests a domain template XML string and returns the concrete Domain XML string via pure functional AST transformation.
+    pub fn synthesize_concrete_domain_xml(
+        template_xml_content: &str,
+        injection_parameters: &DomainTemplateInjectionParameters,
+    ) -> Result<String, DomainTemplateSynthesisError> {
+        let template_root = Self::parse_and_validate_template(template_xml_content)?;
 
         // 1. Strip xmlns:onehost attributes and transform children purely
         let DomainXmlElement {
@@ -135,15 +148,13 @@ impl DomainTemplateEngine {
     /// Inspects domain XML and returns `true` when it carries the Onehost managed metadata marker.
     pub fn is_onehost_managed_domain(domain_xml: &str) -> Result<bool, DomainXmlParseError> {
         let root = DomainXmlElement::parse(domain_xml)?;
-        let is_managed = root
-            .find_child_by_tag("metadata")
-            .is_some_and(|metadata| {
-                metadata.children.iter().any(|child| {
-                    child.tag_name == "onehost:instance"
-                        && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
-                        && child.has_attribute_value("managed", "true")
-                })
-            });
+        let is_managed = root.find_child_by_tag("metadata").is_some_and(|metadata| {
+            metadata.children.iter().any(|child| {
+                child.tag_name == "onehost:instance"
+                    && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
+                    && child.has_attribute_value("managed", "true")
+            })
+        });
         Ok(is_managed)
     }
 
@@ -159,9 +170,7 @@ impl DomainTemplateEngine {
 
     fn inject_onehost_metadata(metadata_node: DomainXmlElement) -> DomainXmlElement {
         metadata_node
-            .transform_children(|child| {
-                (child.tag_name != "onehost:instance").then_some(child)
-            })
+            .transform_children(|child| (child.tag_name != "onehost:instance").then_some(child))
             .with_child(Self::build_onehost_instance_marker())
     }
 

@@ -733,3 +733,203 @@ fn test_cli_apply_requires_confirmation_when_auto_approve_is_false() {
     assert_eq!(exit_code, 0);
     assert!(hypervisor.domain_info("win-workstation").is_ok());
 }
+
+#[test]
+fn test_cli_validate_succeeds_offline_for_valid_manifest_and_templates() {
+    let fixture = CliTestFixture::new();
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+
+    let human_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut human_output = Vec::new();
+    let human_exit = cli::dispatch_with_xdg(
+        human_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut human_output,
+    )
+    .expect("offline validate succeeds");
+    assert_eq!(human_exit, 0);
+    let human_text = String::from_utf8(human_output).expect("valid utf-8");
+    assert!(
+        human_text.contains("Manifest valid: 1 ISO(s), 1 flavor(s), 1 instance(s)."),
+        "Unexpected output: {human_text}"
+    );
+
+    let json_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: true,
+        command: Commands::Validate,
+    };
+    let mut json_output = Vec::new();
+    let json_exit = cli::dispatch_with_xdg(
+        json_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut json_output,
+    )
+    .expect("offline json validate succeeds");
+    assert_eq!(json_exit, 0);
+    let report: cli::ValidationReport =
+        serde_json::from_slice(&json_output).expect("valid json validation report");
+    assert_eq!(
+        report,
+        cli::ValidationReport {
+            valid: true,
+            isos: 1,
+            flavors: 1,
+            instances: 1,
+        }
+    );
+}
+
+#[test]
+fn test_cli_validate_rejects_missing_flavor_media() {
+    let fixture = CliTestFixture::new();
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+
+    // Remove the oemdrv file declared by the flavor
+    let oemdrv_path = fixture.temporary_directory.path().join("oemdrv");
+    std::fs::remove_file(&oemdrv_path).expect("remove oemdrv");
+
+    let cli_args = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut output = Vec::new();
+    let error =
+        cli::dispatch_with_xdg(cli_args, &hypervisor, &storage, &fixture.xdg(), &mut output)
+            .expect_err("missing oemdrv must fail validate");
+    assert!(matches!(
+        error,
+        cli::CliError::FlavorMediaNotFound {
+            ref flavor,
+            ref field,
+            ref path,
+        } if flavor == "looking-glass" && field == "oemdrv_path" && path == &oemdrv_path
+    ));
+
+    // Restore oemdrv and declare a missing extra ISO
+    std::fs::write(&oemdrv_path, b"restored-oemdrv").expect("restore oemdrv");
+    let missing_iso = fixture.temporary_directory.path().join("missing-extra.iso");
+    let raw_manifest = std::fs::read_to_string(&fixture.manifest_path).expect("read manifest");
+    let mut parsed_manifest: OnehostManifest =
+        serde_json::from_str(&raw_manifest).expect("parse manifest");
+    let updated_flavors: HashMap<String, FlavorConfiguration> = parsed_manifest
+        .flavors
+        .into_iter()
+        .map(|(flavor_name, flavor_config)| {
+            let extra_isos = HashMap::from([("virtio".to_string(), missing_iso.clone())]);
+            (
+                flavor_name,
+                FlavorConfiguration::new(flavor_config.oemdrv_path, extra_isos),
+            )
+        })
+        .collect();
+    parsed_manifest.flavors = updated_flavors;
+    std::fs::write(
+        &fixture.manifest_path,
+        serde_json::to_string_pretty(&parsed_manifest).expect("serialize manifest"),
+    )
+    .expect("rewrite manifest");
+
+    let extra_iso_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut extra_output = Vec::new();
+    let extra_error = cli::dispatch_with_xdg(
+        extra_iso_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut extra_output,
+    )
+    .expect_err("missing extra_iso must fail validate");
+    assert!(matches!(
+        extra_error,
+        cli::CliError::FlavorMediaNotFound {
+            ref flavor,
+            ref field,
+            ref path,
+        } if flavor == "looking-glass" && field == "extra_isos.virtio" && path == &missing_iso
+    ));
+}
+
+#[test]
+fn test_cli_validate_rejects_missing_or_invalid_domain_template_xml() {
+    let fixture = CliTestFixture::new();
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+
+    // 1. Invalid domain template XML (missing onehost:role='os-disk')
+    let invalid_template = r#"<domain type='kvm'>
+  <name>win-workstation</name>
+  <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/dummy-template-disk.qcow2'/>
+      <target dev='sda' bus='sata'/>
+    </disk>
+  </devices>
+</domain>"#;
+    std::fs::write(&fixture.template_xml_path, invalid_template).expect("write invalid template");
+
+    let invalid_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut invalid_output = Vec::new();
+    let invalid_error = cli::dispatch_with_xdg(
+        invalid_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut invalid_output,
+    )
+    .expect_err("template missing designated os-disk must fail validate");
+    assert!(matches!(
+        invalid_error,
+        cli::CliError::TemplateValidationError {
+            ref instance_name,
+            ref path,
+            source: onehost::domain::template::DomainTemplateSynthesisError::MissingDesignatedOsDisk,
+        } if instance_name == "win-workstation" && path == &fixture.template_xml_path
+    ));
+
+    // 2. Missing template XML file
+    std::fs::remove_file(&fixture.template_xml_path).expect("remove template xml");
+    let missing_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut missing_output = Vec::new();
+    let missing_error = cli::dispatch_with_xdg(
+        missing_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut missing_output,
+    )
+    .expect_err("missing template xml file must fail validate");
+    assert!(matches!(
+        missing_error,
+        cli::CliError::TemplateReadError {
+            ref instance_name,
+            ref path,
+            ..
+        } if instance_name == "win-workstation" && path == &fixture.template_xml_path
+    ));
+}

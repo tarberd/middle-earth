@@ -11,6 +11,7 @@ use crate::backup::{
 use crate::config::loader::{ManifestLoadError, ManifestLoader};
 use crate::config::model::OnehostManifest;
 use crate::config::validation::ManifestValidationError;
+use crate::domain::template::{DomainTemplateEngine, DomainTemplateSynthesisError};
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
@@ -69,6 +70,9 @@ pub enum Commands {
 
     /// Query and display real-time operational status across declared instances and storage
     Status(StatusArgs),
+
+    /// Validate declarative manifest, flavor media paths, and domain template XML offline
+    Validate,
 }
 
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -211,6 +215,15 @@ pub struct InstanceStatusReport {
     pub backing_file: Option<PathBuf>,
 }
 
+/// Structured report produced by offline `onehost validate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidationReport {
+    pub valid: bool,
+    pub isos: usize,
+    pub flavors: usize,
+    pub instances: usize,
+}
+
 /// Enumerates errors that can occur during CLI command execution.
 #[derive(Debug, Error)]
 pub enum CliError {
@@ -257,6 +270,29 @@ pub enum CliError {
 
     #[error("Operation cancelled by operator")]
     OperationCancelled,
+
+    #[error("Flavor '{flavor}' media '{field}' does not exist on filesystem: {path}")]
+    FlavorMediaNotFound {
+        flavor: String,
+        field: String,
+        path: PathBuf,
+    },
+
+    #[error(
+        "Failed to read domain template XML for instance '{instance_name}' at '{path}': {source}"
+    )]
+    TemplateReadError {
+        instance_name: String,
+        path: PathBuf,
+        source: io::Error,
+    },
+
+    #[error("Invalid domain template XML for instance '{instance_name}' at '{path}': {source}")]
+    TemplateValidationError {
+        instance_name: String,
+        path: PathBuf,
+        source: DomainTemplateSynthesisError,
+    },
 }
 
 /// Resolves the effective manifest path from explicit argument, current directory, or XDG config directory.
@@ -578,6 +614,64 @@ fn confirm_operator_approval<R: BufRead, W: Write>(
         .ok_or(CliError::OperationCancelled)
 }
 
+fn validate_manifest_artifacts(manifest: &OnehostManifest) -> Result<ValidationReport, CliError> {
+    manifest
+        .flavors
+        .iter()
+        .try_fold((), |(), (flavor_name, flavor_config)| {
+            flavor_config
+                .oemdrv_path
+                .exists()
+                .then_some(())
+                .ok_or_else(|| CliError::FlavorMediaNotFound {
+                    flavor: flavor_name.clone(),
+                    field: "oemdrv_path".to_string(),
+                    path: flavor_config.oemdrv_path.clone(),
+                })?;
+
+            flavor_config
+                .extra_isos
+                .iter()
+                .try_fold((), |(), (iso_key, iso_path)| {
+                    iso_path
+                        .exists()
+                        .then_some(())
+                        .ok_or_else(|| CliError::FlavorMediaNotFound {
+                            flavor: flavor_name.clone(),
+                            field: format!("extra_isos.{iso_key}"),
+                            path: iso_path.clone(),
+                        })
+                })
+        })?;
+
+    manifest
+        .instances
+        .iter()
+        .try_fold((), |(), (instance_name, instance_config)| {
+            let template_xml_content = std::fs::read_to_string(&instance_config.template_xml)
+                .map_err(|source| CliError::TemplateReadError {
+                    instance_name: instance_name.clone(),
+                    path: instance_config.template_xml.clone(),
+                    source,
+                })?;
+
+            DomainTemplateEngine::validate_template_xml(&template_xml_content).map_err(|source| {
+                CliError::TemplateValidationError {
+                    instance_name: instance_name.clone(),
+                    path: instance_config.template_xml.clone(),
+                    source,
+                }
+            })
+        })?;
+
+    Ok(ValidationReport {
+        valid: true,
+        isos: manifest.isos.len(),
+        flavors: manifest.flavors.len(),
+        instances: manifest.instances.len(),
+    })
+}
+
 /// Dispatches a parsed CLI command using the process XDG environment and stdin.
 pub fn dispatch<H: Hypervisor, W: Write>(
     cli: Cli,
@@ -869,6 +963,26 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
             } else {
                 let formatted = format_status_table(&reports);
                 writeln!(output, "{formatted}")?;
+            }
+
+            Ok(0)
+        }
+
+        Commands::Validate => {
+            let manifest_path =
+                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
+            let manifest = ManifestLoader::load_from_path(&manifest_path)?;
+            let report = validate_manifest_artifacts(&manifest)?;
+
+            if cli.json {
+                let serialized = serde_json::to_string_pretty(&report)?;
+                writeln!(output, "{serialized}")?;
+            } else {
+                writeln!(
+                    output,
+                    "Manifest valid: {} ISO(s), {} flavor(s), {} instance(s).",
+                    report.isos, report.flavors, report.instances
+                )?;
             }
 
             Ok(0)
