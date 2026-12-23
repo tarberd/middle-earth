@@ -10,8 +10,18 @@ mkFlakeModule.withNixosModule { } (
   }:
   let
     lanBridge = flake.realm.network.subnets.lan.bridge;
+    storage = flake.realm.storage;
+    gameserversState = storage.stateDir "gameservers";
+    gameserversArchive = storage.archiveDir "gameservers";
   in
   {
+    systemd.tmpfiles.rules = [
+      "v ${gameserversState} 0775 tarberd users -"
+      "d ${gameserversState}/saves 0775 tarberd users -"
+      "d ${gameserversArchive} 0755 tarberd users -"
+      "d ${gameserversArchive}/images 0755 tarberd users -"
+    ];
+
     virtualisation.incus = {
       enable = true;
 

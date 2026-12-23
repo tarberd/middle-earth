@@ -1,6 +1,7 @@
 {
   mkFlakeModule,
   self,
+  flake,
   terranix,
   nixpkgs,
   ...
@@ -19,7 +20,10 @@ let
     modules = [ self.config ];
   };
 
-  saveDirs = map (name: "/data/state/gameservers/saves/${name}") (builtins.attrNames self.instances);
+  storage = flake.realm.storage;
+  saveDirs = map (name: "${storage.stateDir "gameservers"}/saves/${name}") (
+    builtins.attrNames self.instances
+  );
 
   makeRunner =
     name: op:

@@ -12,6 +12,7 @@ mkFlakeModule { } (
   let
     instances = super.instances;
     net = flake.realm.network;
+    storage = flake.realm.storage;
     dmz = net.subnets.dmz;
   in
   {
@@ -72,7 +73,7 @@ mkFlakeModule { } (
           name = "saves";
           type = "disk";
           properties = {
-            source = "/data/state/gameservers/saves/${name}";
+            source = "${storage.stateDir "gameservers"}/saves/${name}";
             path = cfg.savesPath;
             shift = "true";
           };

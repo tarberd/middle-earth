@@ -9,6 +9,7 @@ mkFlakeModule {
     ./hosts
     ./network
     ./profiles
+    ./storage
     ./users
   ];
 } { }

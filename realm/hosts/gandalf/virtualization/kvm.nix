@@ -66,6 +66,9 @@ mkFlakeModule.withNixosModule { } (
     };
 
     net = flake.realm.network;
+    storage = flake.realm.storage;
+    onehostState = storage.stateDir "onehost";
+    onehostArchive = storage.archiveDir "onehost";
     instances = super.instances;
 
     shireDomainXml = pkgs.writeText "shire-domain.xml" ''
@@ -189,6 +192,11 @@ mkFlakeModule.withNixosModule { } (
 
     systemd.tmpfiles.rules = [
       "d /var/lib/onehost/images 0755 root root -"
+      "d ${onehostState} 0755 tarberd users -"
+      "d ${onehostState}/backup 0755 tarberd users -"
+      "d ${onehostState}/store 0755 tarberd users -"
+      "d ${onehostArchive} 0755 tarberd users -"
+      "d ${onehostArchive}/iso 0755 tarberd users -"
     ];
 
     # Declaratively define, autostart, and activate the onehost libvirt storage pool

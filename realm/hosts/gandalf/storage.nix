@@ -1,8 +1,12 @@
 {
   mkFlakeModule,
   disko,
+  flake,
   ...
 }:
+let
+  storage = flake.realm.storage;
+in
 mkFlakeModule.withNixosModule { } (
   { ... }:
   {
@@ -93,12 +97,12 @@ mkFlakeModule.withNixosModule { } (
                   type = "btrfs";
                   extraArgs = [
                     "-f"
-                    "-L stanley-data"
+                    "-L data"
                     "-O block-group-tree"
                   ];
                   subvolumes = {
                     "@state" = {
-                      mountpoint = "/data/state";
+                      mountpoint = storage.state;
                       mountOptions = [
                         "compress=zstd"
                         "discard=async"
@@ -106,10 +110,18 @@ mkFlakeModule.withNixosModule { } (
                       ];
                     };
                     "@archive" = {
-                      mountpoint = "/data/archive";
+                      mountpoint = storage.archive;
                       mountOptions = [
                         "compress=zstd"
                         "noatime"
+                        "discard=async"
+                        "nofail"
+                      ];
+                    };
+                    "@snapshots" = {
+                      mountpoint = storage.snapshots;
+                      mountOptions = [
+                        "compress=zstd"
                         "discard=async"
                         "nofail"
                       ];
@@ -126,20 +138,11 @@ mkFlakeModule.withNixosModule { } (
     zramSwap.enable = true;
 
     systemd.tmpfiles.rules = [
-      "d /data 0755 root root -"
-      "d /data/state 0755 root root -"
-      "d /data/state/gameservers 0775 tarberd users -"
-      "d /data/state/gameservers/saves 0775 tarberd users -"
-      "d /data/state/onehost 0755 tarberd users -"
-      "d /data/state/onehost/backup 0755 tarberd users -"
-      "d /data/state/onehost/store 0755 tarberd users -"
-      "d /data/state/samba 0755 root root -"
-      "d /data/archive 0755 root root -"
-      "d /data/archive/gameservers 0755 tarberd users -"
-      "d /data/archive/gameservers/images 0755 tarberd users -"
-      "d /data/archive/media 0755 tarberd users -"
-      "d /data/archive/onehost 0755 tarberd users -"
-      "d /data/archive/onehost/iso 0755 tarberd users -"
+      "d ${storage.root} 0755 root root -"
+      "d ${storage.state} 0755 root root -"
+      "d ${storage.archive} 0755 root root -"
+      "d ${storage.media} 0755 tarberd users -"
+      "d ${storage.snapshots} 0700 root root -"
     ];
   }
 )

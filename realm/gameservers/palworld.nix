@@ -1,11 +1,13 @@
 {
   mkFlakeModule,
+  flake,
   nixpkgs,
   ...
 }:
 let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
+  storage = flake.realm.storage;
 
   serviceFile = pkgs.writeText "palworld.service" ''
     [Unit]
@@ -183,7 +185,7 @@ let
     text = ''
       TAG="''${1:-latest}"
       BUILDER="palworld-builder-$$"
-      ARCHIVE_DIR="/data/archive/gameservers/images"
+      ARCHIVE_DIR="${storage.archiveDir "gameservers"}/images"
 
       cleanup() {
         if incus info "$BUILDER" >/dev/null 2>&1; then

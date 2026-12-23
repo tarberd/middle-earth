@@ -4,7 +4,7 @@
   flake,
   ...
 }:
-mkFlakeModule.withNixosModule { private = [ ./disko-config.nix ]; } (
+mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
   {
     modulesPath,
     lib,
@@ -38,7 +38,7 @@ mkFlakeModule.withNixosModule { private = [ ./disko-config.nix ]; } (
       (modulesPath + "/installer/scan/not-detected.nix")
       (modulesPath + "/profiles/qemu-guest.nix")
       flake.realm.profiles.firewalld
-      self.disko-config
+      self.storage
     ];
 
     time.timeZone = "Europe/Amsterdam";

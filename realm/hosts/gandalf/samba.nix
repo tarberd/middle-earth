@@ -11,10 +11,14 @@ mkFlakeModule.withNixosModule { } (
   }:
   let
     lanBridge = flake.realm.network.subnets.lan.bridge;
+    storage = flake.realm.storage;
+    sambaState = storage.stateDir "samba";
+    tarberdShare = "${sambaState}/tarberd";
   in
   {
     systemd.tmpfiles.rules = [
-      "d /data/state/samba/tarberd 0775 tarberd users -"
+      "v ${sambaState} 0755 root root -"
+      "d ${tarberdShare} 0775 tarberd users -"
     ];
 
     artifacts.store.samba-tarberd = {
@@ -59,7 +63,7 @@ mkFlakeModule.withNixosModule { } (
           "disable spoolss" = "yes";
         };
         tarberd = {
-          "path" = "/data/state/samba/tarberd";
+          "path" = tarberdShare;
           "browseable" = "yes";
           "read only" = "no";
           "guest ok" = "no";
@@ -105,6 +109,6 @@ mkFlakeModule.withNixosModule { } (
       '';
     };
 
-    systemd.services.samba-smbd.unitConfig.RequiresMountsFor = [ "/data/state" ];
+    systemd.services.samba-smbd.unitConfig.RequiresMountsFor = [ storage.state ];
   }
 )

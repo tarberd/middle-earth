@@ -1,5 +1,6 @@
 {
   mkFlakeModule,
+  flake,
   ...
 }:
 mkFlakeModule.withNixosModule { } (
@@ -10,18 +11,25 @@ mkFlakeModule.withNixosModule { } (
     ...
   }:
   let
+    storage = flake.realm.storage;
+
     mkServiceResticBackup =
       {
         service,
-        paths,
         timerConfig,
         pruneOpts,
+        snapshot,
       }:
+      let
+        srcDir = storage.stateDir service;
+        snapDir = storage.resticSnapshotDir service;
+      in
       {
         repository = "rclone:gdrive:backups/gandalf/state/${service}";
         rcloneConfigFile = config.artifacts.store.rclone-backup.files.config.path;
         passwordFile = config.artifacts.store.restic-backup.files.password.path;
-        inherit paths timerConfig pruneOpts;
+        paths = [ (if snapshot then snapDir else srcDir) ];
+        inherit timerConfig pruneOpts;
         exclude = [
           "*.tmp"
           ".*.tmp"
@@ -30,6 +38,20 @@ mkFlakeModule.withNixosModule { } (
         extraOptions = [
           "rclone.program=${pkgs.rclone}/bin/rclone"
         ];
+      }
+      // lib.optionalAttrs snapshot {
+        extraBackupArgs = [ "--ignore-inode" ];
+        backupPrepareCommand = ''
+          if [ -e "${snapDir}" ]; then
+            ${pkgs.btrfs-progs}/bin/btrfs subvolume delete "${snapDir}"
+          fi
+          ${pkgs.btrfs-progs}/bin/btrfs subvolume snapshot -r "${srcDir}" "${snapDir}"
+        '';
+        backupCleanupCommand = ''
+          if [ -e "${snapDir}" ]; then
+            ${pkgs.btrfs-progs}/bin/btrfs subvolume delete "${snapDir}"
+          fi
+        '';
       };
 
     archiveSyncRunner = pkgs.writeShellApplication {
@@ -46,8 +68,8 @@ mkFlakeModule.withNixosModule { } (
           "${config.artifacts.store.rclone-archive-crypt.files.config.path}" > "$CONF"
 
         TODAY="$(date -u +%F)"
-        echo "==> Syncing /data/archive to gdrive-archive-crypt:current (trash: $TODAY)..."
-        rclone --config "$CONF" sync /data/archive gdrive-archive-crypt:current \
+        echo "==> Syncing ${storage.archive} to gdrive-archive-crypt:current (trash: $TODAY)..."
+        rclone --config "$CONF" sync "${storage.archive}" gdrive-archive-crypt:current \
           --backup-dir "gdrive-archive-crypt:trash/$TODAY" \
           --fast-list \
           --transfers 2 \
@@ -108,8 +130,8 @@ mkFlakeModule.withNixosModule { } (
 
     artifacts.store.rclone-archive-crypt = {
       prompts = {
-        password.description = "Enter rclone crypt password for /data/archive (or press Enter to auto-generate 32-char secret)";
-        salt.description = "Enter rclone crypt salt for /data/archive (or press Enter to auto-generate 32-char secret)";
+        password.description = "Enter rclone crypt password for ${storage.archive} (or press Enter to auto-generate 32-char secret)";
+        salt.description = "Enter rclone crypt salt for ${storage.archive} (or press Enter to auto-generate 32-char secret)";
       };
       generator = pkgs.writeShellScript "gen-rclone-archive-crypt" ''
         export PATH="${
@@ -146,7 +168,7 @@ mkFlakeModule.withNixosModule { } (
     services.restic.backups = {
       onehost = mkServiceResticBackup {
         service = "onehost";
-        paths = [ "/data/state/onehost" ];
+        snapshot = false;
         timerConfig = null;
         pruneOpts = [
           "--keep-daily 3"
@@ -157,7 +179,7 @@ mkFlakeModule.withNixosModule { } (
 
       gameservers = mkServiceResticBackup {
         service = "gameservers";
-        paths = [ "/data/state/gameservers" ];
+        snapshot = true;
         timerConfig = {
           OnCalendar = "00/6:45";
           Persistent = true;
@@ -172,7 +194,7 @@ mkFlakeModule.withNixosModule { } (
 
       samba = mkServiceResticBackup {
         service = "samba";
-        paths = [ "/data/state/samba" ];
+        snapshot = true;
         timerConfig = {
           OnCalendar = "03:00";
           Persistent = true;
@@ -188,27 +210,39 @@ mkFlakeModule.withNixosModule { } (
     systemd.services = {
       onehost-backup = {
         onSuccess = [ "restic-backups-onehost.service" ];
-        unitConfig.RequiresMountsFor = [ "/data/state" ];
+        unitConfig.RequiresMountsFor = [ storage.state ];
       };
 
       restic-backups-onehost = {
         path = [ pkgs.rclone ];
-        unitConfig.RequiresMountsFor = [ "/data/state" ];
+        unitConfig.RequiresMountsFor = [ storage.state ];
       };
 
       restic-backups-gameservers = {
-        path = [ pkgs.rclone ];
-        unitConfig.RequiresMountsFor = [ "/data/state" ];
+        path = [
+          pkgs.rclone
+          pkgs.btrfs-progs
+        ];
+        unitConfig.RequiresMountsFor = [
+          storage.state
+          storage.snapshots
+        ];
       };
 
       restic-backups-samba = {
-        path = [ pkgs.rclone ];
-        unitConfig.RequiresMountsFor = [ "/data/state" ];
+        path = [
+          pkgs.rclone
+          pkgs.btrfs-progs
+        ];
+        unitConfig.RequiresMountsFor = [
+          storage.state
+          storage.snapshots
+        ];
       };
 
       rclone-archive-sync = {
-        description = "Encrypted rclone sync of /data/archive to Google Drive with 30-day trash";
-        unitConfig.RequiresMountsFor = [ "/data/archive" ];
+        description = "Encrypted rclone sync of ${storage.archive} to Google Drive with 30-day trash";
+        unitConfig.RequiresMountsFor = [ storage.archive ];
         serviceConfig = {
           Type = "oneshot";
           User = "root";
@@ -220,7 +254,7 @@ mkFlakeModule.withNixosModule { } (
     };
 
     systemd.timers.rclone-archive-sync = {
-      description = "Daily encrypted off-site sync timer for /data/archive";
+      description = "Daily encrypted off-site sync timer for ${storage.archive}";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "04:00";
