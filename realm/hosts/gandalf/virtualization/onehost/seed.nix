@@ -52,7 +52,18 @@ let
         lib.replaceStrings
           [ "@extraUserData@" ]
           [
-            (lib.optionalString (userData != "") "\n${userData}\n")
+            (lib.optionalString (userData != "") ''
+
+              $prevEap = $ErrorActionPreference
+              $ErrorActionPreference = 'Stop'
+              try {
+              ${userData}
+              } catch {
+                  $failedPackages += "extra-user-data ($($_.Exception.Message))"
+              } finally {
+                  $ErrorActionPreference = $prevEap
+              }
+            '')
           ]
           userDataTemplate;
 

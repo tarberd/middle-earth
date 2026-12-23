@@ -22,13 +22,19 @@ mkFlakeModule { } (
       if ($raw -match '^"([^"]+)"\s*(.*)$') {
         $exe = $Matches[1]
         $extra = $Matches[2]
+      } elseif ($raw -match '^(\S+)\s+(.*)$') {
+        $exe = $Matches[1]
+        $extra = $Matches[2]
       } else {
         $exe = $raw
         $extra = ""
       }
-      if (Test-Path -LiteralPath $exe) {
+      if ((Test-Path -LiteralPath $exe) -or (Get-Command $exe -ErrorAction SilentlyContinue)) {
         $argList = if ($extra) { "$extra ${extraArgs}" } else { "${fallbackArgs}" }
-        Start-Process -FilePath $exe -ArgumentList $argList -Wait
+        $proc = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
+        if (@(0, 1605, 1641, 3010) -notcontains $proc.ExitCode) {
+          throw "Uninstaller '$exe' exited with code $($proc.ExitCode)"
+        }
       }
     }
   ''

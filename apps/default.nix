@@ -127,9 +127,13 @@ let
         chmod 700 "$WORKDIR"
         LOOP_DEV=""
         MOUNTED=0
+        TMP_OUTPUT=""
 
         cleanup() {
           set +e
+          if [ -n "$TMP_OUTPUT" ]; then
+            rm -f "$TMP_OUTPUT"
+          fi
           if [ "$MOUNTED" -eq 1 ]; then
             umount "$WORKDIR/mnt"
           fi
@@ -211,14 +215,16 @@ let
       ];
       finalizeScript = ''
         echo "==> Converting raw image to QCOW2..."
-        qemu-img convert -f raw -O qcow2 "$WORKDIR/disk1.raw" "''${OUTPUT_PATH}.tmp"
+        TMP_OUTPUT="''${OUTPUT_PATH}.tmp"
+        qemu-img convert -f raw -O qcow2 "$WORKDIR/disk1.raw" "$TMP_OUTPUT"
 
         if [ "$OUTPUT_PATH" = "${defaultOutput}" ]; then
           if virsh -c qemu:///system domstate "${libvirtDomain}" 2>/dev/null | grep -qx running; then
             echo "==> Stopping running domain ${libvirtDomain} for atomic disk swap..."
             virsh -c qemu:///system destroy "${libvirtDomain}"
           fi
-          mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+          mv "$TMP_OUTPUT" "$OUTPUT_PATH"
+          TMP_OUTPUT=""
           echo "==> Starting ${libvirtDomain}..."
           if systemctl cat "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
             systemctl restart "${libvirtDomain}-vm.service"
@@ -226,7 +232,8 @@ let
             virsh -c qemu:///system start "${libvirtDomain}"
           fi
         else
-          mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+          mv "$TMP_OUTPUT" "$OUTPUT_PATH"
+          TMP_OUTPUT=""
           if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
             chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
           fi
@@ -252,8 +259,10 @@ let
       extraRuntimeInputs = [ pkgs.zstd ];
       finalizeScript = ''
         echo "==> Compressing raw image with zstd..."
-        zstd -T0 -6 "$WORKDIR/disk1.raw" -o "''${OUTPUT_PATH}.tmp"
-        mv "''${OUTPUT_PATH}.tmp" "$OUTPUT_PATH"
+        TMP_OUTPUT="''${OUTPUT_PATH}.tmp"
+        zstd -T0 -6 "$WORKDIR/disk1.raw" -o "$TMP_OUTPUT"
+        mv "$TMP_OUTPUT" "$OUTPUT_PATH"
+        TMP_OUTPUT=""
         if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
           chown "$SUDO_UID:$SUDO_GID" "$OUTPUT_PATH"
         fi

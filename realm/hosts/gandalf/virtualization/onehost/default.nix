@@ -139,6 +139,11 @@ let
       inherit name;
       runtimeInputs = [ onehostPkg ];
       text = ''
+        for arg in "$@"; do
+          if [ "$arg" = "-h" ] || [ "$arg" = "--help" ]; then
+            exec ${onehostPkg}/bin/onehost ${cmd} --help
+          fi
+        done
         if [ "$(id -u)" -ne 0 ]; then
           exec sudo "$0" "$@"
         fi
@@ -150,24 +155,42 @@ let
     name = "onehost-backup";
     runtimeInputs = [ onehostPkg ];
     text = ''
+      for arg in "$@"; do
+        if [ "$arg" = "-h" ] || [ "$arg" = "--help" ]; then
+          exec ${onehostPkg}/bin/onehost backup --help
+        fi
+      done
+
       if [ "$(id -u)" -ne 0 ]; then
         exec sudo "$0" "$@"
       fi
 
-      if [ "$#" -gt 0 ] && { [ "$1" = "-h" ] || [ "$1" = "--help" ]; }; then
-        exec ${onehostPkg}/bin/onehost backup --help
-      fi
-
-      if [ "$#" -eq 0 ] || [ "$1" = "all" ] || [[ "$1" == -* ]]; then
-        EXTRA_ARGS=("$@")
-        if [ "$#" -gt 0 ] && [ "$1" = "all" ]; then
-          EXTRA_ARGS=("''${@:2}")
+      POSITIONAL=()
+      EXTRA_ARGS=()
+      EXPECT_VAL=0
+      for arg in "$@"; do
+        if [ "$EXPECT_VAL" -eq 1 ]; then
+          EXTRA_ARGS+=("$arg")
+          EXPECT_VAL=0
+          continue
         fi
+        case "$arg" in
+          -t|--target-dir|-m|--manifest)
+            EXTRA_ARGS+=("$arg")
+            EXPECT_VAL=1
+            ;;
+          --target-dir=*|--manifest=*|-*)
+            EXTRA_ARGS+=("$arg")
+            ;;
+          *)
+            POSITIONAL+=("$arg")
+            ;;
+        esac
+      done
+
+      if [ "''${#POSITIONAL[@]}" -eq 0 ] || { [ "''${#POSITIONAL[@]}" -eq 1 ] && [ "''${POSITIONAL[0]}" = "all" ]; }; then
         for arg in "''${EXTRA_ARGS[@]}"; do
           case "$arg" in
-            -h|--help)
-              exec ${onehostPkg}/bin/onehost backup --help
-              ;;
             -t|--target-dir|--target-dir=*)
               echo "[ERROR] --target-dir cannot be used when backing up all instances; specify a single instance name." >&2
               exit 1

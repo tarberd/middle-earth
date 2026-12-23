@@ -352,8 +352,10 @@ let
 
       function Fail-Build($msg) {
           Log "[ERROR] $msg"
-          Log "[ERROR] Aborting Base Image build before Sysprep."
+          Log "ONEHOST_BUILD_FAILED: $msg"
           Close-ComPort
+          Start-Sleep -Seconds 2
+          Start-Process -FilePath "$env:SystemRoot\System32\shutdown.exe" -ArgumentList "/s", "/t", "0", "/f" -Wait
           exit 1
       }
 
@@ -447,9 +449,15 @@ let
       Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
       Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
       Log-WindowsVersion
+      Log "ONEHOST_BUILD_SUCCESS"
       Close-ComPort
       Start-Sleep -Seconds 5
-      Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
+      $sysprepProc = Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait -PassThru
+      # If Sysprep returned instead of shutting down the VM, report failure and force poweroff.
+      cmd /c "echo ONEHOST_BUILD_FAILED: sysprep exited with code $($sysprepProc.ExitCode) > COM1" 2>$null
+      Start-Sleep -Seconds 2
+      Start-Process -FilePath "$env:SystemRoot\System32\shutdown.exe" -ArgumentList "/s", "/t", "0", "/f" -Wait
+      exit 1
     '';
 in
 mkFlakeModule { } {

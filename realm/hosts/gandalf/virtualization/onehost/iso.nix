@@ -23,7 +23,7 @@ let
   };
 
   # Build a byte-for-byte deterministic ISO 9660 + Joliet + Rock Ridge image so
-  # nixpkgs/xorriso bumps never alter <content_hash> when payload files are unchanged.
+  # nixpkgs/xorriso bumps never cause spurious store-path rebuilds when payloads are unchanged.
   mkDeterministicIso =
     {
       name,
@@ -69,6 +69,8 @@ let
     in
     assert lib.assertMsg (idx != null)
       "Required extra ISO key '${targetKey}' missing from extraIsoKeys: ${lib.concatStringsSep ", " sortedKeys}";
+    assert lib.assertMsg (idx < builtins.length extraIsoDriveLetters)
+      "Too many extra ISOs (${toString (builtins.length sortedKeys)}): exceeds supported drive letters (${toString (builtins.length extraIsoDriveLetters)})";
     builtins.elemAt extraIsoDriveLetters idx;
 
   mkOemdrv =

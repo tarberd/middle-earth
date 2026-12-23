@@ -73,6 +73,6 @@ mkFlakeModule { } (
         '') extraTools
       )}
       find pkg -exec touch -h -d @315532800 {} +
-      (cd pkg && zip -q -r -X "$out" .)
+      (cd pkg && find . -type f | LC_ALL=C sort | TZ=UTC zip -q -X -@ "$out")
     ''
 )

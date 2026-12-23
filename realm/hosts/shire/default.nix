@@ -285,10 +285,7 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
         expand-hosts = true;
         domain = net.domains.shire;
         local = "/${net.domains.shire}/";
-        server = [
-          "1.1.1.1"
-          "8.8.8.8"
-        ];
+        server = builtins.filter (ip: !(lib.hasInfix ":" ip)) net.upstreamDns;
         dhcp-authoritative = true;
         dhcp-range = [
           net.lanDhcp.range4

@@ -18,6 +18,11 @@ for ($i = 0; $i -lt 900; $i++) {
     Start-Sleep -Seconds 2
 }
 
+# Respect ADR-0018: leave cidata mounted when user-data provisioning recorded failures.
+if (Test-Path -LiteralPath 'C:\ProgramData\onehost\user-data.log') {
+    exit 0
+}
+
 $cidataVol = Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystemLabel -eq 'cidata' } | Select-Object -First 1
 if (-not $cidataVol) { exit 0 }
 
