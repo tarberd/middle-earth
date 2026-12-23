@@ -208,6 +208,20 @@ mkFlakeModule.withNixosModule { } (
           "--keep-monthly 12"
         ];
       };
+
+      tofu = mkServiceResticBackup {
+        service = "tofu";
+        snapshot = true;
+        timerConfig = {
+          OnCalendar = "03:30";
+          Persistent = true;
+        };
+        pruneOpts = [
+          "--keep-daily 7"
+          "--keep-weekly 4"
+          "--keep-monthly 12"
+        ];
+      };
     };
 
     systemd.services = {
@@ -233,6 +247,17 @@ mkFlakeModule.withNixosModule { } (
       };
 
       restic-backups-samba = {
+        path = [
+          pkgs.rclone
+          pkgs.btrfs-progs
+        ];
+        unitConfig.RequiresMountsFor = [
+          storage.state
+          storage.snapshots
+        ];
+      };
+
+      restic-backups-tofu = {
         path = [
           pkgs.rclone
           pkgs.btrfs-progs

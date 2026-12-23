@@ -1,6 +1,7 @@
 {
   mkFlakeModule,
   self,
+  super,
   terranix,
   nixpkgs,
   ...
@@ -20,34 +21,25 @@ let
 
   tokenPath = "/run/artifacts/cloudflare-dns/api_token";
 
-  makeRunner =
-    name: op:
-    pkgs.writeShellApplication {
-      inherit name;
-      runtimeInputs = [
-        tofuWithPlugins
-        pkgs.coreutils
-      ];
-      text = ''
-        if [ -z "''${CLOUDFLARE_API_TOKEN:-}" ]; then
-          if [ -r "${tokenPath}" ]; then
-            CLOUDFLARE_API_TOKEN="$(tr -d '[:space:]' < "${tokenPath}")"
-            export CLOUDFLARE_API_TOKEN
-          else
-            echo "Cloudflare API token not found at ${tokenPath} (and CLOUDFLARE_API_TOKEN is unset)." >&2
-            echo "Run 'nix run .#artifacts' to encrypt the token and deploy gandalf first." >&2
-            exit 1
-          fi
+  apps = super.mkTofuApps {
+    namePrefix = "dns";
+    stateSubdir = "dns";
+    inherit tofuWithPlugins terraformConfiguration;
+    extraRuntimeInputs = [ pkgs.coreutils ];
+    preInitScript = ''
+      if [ -z "''${CLOUDFLARE_API_TOKEN:-}" ]; then
+        if [ -r "${tokenPath}" ]; then
+          CLOUDFLARE_API_TOKEN="$(tr -d '[:space:]' < "${tokenPath}")"
+          export CLOUDFLARE_API_TOKEN
+        else
+          echo "Cloudflare API token not found at ${tokenPath} (and CLOUDFLARE_API_TOKEN is unset)." >&2
+          echo "Run 'nix run .#artifacts' to encrypt the token and deploy gandalf first." >&2
+          exit 1
         fi
-
-        STATE_DIR="''${TOFU_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/middle-earth/dns}"
-        mkdir -p "$STATE_DIR"
-        ln -sf "${terraformConfiguration}" "$STATE_DIR/config.tf.json"
-        cd "$STATE_DIR"
-        tofu init
-        tofu ${op} "$@"
-      '';
-    };
+      fi
+    '';
+    preApplyScript = "";
+  };
 in
 mkFlakeModule
   {
@@ -55,9 +47,9 @@ mkFlakeModule
       ./config.nix
     ];
   }
-  {
-    inherit terraformConfiguration tofuWithPlugins;
-    plan = makeRunner "dns-plan" "plan";
-    apply = makeRunner "dns-apply" "apply";
-    destroy = makeRunner "dns-destroy" "destroy";
-  }
+  (
+    {
+      inherit terraformConfiguration tofuWithPlugins;
+    }
+    // apps
+  )

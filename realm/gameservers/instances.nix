@@ -15,7 +15,7 @@ mkFlakeModule { } {
     memory = "16GiB";
     autostart = true;
     storagePool = "servers";
-    parentBridge = net.subnets.dmz.bridge;
+    subnet = "dmz";
     savesPath = "/data";
     extraConfig = { };
     extraDevices = [ ];

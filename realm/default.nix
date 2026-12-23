@@ -12,4 +12,7 @@ mkFlakeModule {
     ./storage
     ./users
   ];
+  private = [
+    ./mkTofuApps.nix
+  ];
 } { }
