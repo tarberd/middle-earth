@@ -12,6 +12,7 @@ let
   lib = pkgs.lib;
 
   instances = super.instances;
+  firmware = super.hardware.firmware;
   storage = flake.realm.storage;
   onehostState = storage.stateDir "onehost";
   onehostArchive = storage.archiveDir "onehost";
@@ -69,45 +70,56 @@ let
     }
   ) instances;
 
-  manifest = {
-    "$schema" = "https://middle-earth.internal/schemas/onehost.v1.json";
-    version = "1.0";
-    storage = {
-      depot_store_dir = "${onehostState}/store";
-      depot_iso_dir = "${onehostArchive}/iso";
-      depot_backup_dir = "${onehostState}/backup";
-      nvram_dir = "/var/lib/libvirt/qemu/nvram";
-      nvram_template = "/run/libvirt/nix-ovmf/edk2-i386-vars.fd";
-      ovmf_code = "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd";
-    };
-    # Stage 1 ISO revisions (versioned independently from Stage 2 instance image revisions)
-    isos = [
-      {
-        uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
-        edition = "professional";
-        language = "en-us";
-        revision = 1;
-      }
-      {
-        uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
-        edition = "professional";
-        language = "ja-jp";
-        revision = 1;
-      }
-    ];
-    flavors = lib.mapAttrs (_name: oemdrv: {
-      oemdrv_path = "${oemdrv}";
-      extra_isos = {
-        virtio = "${virtioWinIso}";
+  # Stage 1 ISO revisions (versioned independently from Stage 2 instance image revisions)
+  declaredIsos = [
+    {
+      uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
+      edition = "professional";
+      language = "en-us";
+      revision = 1;
+    }
+    {
+      uup_id = "bab760b5-2105-4bd9-ab02-ea89b4f03f2e";
+      edition = "professional";
+      language = "ja-jp";
+      revision = 1;
+    }
+  ];
+
+  isoKey = item: "${item.uup_id}/${item.edition}/${item.language}";
+  declaredIsoKeys = map isoKey declaredIsos;
+  missingInstanceIsoKeys = builtins.filter (key: !(builtins.elem key declaredIsoKeys)) (
+    map (cfg: isoKey cfg.image) (builtins.attrValues instances)
+  );
+
+  manifest =
+    assert lib.assertMsg (missingInstanceIsoKeys == [ ])
+      "Instance(s) reference undeclared Stage 1 ISO release tuple(s): ${lib.concatStringsSep ", " missingInstanceIsoKeys}";
+    {
+      "$schema" = "https://middle-earth.internal/schemas/onehost.v1.json";
+      version = "1.0";
+      storage = {
+        depot_store_dir = "${onehostState}/store";
+        depot_iso_dir = "${onehostArchive}/iso";
+        depot_backup_dir = "${onehostState}/backup";
+        nvram_dir = firmware.nvramDir;
+        nvram_template = firmware.nvramTemplate;
+        ovmf_code = firmware.ovmfSecureCode;
       };
-    }) oemdrvFlavors;
-    instances = lib.mapAttrs (name: cfg: {
-      uuid = cfg.uuid;
-      template_xml = "${templateXmls.${name}}";
-      image = cfg.image;
-      pool = cfg.pool;
-    }) instances;
-  };
+      isos = declaredIsos;
+      flavors = lib.mapAttrs (_name: oemdrv: {
+        oemdrv_path = "${oemdrv}";
+        extra_isos = {
+          virtio = "${virtioWinIso}";
+        };
+      }) oemdrvFlavors;
+      instances = lib.mapAttrs (name: cfg: {
+        uuid = cfg.uuid;
+        template_xml = "${templateXmls.${name}}";
+        image = cfg.image;
+        pool = cfg.pool;
+      }) instances;
+    };
 
   manifestJson = pkgs.writeText "onehost.json" (builtins.toJSON manifest);
 

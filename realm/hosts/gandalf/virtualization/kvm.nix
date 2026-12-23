@@ -12,6 +12,10 @@ mkFlakeModule.withNixosModule { } (
     ...
   }:
   let
+    hardware = super.hardware;
+    firmware = hardware.firmware;
+    gpu = hardware.gpu;
+
     intelGpuSriov = pkgs.writeShellApplication {
       name = "intel-gpu-sriov";
       runtimeInputs = [
@@ -20,7 +24,7 @@ mkFlakeModule.withNixosModule { } (
         pkgs.gnugrep
       ];
       text = ''
-        SYS_PATH="/sys/bus/pci/devices/0000:07:00.0/sriov_numvfs"
+        SYS_PATH="/sys/bus/pci/devices/${gpu.sysfsAddress}/sriov_numvfs"
         CMD="''${1:-status}"
 
         case "$CMD" in
@@ -32,7 +36,7 @@ mkFlakeModule.withNixosModule { } (
               echo "  Mode: Host LLM Mode (100% VRAM allocated to host 'xe' driver)"
             else
               echo "  Mode: VM Accelerated Mode ($CURRENT VF(s) active)"
-              lspci -nnk -d 8086: | grep -E "07:00" -A 2 || true
+              lspci -nnk -d 8086: | grep -E "${gpu.lspciFilter}" -A 2 || true
             fi
             ;;
           enable)
@@ -80,8 +84,8 @@ mkFlakeModule.withNixosModule { } (
         <vcpu placement='static'>2</vcpu>
         <os>
           <type arch='x86_64' machine='q35'>hvm</type>
-          <loader readonly='yes' type='pflash' format='raw'>/run/libvirt/nix-ovmf/edk2-x86_64-code.fd</loader>
-          <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd' templateFormat='raw' format='raw'>/var/lib/libvirt/qemu/nvram/shire_VARS.fd</nvram>
+          <loader readonly='yes' type='pflash' format='raw'>${firmware.ovmfCode}</loader>
+          <nvram template='${firmware.nvramTemplate}' templateFormat='raw' format='raw'>${firmware.nvramDir}/shire_VARS.fd</nvram>
           <boot dev='hd'/>
         </os>
         <features>
@@ -273,10 +277,13 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.onehost.backup = {
+    services.onehost = {
       enable = true;
-      manifest = super.onehost.manifest;
-      keepLast = 2;
+      backup = {
+        enable = true;
+        manifest = super.onehost.manifest;
+        keepLast = 2;
+      };
     };
   }
 )

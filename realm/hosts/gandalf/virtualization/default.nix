@@ -4,6 +4,7 @@
 }:
 mkFlakeModule {
   public = [
+    ./hardware.nix
     ./kvm.nix
     ./container.nix
     ./instances.nix

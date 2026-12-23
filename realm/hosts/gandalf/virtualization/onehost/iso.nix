@@ -9,10 +9,16 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
   windows = flake.realm.hosts.gandalf.virtualization.windows;
 
+  cloudbaseInitMsiName = "CloudbaseInitSetup_1_1_6_x64.msi";
+
   cloudbaseInitMsi = pkgs.fetchurl {
-    url = "https://www.cloudbase.it/downloads/CloudbaseInitSetup_1_1_6_x64.msi";
-    name = "CloudbaseInitSetup_1_1_6_x64.msi";
+    url = "https://www.cloudbase.it/downloads/${cloudbaseInitMsiName}";
+    name = cloudbaseInitMsiName;
     hash = "sha256-74G8UcKdeW241n0S5qdcXERN3rM7+s/tgCwVOxKTOho=";
+  };
+
+  provisionPs1 = windows.mkProvisionPs1 {
+    inherit cloudbaseInitMsiName;
   };
 
   # Build a byte-for-byte deterministic ISO 9660 + Joliet + Rock Ridge image so
@@ -65,9 +71,9 @@ let
       populateScript = ''
         cp "${autounattend}" root/autounattend.xml
         cp "${sysprep}" root/sysprep.xml
-        cp "${windows.provisionPs1}" root/provision.ps1
+        cp "${provisionPs1}" root/provision.ps1
         cp "${windows.errorHandlerCmd}" root/ErrorHandler.cmd
-        cp "${cloudbaseInitMsi}" root/CloudbaseInitSetup_1_1_6_x64.msi
+        cp "${cloudbaseInitMsi}" "root/${cloudbaseInitMsiName}"
         cp "${windows.cloudbaseInitConf}" root/cloudbase-init.conf
       '';
     };

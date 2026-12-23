@@ -334,132 +334,136 @@ let
     locations=cdrom
   '';
 
-  provisionPs1 = pkgs.writeText "provision.ps1" ''
-    $ErrorActionPreference = "Continue"
+  mkProvisionPs1 =
+    {
+      cloudbaseInitMsiName,
+    }:
+    pkgs.writeText "provision.ps1" ''
+      $ErrorActionPreference = "Continue"
 
-    $script:ComPort = $null
-    try {
-        $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
-        $script:ComPort.Open()
-    } catch {}
+      $script:ComPort = $null
+      try {
+          $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
+          $script:ComPort.Open()
+      } catch {}
 
-    function Log($msg) {
-        Write-Host $msg
-        try {
-            if ($script:ComPort -and $script:ComPort.IsOpen) {
-                $script:ComPort.WriteLine($msg)
-            } else {
-                cmd /c "echo $msg > COM1" 2>$null
-            }
-        } catch {}
-    }
+      function Log($msg) {
+          Write-Host $msg
+          try {
+              if ($script:ComPort -and $script:ComPort.IsOpen) {
+                  $script:ComPort.WriteLine($msg)
+              } else {
+                  cmd /c "echo $msg > COM1" 2>$null
+              }
+          } catch {}
+      }
 
-    function Close-ComPort {
-        try {
-            if ($script:ComPort -and $script:ComPort.IsOpen) {
-                $script:ComPort.Close()
-            }
-        } catch {}
-    }
+      function Close-ComPort {
+          try {
+              if ($script:ComPort -and $script:ComPort.IsOpen) {
+                  $script:ComPort.Close()
+              }
+          } catch {}
+      }
 
-    function Log-WindowsVersion {
-        try {
-            $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
-            Log "--> Windows Version: $($cv.ProductName) $($cv.DisplayVersion) (Build $($cv.CurrentBuild).$($cv.UBR))"
-        } catch {}
-    }
+      function Log-WindowsVersion {
+          try {
+              $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+              Log "--> Windows Version: $($cv.ProductName) $($cv.DisplayVersion) (Build $($cv.CurrentBuild).$($cv.UBR))"
+          } catch {}
+      }
 
-    Log-WindowsVersion
+      Log-WindowsVersion
 
-    Log "==> [1/4] Installing VirtIO Guest Tools..."
-    $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
-    if ($virtioVol) {
-        Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
-        Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait
-        Log "--> VirtIO Guest Tools installation complete."
-    }
+      Log "==> [1/4] Installing VirtIO Guest Tools..."
+      $virtioVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\virtio-win-guest-tools.exe')) } | Select-Object -First 1
+      if ($virtioVol) {
+          Log "--> Found VirtIO media on $($virtioVol.DriveLetter):, launching installer..."
+          Start-Process -FilePath ($virtioVol.DriveLetter + ':\virtio-win-guest-tools.exe') -ArgumentList "/install", "/passive", "/norestart" -Wait
+          Log "--> VirtIO Guest Tools installation complete."
+      }
 
-    $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
+      $scriptVol = Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path ($_.DriveLetter + ':\provision.ps1')) } | Select-Object -First 1
 
-    Log "==> [2/4] Installing and configuring Cloudbase-Init..."
-    if ($scriptVol) {
-        $cbMsi = $scriptVol.DriveLetter + ':\CloudbaseInitSetup_1_1_6_x64.msi'
-        if (Test-Path $cbMsi) {
-            Log "--> Installing $cbMsi..."
-            $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$cbMsi`"", "/qn", "/norestart", "USERNAME=Admin", "USERGROUPS=Administrators", "RUN_SERVICE_AS_LOCAL_SYSTEM=1", "SERIALPORTNAME=COM1" -Wait -PassThru
-            Log "--> Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
-            Stop-Service -Name cloudbase-init -Force -ErrorAction SilentlyContinue
-            $cbConfDir = "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
-            New-Item -ItemType Directory -Path $cbConfDir -Force | Out-Null
-            $srcConf = $scriptVol.DriveLetter + ':\cloudbase-init.conf'
-            if (Test-Path $srcConf) {
-                Copy-Item -Path $srcConf -Destination (Join-Path $cbConfDir "cloudbase-init.conf") -Force
-            }
-            # Keep service Manual during Sysprep specialize/OOBE so it never races with Windows Setup;
-            # SetupComplete.cmd enables and starts it once OOBE finishes.
-            Set-Service -Name cloudbase-init -StartupType Manual -ErrorAction SilentlyContinue
-            $setupScriptsDir = "$env:SystemRoot\Setup\Scripts"
-            New-Item -ItemType Directory -Path $setupScriptsDir -Force | Out-Null
-            $setupComplete = "@echo off`r`nsc config cloudbase-init start= auto`r`nnet start cloudbase-init`r`n"
-            Set-Content -Path (Join-Path $setupScriptsDir "SetupComplete.cmd") -Value $setupComplete -Encoding Ascii
-            Log "--> Cloudbase-Init configured for NoCloud (cidata) datasource with SetupComplete.cmd handoff."
-        }
-    }
+      Log "==> [2/4] Installing and configuring Cloudbase-Init..."
+      if ($scriptVol) {
+          $cbMsi = $scriptVol.DriveLetter + ':\${cloudbaseInitMsiName}'
+          if (Test-Path $cbMsi) {
+              Log "--> Installing $cbMsi..."
+              $msiProc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i", "`"$cbMsi`"", "/qn", "/norestart", "USERNAME=Admin", "USERGROUPS=Administrators", "RUN_SERVICE_AS_LOCAL_SYSTEM=1", "SERIALPORTNAME=COM1" -Wait -PassThru
+              Log "--> Cloudbase-Init MSI exited with code $($msiProc.ExitCode)."
+              Stop-Service -Name cloudbase-init -Force -ErrorAction SilentlyContinue
+              $cbConfDir = "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
+              New-Item -ItemType Directory -Path $cbConfDir -Force | Out-Null
+              $srcConf = $scriptVol.DriveLetter + ':\cloudbase-init.conf'
+              if (Test-Path $srcConf) {
+                  Copy-Item -Path $srcConf -Destination (Join-Path $cbConfDir "cloudbase-init.conf") -Force
+              }
+              # Keep service Manual during Sysprep specialize/OOBE so it never races with Windows Setup;
+              # SetupComplete.cmd enables and starts it once OOBE finishes.
+              Set-Service -Name cloudbase-init -StartupType Manual -ErrorAction SilentlyContinue
+              $setupScriptsDir = "$env:SystemRoot\Setup\Scripts"
+              New-Item -ItemType Directory -Path $setupScriptsDir -Force | Out-Null
+              $setupComplete = "@echo off`r`nsc config cloudbase-init start= auto`r`nnet start cloudbase-init`r`n"
+              Set-Content -Path (Join-Path $setupScriptsDir "SetupComplete.cmd") -Value $setupComplete -Encoding Ascii
+              Log "--> Cloudbase-Init configured for NoCloud (cidata) datasource with SetupComplete.cmd handoff."
+          }
+      }
 
-    Log "==> [3/4] Tuning system power, privacy, and removing OneDrive..."
-    powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
-    powercfg /change standby-timeout-ac 0
-    powercfg /change monitor-timeout-ac 0
-    powercfg /hibernate off
+      Log "==> [3/4] Tuning system power, privacy, and removing OneDrive..."
+      powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
+      powercfg /change standby-timeout-ac 0
+      powercfg /change monitor-timeout-ac 0
+      powercfg /hibernate off
 
-    Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+      Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
 
-    # Remove OneDrive from the build profile and prevent first-login auto-install
-    Stop-Process -Name OneDrive -Force -ErrorAction SilentlyContinue
-    foreach ($odSetup in @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe")) {
-        if (Test-Path -LiteralPath $odSetup) {
-            Start-Process -FilePath $odSetup -ArgumentList "/uninstall" -Wait -ErrorAction SilentlyContinue
-        }
-    }
-    reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
+      # Remove OneDrive from the build profile and prevent first-login auto-install
+      Stop-Process -Name OneDrive -Force -ErrorAction SilentlyContinue
+      foreach ($odSetup in @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe")) {
+          if (Test-Path -LiteralPath $odSetup) {
+              Start-Process -FilePath $odSetup -ArgumentList "/uninstall" -Wait -ErrorAction SilentlyContinue
+          }
+      }
+      reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
 
-    # Disable Start Menu Bing/web search suggestions system-wide, for Admin, and for future users
-    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
-    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v DisableWebSearch /t REG_DWORD /d 1 /f | Out-Null
-    reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v ConnectedSearchUseWeb /t REG_DWORD /d 0 /f | Out-Null
-    reg.exe add "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+      # Disable Start Menu Bing/web search suggestions system-wide, for Admin, and for future users
+      reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+      reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v DisableWebSearch /t REG_DWORD /d 1 /f | Out-Null
+      reg.exe add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v ConnectedSearchUseWeb /t REG_DWORD /d 0 /f | Out-Null
+      reg.exe add "HKCU\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
 
-    reg.exe load HKU\DefaultUser "C:\Users\Default\NTUSER.DAT" | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        reg.exe delete "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
-        reg.exe add "HKU\DefaultUser\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
-        reg.exe unload HKU\DefaultUser | Out-Null
-        Log "--> Removed OneDriveSetup and disabled Bing search suggestions in Default User hive."
-    } else {
-        Log "--> WARN: Failed to load Default User NTUSER.DAT (exit $LASTEXITCODE)."
-    }
+      reg.exe load HKU\DefaultUser "C:\Users\Default\NTUSER.DAT" | Out-Null
+      if ($LASTEXITCODE -eq 0) {
+          reg.exe delete "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Run" /v OneDriveSetup /f 2>$null | Out-Null
+          reg.exe add "HKU\DefaultUser\Software\Policies\Microsoft\Windows\Explorer" /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f | Out-Null
+          reg.exe unload HKU\DefaultUser | Out-Null
+          Log "--> Removed OneDriveSetup and disabled Bing search suggestions in Default User hive."
+      } else {
+          Log "--> WARN: Failed to load Default User NTUSER.DAT (exit $LASTEXITCODE)."
+      }
 
-    Log "==> [4/4] Generalizing golden image with Sysprep..."
+      Log "==> [4/4] Generalizing golden image with Sysprep..."
 
-    if ($scriptVol) {
-        $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
-        if (Test-Path $sysprepXml) {
-            $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
-            Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
-            Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
-        }
-    }
-    Log-WindowsVersion
-    Close-ComPort
-    Start-Sleep -Seconds 5
-    Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
-  '';
+      if ($scriptVol) {
+          $sysprepXml = $scriptVol.DriveLetter + ':\sysprep.xml'
+          if (Test-Path $sysprepXml) {
+              $sysprepDst = "$env:SystemRoot\System32\Sysprep\unattend.xml"
+              Log "--> Installing unattended answer file to $sysprepDst for post-sysprep OOBE automation..."
+              Copy-Item -Path $sysprepXml -Destination $sysprepDst -Force
+          }
+      }
+      Log-WindowsVersion
+      Close-ComPort
+      Start-Sleep -Seconds 5
+      Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait
+    '';
 in
 mkFlakeModule { } {
   inherit
     mkAutounattendXml
     mkSysprepXml
-    provisionPs1
+    mkProvisionPs1
     cloudbaseInitConf
     errorHandlerCmd
     ;

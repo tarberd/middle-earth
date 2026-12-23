@@ -43,10 +43,21 @@ if ($cidataVol) {
     $hasPackages = ($localPkgs.Count -gt 0) -or ($chocoPkgs.Count -gt 0)
 }
 
+$onehostDir = 'C:\ProgramData\onehost'
+New-Item -ItemType Directory -Path $onehostDir -Force | Out-Null
+$userDataLog = Join-Path $onehostDir 'user-data.log'
+$failedPackages = @()
+# Chocolatey success codes: 0 = OK, 1641 = reboot initiated, 3010 = reboot required
+$chocoSuccessCodes = @(0, 1641, 3010)
+
 if ($hasPackages -and -not (Test-Path $chocoExe)) {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
-    Set-ExecutionPolicy Bypass -Scope Process -Force
-    Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+        Set-ExecutionPolicy Bypass -Scope Process -Force
+        Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+    } catch {
+        $failedPackages += "chocolatey-bootstrap ($($_.Exception.Message))"
+    }
 }
 
 if (Test-Path $chocoExe) {
@@ -54,6 +65,9 @@ if (Test-Path $chocoExe) {
         $chocoArgs = @('upgrade', $pkg.id, '--version', $pkg.version, "--source=$pkgDir", '--allow-downgrade', '--no-progress', '-y')
         if ($pkg.version -match '-') { $chocoArgs += '--pre' }
         & $chocoExe @chocoArgs
+        if ($chocoSuccessCodes -notcontains $LASTEXITCODE) {
+            $failedPackages += "local:$($pkg.id)@$($pkg.version) (exit $LASTEXITCODE)"
+        }
     }
     foreach ($pkg in $chocoPkgs) {
         $chocoArgs = @('upgrade', $pkg.id, '--no-progress', '-y')
@@ -62,16 +76,32 @@ if (Test-Path $chocoExe) {
             if ($pkg.version -match '-') { $chocoArgs += '--pre' }
         }
         & $chocoExe @chocoArgs
+        if ($chocoSuccessCodes -notcontains $LASTEXITCODE) {
+            $failedPackages += "choco:$($pkg.id) (exit $LASTEXITCODE)"
+        }
     }
+} elseif ($hasPackages) {
+    $failedPackages += 'chocolatey-bootstrap (choco.exe missing after install)'
 }
 @extraUserData@
-# 3. Register startup task and eject cidata CD-ROM once cloudbase-init finishes
+# 3. Register startup task and eject cidata CD-ROM only when all packages succeeded
+if ($failedPackages.Count -gt 0) {
+    $summary = @(
+        "$(Get-Date -Format 'o') [ERROR] Onehost user-data provisioning failed for $($failedPackages.Count) package(s); leaving cidata mounted:"
+    ) + ($failedPackages | ForEach-Object { "  - $_" })
+    $summary | Set-Content -Path $userDataLog -Encoding UTF8
+    $summary | ForEach-Object { Write-Error $_ }
+    exit 1
+}
+
+if (Test-Path -LiteralPath $userDataLog) {
+    Remove-Item -LiteralPath $userDataLog -Force -ErrorAction SilentlyContinue
+}
+
 if ($cidataVol) {
     $srcEject = "$($cidataVol.DriveLetter):\eject-cidata.ps1"
     if (Test-Path -LiteralPath $srcEject) {
-        $onehostDir = 'C:\ProgramData\onehost'
         $dstEject = Join-Path $onehostDir 'eject-cidata.ps1'
-        New-Item -ItemType Directory -Path $onehostDir -Force | Out-Null
         Copy-Item -LiteralPath $srcEject -Destination $dstEject -Force
 
         $taskAction = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dstEject`""

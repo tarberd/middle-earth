@@ -9,6 +9,10 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
   lanBridge = flake.realm.network.subnets.lan.bridge;
+  hardware = flake.realm.hosts.gandalf.virtualization.hardware;
+  firmware = hardware.firmware;
+  gpu = hardware.gpu;
+  esc = lib.escapeXML;
 
   mkDomainVFIOTemplateXml =
     {
@@ -37,8 +41,8 @@ let
     in
     pkgs.writeText "${name}-domain-template.xml" ''
       <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0' xmlns:onehost='https://middle-earth.internal/onehost'>
-        <name>${name}</name>
-        <uuid>${uuid}</uuid>
+        <name>${esc name}</name>
+        <uuid>${esc uuid}</uuid>
         <metadata>
           <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
             <libosinfo:os id="http://microsoft.com/win/11"/>
@@ -50,17 +54,18 @@ let
         <iothreads>1</iothreads>
         <cputune>
           ${vcpuPinXml}
-          <emulatorpin cpuset='${emulatorCpuset}'/>
-          <iothreadpin iothread='1' cpuset='${emulatorCpuset}'/>
+          <emulatorpin cpuset='${esc emulatorCpuset}'/>
+          <iothreadpin iothread='1' cpuset='${esc emulatorCpuset}'/>
         </cputune>
         <os firmware='efi'>
+          <!-- Pin machine type to prevent Windows virtual motherboard churn across QEMU bumps -->
           <type arch='x86_64' machine='pc-q35-11.1'>hvm</type>
           <firmware>
             <feature enabled='no' name='enrolled-keys'/>
             <feature enabled='yes' name='secure-boot'/>
           </firmware>
-          <loader readonly='yes' secure='yes' type='pflash' format='raw'>/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd</loader>
-          <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd' templateFormat='raw' format='raw'>/var/lib/libvirt/qemu/nvram/${name}_VARS.fd</nvram>
+          <loader readonly='yes' secure='yes' type='pflash' format='raw'>${esc firmware.ovmfSecureCode}</loader>
+          <nvram template='${esc firmware.nvramTemplate}' templateFormat='raw' format='raw'>${esc "${firmware.nvramDir}/${name}_VARS.fd"}</nvram>
           <boot dev='hd'/>
         </os>
         <features>
@@ -102,12 +107,13 @@ let
         <devices>
           <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
           <disk type='file' device='disk' onehost:role='os-disk'>
-            <target dev='sda' bus='sata'/>
-            <address type='drive' controller='0' bus='0' target='0' unit='0'/>
+            <driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>
+            <target dev='vda' bus='virtio'/>
+            <address type='pci' domain='0x0000' bus='0x06' slot='0x00' function='0x0'/>
           </disk>
           <disk type='file' device='cdrom'>
             <driver name='qemu' type='raw'/>
-            <source file='${seedIso}'/>
+            <source file='${esc (toString seedIso)}'/>
             <target dev='sdb' bus='sata'/>
             <readonly/>
             <address type='drive' controller='0' bus='0' target='0' unit='1'/>
@@ -163,9 +169,9 @@ let
             <address type='pci' domain='0x0000' bus='0x03' slot='0x00' function='0x0'/>
           </controller>
           <interface type='bridge'>
-            <mac address='${mac}'/>
-            <source bridge='${lanBridge}'/>
-            <model type='e1000e'/>
+            <mac address='${esc mac}'/>
+            <source bridge='${esc lanBridge}'/>
+            <model type='virtio'/>
             <address type='pci' domain='0x0000' bus='0x01' slot='0x00' function='0x0'/>
           </interface>
           <serial type='pty'>
@@ -211,7 +217,7 @@ let
             <hostdev mode='subsystem' type='pci' managed='yes'>
               <driver name='vfio'/>
               <source>
-                <address domain='0x0000' bus='0x07' slot='0x00' function='${vfFunction}'/>
+                <address domain='${esc gpu.pciDomain}' bus='${esc gpu.pciBus}' slot='${esc gpu.pciSlot}' function='${esc vfFunction}'/>
               </source>
               <address type='pci' domain='0x0000' bus='0x05' slot='0x00' function='0x0'/>
             </hostdev>
@@ -226,7 +232,7 @@ let
             <qemu:arg value='-device'/>
             <qemu:arg value='{&apos;driver&apos;:&apos;ivshmem-plain&apos;,&apos;id&apos;:&apos;shmem0&apos;,&apos;memdev&apos;:&apos;looking-glass&apos;}'/>
             <qemu:arg value='-object'/>
-            <qemu:arg value='{&apos;qom-type&apos;:&apos;memory-backend-file&apos;,&apos;id&apos;:&apos;looking-glass&apos;,&apos;mem-path&apos;:&apos;${kvmfr.device}&apos;,&apos;size&apos;:${
+            <qemu:arg value='{&apos;qom-type&apos;:&apos;memory-backend-file&apos;,&apos;id&apos;:&apos;looking-glass&apos;,&apos;mem-path&apos;:&apos;${esc kvmfr.device}&apos;,&apos;size&apos;:${
               toString (kvmfr.sizeMb * 1024 * 1024)
             },&apos;share&apos;:true}'/>
           </qemu:commandline>
