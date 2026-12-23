@@ -12,7 +12,8 @@ mkFlakeModule.withNixosModule { } (
   }:
   let
     defaultPackage = flake.packages.${pkgs.stdenv.hostPlatform.system}.onehost;
-    cfg = config.services.onehost.backup;
+    onehostCfg = config.services.onehost;
+    cfg = onehostCfg.backup;
 
     extraFlags =
       lib.optional cfg.crashConsistent "--crash-consistent"
@@ -119,88 +120,96 @@ mkFlakeModule.withNixosModule { } (
     };
   in
   {
-    options.services.onehost.backup = {
-      enable = lib.mkEnableOption "scheduled thin backup service for onehost-managed VMs";
+    options.services.onehost = {
+      enable = lib.mkEnableOption "onehost host runtime lockfile setup";
 
-      package = lib.mkOption {
-        type = lib.types.package;
-        default = defaultPackage;
-        description = "The onehost package used to perform VM backups.";
-      };
+      backup = {
+        enable = lib.mkEnableOption "scheduled thin backup service for onehost-managed VMs";
 
-      manifest = lib.mkOption {
-        type = lib.types.path;
-        description = "Path to the onehost.json declarative manifest.";
-      };
-
-      instances = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        default = [ ];
-        description = "Instance names to back up. When empty, backs up every instance declared in the manifest.";
-      };
-
-      onCalendar = lib.mkOption {
-        type = lib.types.str;
-        default = "01:00";
-        description = "systemd OnCalendar schedule expression for automated backups.";
-      };
-
-      persistent = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Whether missed backup runs should trigger immediately on next boot.";
-      };
-
-      crashConsistent = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Skip guest VSS quiescing and force crash-consistent snapshots.";
-      };
-
-      compress = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Enable zlib compression on exported thin backup archives.";
-      };
-
-      keepLast = lib.mkOption {
-        type = lib.types.nullOr lib.types.ints.positive;
-        default = 3;
-        description = "Number of most recent local backup directories to retain per instance (null disables local pruning). Older backups are pruned only after a new backup succeeds.";
-      };
-
-      targetDir = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        description = "Optional base directory override for backup artifacts; defaults to depot_backup_dir from the manifest.";
-      };
-    };
-
-    config = lib.mkIf cfg.enable {
-      systemd.tmpfiles.rules = [
-        "d /run/lock/onehost 2775 root libvirtd -"
-        "f /run/lock/onehost/onehost.lock 0660 root libvirtd -"
-      ];
-
-      systemd.services.onehost-backup = {
-        description = "Scheduled thin backup for onehost-managed Libvirt VMs";
-        after = [ "libvirtd.service" ];
-        wants = [ "libvirtd.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          User = "root";
-          ExecStart = "${backupRunner}/bin/onehost-backup-service";
+        package = lib.mkOption {
+          type = lib.types.package;
+          default = defaultPackage;
+          description = "The onehost package used to perform VM backups.";
         };
-      };
 
-      systemd.timers.onehost-backup = {
-        description = "Scheduled backup timer for onehost-managed Libvirt VMs";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = cfg.onCalendar;
-          Persistent = cfg.persistent;
+        manifest = lib.mkOption {
+          type = lib.types.path;
+          description = "Path to the onehost.json declarative manifest.";
+        };
+
+        instances = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = "Instance names to back up. When empty, backs up every instance declared in the manifest.";
+        };
+
+        onCalendar = lib.mkOption {
+          type = lib.types.str;
+          default = "01:00";
+          description = "systemd OnCalendar schedule expression for automated backups.";
+        };
+
+        persistent = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Whether missed backup runs should trigger immediately on next boot.";
+        };
+
+        crashConsistent = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Skip guest VSS quiescing and force crash-consistent snapshots.";
+        };
+
+        compress = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Enable zlib compression on exported thin backup archives.";
+        };
+
+        keepLast = lib.mkOption {
+          type = lib.types.nullOr lib.types.ints.positive;
+          default = 3;
+          description = "Number of most recent local backup directories to retain per instance (null disables local pruning). Older backups are pruned only after a new backup succeeds.";
+        };
+
+        targetDir = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Optional base directory override for backup artifacts; defaults to depot_backup_dir from the manifest.";
         };
       };
     };
+
+    config = lib.mkMerge [
+      (lib.mkIf (onehostCfg.enable || cfg.enable) {
+        systemd.tmpfiles.rules = [
+          "d /run/lock/onehost 2775 root libvirtd -"
+          "f /run/lock/onehost/onehost.lock 0660 root libvirtd -"
+        ];
+      })
+
+      (lib.mkIf cfg.enable {
+        systemd.services.onehost-backup = {
+          description = "Scheduled thin backup for onehost-managed Libvirt VMs";
+          after = [ "libvirtd.service" ];
+          wants = [ "libvirtd.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            User = "root";
+            ExecStart = "${backupRunner}/bin/onehost-backup-service";
+          };
+        };
+
+        systemd.timers.onehost-backup = {
+          description = "Scheduled backup timer for onehost-managed Libvirt VMs";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = cfg.onCalendar;
+            Persistent = cfg.persistent;
+          };
+        };
+      })
+    ];
   }
 )
