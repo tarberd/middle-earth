@@ -2,6 +2,13 @@
 
 Coding standards and architectural rules for this repository. These standards are enforced during development and evaluated by the `code-review` skill.
 
+## Cross-Cutting Rules
+
+### No Legacy Compatibility Fallbacks
+See [ADR-0021 (No Legacy Compatibility Fallbacks Without Explicit Approval)](docs/adr/0021-no-legacy-compatibility-fallbacks.md).
+- Never add fallback branches or compatibility shims for superseded contracts unless explicitly documented in an ADR.
+- Before changing a contract that affects existing live artifacts, persisted state, or external integrations, always sync with the user on whether to adapt, migrate, or replace them when the transition is non-trivial (multi-step temporal/spatial ordering) or touches sensitive data.
+
 ## Rust (`packages/onehost`)
 
 See [ADR-0010 (Functional Rust Idioms and Pure Core Architecture)](docs/adr/0010-functional-rust-idioms.md).
