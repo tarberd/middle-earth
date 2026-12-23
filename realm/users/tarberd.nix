@@ -52,15 +52,6 @@ mkFlakeModule.withNixosModule { } (
         username = username;
         homeDirectory = home;
 
-        packages = with pkgs; [
-          git
-          neovim
-          tmux
-          ripgrep
-          bat
-          code2prompt
-        ];
-
         file = lib.mkIf (!config.middle-earth.users.unlinkedConfigs) flake.dotfiles.sushi;
       };
     };

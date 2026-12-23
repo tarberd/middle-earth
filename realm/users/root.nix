@@ -35,15 +35,6 @@ mkFlakeModule.withNixosModule { } (
       home-manager.users.${username}.home = {
         stateVersion = "26.05";
 
-        packages = with pkgs; [
-          git
-          neovim
-          tmux
-          ripgrep
-          bat
-          code2prompt
-        ];
-
         file = lib.mkIf (!config.middle-earth.users.unlinkedConfigs) flake.dotfiles.sushi;
       };
     };

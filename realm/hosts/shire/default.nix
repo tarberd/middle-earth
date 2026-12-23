@@ -435,13 +435,11 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
       };
     };
 
-    environment.systemPackages = map lib.lowPrio [
-      pkgs.neovim
-      pkgs.curl
-      pkgs.gitMinimal
-      pkgs.wireguard-tools
-      pkgs.tcpdump
-      pkgs.dnsutils
+    environment.systemPackages = with pkgs; [
+      curl
+      wireguard-tools
+      tcpdump
+      dnsutils
     ];
   }
 )

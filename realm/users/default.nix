@@ -43,6 +43,16 @@ mkFlakeModule.withNixosModule
         # Provide pinned Oh My Zsh from the Nix store so interactive shells never curl-bootstrap on NixOS.
         environment.variables.ZSH = "${pkgs.oh-my-zsh}/share/oh-my-zsh";
 
+        # Shared interactive CLI tooling available to both root and normal users on every host.
+        environment.systemPackages = with pkgs; [
+          git
+          neovim
+          tmux
+          ripgrep
+          bat
+          code2prompt
+        ];
+
         # 3. Automatically map each user's declared roles to the host's granted groups
         users.users = lib.mapAttrs (_username: roles: {
           extraGroups = lib.concatMap (role: config.middle-earth.roles.${role} or [ ]) roles;

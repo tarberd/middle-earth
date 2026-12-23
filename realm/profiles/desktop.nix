@@ -49,13 +49,9 @@ mkFlakeModule.withNixosModule { } (
 
     environment.systemPackages = with pkgs; [
       openssh
-      git
-      ripgrep
       jq
-      bat
       tree
       vim
-      neovim
       wget
       curl
       pciutils

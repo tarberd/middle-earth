@@ -110,7 +110,6 @@ mkFlakeModule.withNixosModule
         rclone
         tcpdump
         vulkan-tools
-        code2prompt
         python3
         pipx
         nixd
