@@ -255,14 +255,30 @@ impl DomainTemplateEngine {
             })
             .collect();
 
+        let preserved_driver_attributes: Vec<(String, String)> = children
+            .iter()
+            .find(|child| child.tag_name == "driver")
+            .map(|existing_driver| {
+                existing_driver
+                    .attributes
+                    .iter()
+                    .filter(|(key, _)| key != "name" && key != "type")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let remaining_children: Vec<DomainXmlElement> = children
             .into_iter()
             .filter(|child| child.tag_name != "driver" && child.tag_name != "source")
             .collect();
 
-        let driver_node = DomainXmlElement::new("driver")
-            .with_attribute("name", "qemu")
-            .with_attribute("type", "qcow2");
+        let driver_node = preserved_driver_attributes.into_iter().fold(
+            DomainXmlElement::new("driver")
+                .with_attribute("name", "qemu")
+                .with_attribute("type", "qcow2"),
+            |element, (key, value)| element.with_attribute(key, value),
+        );
 
         let source_node = DomainXmlElement::new("source")
             .with_attribute("file", overlay_disk_path.to_str().unwrap_or(""));

@@ -297,3 +297,71 @@ fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_valid
         synthesized_xml
     );
 }
+
+#[test]
+fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
+    let template_with_virtio_driver = r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+  <name>TEMPLATE-PLACEHOLDER</name>
+  <uuid>00000000-0000-0000-0000-000000000000</uuid>
+  <memory unit='KiB'>8388608</memory>
+  <vcpu placement='static'>4</vcpu>
+  <iothreads>1</iothreads>
+  <os>
+    <type arch='x86_64' machine='pc-q35-8.2'>hvm</type>
+    <loader readonly='yes' type='pflash'>/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd</loader>
+    <nvram template='/run/libvirt/nix-ovmf/edk2-i386-vars.fd'>/placeholder/nvram.fd</nvram>
+  </os>
+  <devices>
+    <disk type='file' device='disk' onehost:role='os-disk'>
+      <driver name='qemu' type='raw' discard='unmap' iothread='1'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+  </devices>
+</domain>"#;
+
+    let parameters = DomainTemplateInjectionParameters {
+        instance_name: "win11-gollum",
+        instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
+        overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
+        instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
+        nvram_template_path: Some(Path::new("/run/libvirt/nix-ovmf/edk2-i386-vars.fd")),
+        ovmf_code_path: Some(Path::new(
+            "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd",
+        )),
+    };
+
+    let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
+        template_with_virtio_driver,
+        &parameters,
+    )
+    .expect("synthesize virtio template xml");
+
+    assert!(synthesized_xml.contains("name=\"qemu\""));
+    assert!(synthesized_xml.contains("type=\"qcow2\""));
+    assert!(
+        synthesized_xml.contains("discard=\"unmap\""),
+        "Expected discard='unmap' to be preserved:\n{synthesized_xml}"
+    );
+    assert!(
+        synthesized_xml.contains("iothread=\"1\""),
+        "Expected iothread='1' to be preserved:\n{synthesized_xml}"
+    );
+
+    let temp_dir = tempfile::tempdir().expect("create tempdir");
+    let xml_file_path = temp_dir.path().join("domain.xml");
+    std::fs::write(&xml_file_path, &synthesized_xml).expect("write synthesized domain xml");
+
+    let validation_output = std::process::Command::new("virt-xml-validate")
+        .arg(&xml_file_path)
+        .arg("domain")
+        .output()
+        .expect("execute virt-xml-validate");
+
+    assert!(
+        validation_output.status.success(),
+        "virt-xml-validate failed:\nstdout: {}\nstderr: {}\nxml:\n{}",
+        String::from_utf8_lossy(&validation_output.stdout),
+        String::from_utf8_lossy(&validation_output.stderr),
+        synthesized_xml
+    );
+}

@@ -933,3 +933,35 @@ fn test_cli_validate_rejects_missing_or_invalid_domain_template_xml() {
         } if instance_name == "win-workstation" && path == &fixture.template_xml_path
     ));
 }
+
+#[test]
+fn test_cli_backup_without_manifest_or_target_dir_returns_typed_error() {
+    let temp_dir = tempfile::tempdir().expect("create tempdir");
+    let lock_path = temp_dir.path().join("onehost.lock");
+    let xdg = XdgBaseDirectories::from_environment_lookup(move |name| match name {
+        "XDG_CONFIG_HOME" => Some(temp_dir.path().join("empty-config").display().to_string()),
+        "ONEHOST_LOCK_PATH" => Some(lock_path.display().to_string()),
+        _ => None,
+    });
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+
+    let backup_cli = Cli {
+        manifest: None,
+        json: false,
+        command: Commands::Backup(BackupArgs {
+            instance: "win-workstation".to_string(),
+            target_dir: None,
+            crash_consistent: true,
+            no_compress: false,
+        }),
+    };
+    let mut output = Vec::new();
+    let error = cli::dispatch_with_xdg(backup_cli, &hypervisor, &storage, &xdg, &mut output)
+        .expect_err("backup without manifest or target-dir must fail");
+    assert!(matches!(
+        error,
+        cli::CliError::MissingBackupDestination { ref instance_name }
+            if instance_name == "win-workstation"
+    ));
+}

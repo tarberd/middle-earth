@@ -293,6 +293,11 @@ pub enum CliError {
         path: PathBuf,
         source: DomainTemplateSynthesisError,
     },
+
+    #[error(
+        "Cannot determine backup destination for instance '{instance_name}': specify --target-dir or provide a manifest with storage.depot_backup_dir"
+    )]
+    MissingBackupDestination { instance_name: String },
 }
 
 /// Resolves the effective manifest path from explicit argument, current directory, or XDG config directory.
@@ -833,7 +838,9 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     let base_depot_backups = manifest
                         .as_ref()
                         .map(|item| item.storage.depot_backup_dir.clone())
-                        .unwrap_or_else(|| PathBuf::from("/data/state/onehost/backup"));
+                        .ok_or_else(|| CliError::MissingBackupDestination {
+                            instance_name: args.instance.clone(),
+                        })?;
 
                     let timestamp = generate_utc_backup_dir_name();
 
