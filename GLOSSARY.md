@@ -44,10 +44,6 @@ _Avoid_: Ephemeral cache, archive
 The curated, write-once host storage tier housing immutable media libraries, installation ISOs, and golden container images replicated without content versioning.
 _Avoid_: Versioned backup, mutable workspace
 
-**Content Hash**:
-A truncated SHA-256 digest calculated by onehost across all provisioning media (OEMDRV and extra ISOs) for a flavor, uniquely identifying the resulting Base Image.
-_Avoid_: Commit hash, derivation hash
-
 **Release Tuple**:
 The canonical trio (`uup_id`, `edition`, `language`) uniquely identifying an official Windows installation media release on UUP.
 _Avoid_: Build version, OS tag, distro alias
