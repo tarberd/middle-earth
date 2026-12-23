@@ -833,7 +833,10 @@ fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master
     let swtpm_script = fixture.bin_dir.join("fake-swtpm.sh");
     let stage2_qemu_script = fixture.bin_dir.join("fake-stage2-qemu.sh");
     write_executable_script(&swtpm_script, FAKE_SWTPM_SCRIPT);
-    write_executable_script(&stage2_qemu_script, "#!/bin/sh\nexit 0\n");
+    write_executable_script(
+        &stage2_qemu_script,
+        "#!/bin/sh\nprintf 'ONEHOST_BUILD_SUCCESS\\n'\nexit 0\n",
+    );
 
     let flavors = HashMap::from([(
         "looking-glass-jp".to_string(),

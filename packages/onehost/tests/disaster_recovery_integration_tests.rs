@@ -920,3 +920,81 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
         RestoreError::BaseImageNotFound { ref path } if path == &workspace.initial_golden_master_path
     ));
 }
+
+#[test]
+fn test_disaster_recovery_roundtrip_with_virtio_vda_primary_disk() {
+    let workspace = DisasterRecoveryWorkspace::new(false);
+    let virtio_template = SAMPLE_TEMPLATE_XML.replace(
+        "<target dev='sda' bus='sata'/>",
+        "<driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>\n      <target dev='vda' bus='virtio'/>",
+    );
+    let template_path = workspace
+        .workspace_directory
+        .path()
+        .join("win11-template.xml");
+    std::fs::write(&template_path, virtio_template).expect("write virtio template");
+
+    let hypervisor = FakeHypervisor::new().with_pool_xml("default", workspace.default_pool_xml());
+    let storage = QemuImgStorage::new();
+
+    let manifest = ManifestLoader::load_from_path(&workspace.manifest_path).expect("load manifest");
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &storage)
+        .with_template_resolver(file_template_resolver);
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
+    let backup_engine = BackupEngine::new(&hypervisor, &storage);
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+
+    let initial_plan = planner.plan(&manifest).expect("initial virtio plan");
+    applier.apply(&initial_plan).expect("initial virtio apply");
+
+    let backup_directory = workspace
+        .depot_backup_directory
+        .join("win11-gollum")
+        .join("virtio-snapshot");
+    let backup_manifest = backup_engine
+        .backup_instance(
+            "win11-gollum",
+            &backup_directory,
+            &BackupOptions::default(),
+            Some(&manifest),
+        )
+        .expect("virtio backup succeeds");
+    assert_eq!(backup_manifest.disks[0].target_device, "vda");
+    assert_eq!(backup_manifest.disks[0].archive_filename, "vda.qcow2");
+
+    destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions::default())
+        .expect("destroy virtio instance");
+
+    let overlay_path = workspace.default_pool_directory.join("win11-gollum.qcow2");
+    assert!(!overlay_path.exists());
+
+    restore_engine
+        .restore_instance(
+            &backup_directory,
+            &RestoreOptions::default(),
+            Some(&manifest),
+        )
+        .expect("virtio restore succeeds");
+
+    // Primary vda disk must restore to <instance>.qcow2, NOT <instance>-vda.qcow2
+    assert!(
+        overlay_path.exists(),
+        "Restored vda overlay must be at {}",
+        overlay_path.display()
+    );
+    assert!(
+        !workspace
+            .default_pool_directory
+            .join("win11-gollum-vda.qcow2")
+            .exists(),
+        "Must not write misnamed -vda.qcow2 file"
+    );
+
+    let post_restore_plan = planner.plan(&manifest).expect("post restore virtio plan");
+    assert!(matches!(
+        post_restore_plan.actions.as_slice(),
+        [InstancePlanAction::NoOp { .. }]
+    ));
+}

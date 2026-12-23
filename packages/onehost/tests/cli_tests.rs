@@ -439,7 +439,14 @@ fn test_cli_restore_restores_from_staged_directory() {
 
     std::fs::create_dir_all(&backup_stage_directory).expect("create backup stage dir");
     std::fs::write(&backup_manifest_path, manifest_json).expect("write backup manifest");
-    std::fs::write(&backup_xml_path, fixture.template_xml_content()).expect("write backup xml");
+    std::fs::write(
+        &backup_xml_path,
+        fixture.template_xml_content().replace(
+            "<uuid>550e8400-e29b-41d4-a716-446655440000</uuid>",
+            "<uuid>550e8400-e29b-41d4-a716-446655440000</uuid>\n  <metadata><onehost:instance managed=\"true\" os-disk=\"sda\" xmlns:onehost=\"https://middle-earth.internal/onehost\"/></metadata>",
+        ),
+    )
+    .expect("write backup xml");
     std::fs::write(&backup_nvram_path, b"NVRAM_BINARY_DATA").expect("write backup nvram");
 
     let storage = QemuImgStorage::new();
@@ -953,5 +960,55 @@ fn test_cli_backup_without_manifest_or_target_dir_returns_typed_error() {
         error,
         cli::CliError::MissingBackupDestination { ref instance_name }
             if instance_name == "win-workstation"
+    ));
+}
+
+#[test]
+fn test_cli_validate_rejects_missing_cdrom_media_in_template() {
+    let fixture = CliTestFixture::new();
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+    let missing_seed_iso = fixture.temporary_directory.path().join("missing-seed.iso");
+
+    let template_with_missing_cdrom = format!(
+        r#"<domain type='kvm' xmlns:onehost='https://middle-earth.internal/onehost'>
+  <name>win-workstation</name>
+  <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
+  <devices>
+    <disk type='file' device='disk' onehost:role='os-disk'>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type='file' device='cdrom'>
+      <source file='{}'/>
+      <target dev='sdb' bus='sata'/>
+      <readonly/>
+    </disk>
+  </devices>
+</domain>"#,
+        missing_seed_iso.display()
+    );
+    std::fs::write(&fixture.template_xml_path, template_with_missing_cdrom)
+        .expect("write template with missing cdrom");
+
+    let validate_cli = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Validate,
+    };
+    let mut output = Vec::new();
+    let error = cli::dispatch_with_xdg(
+        validate_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut output,
+    )
+    .expect_err("missing cdrom media must fail validate");
+    assert!(matches!(
+        error,
+        cli::CliError::TemplateMediaNotFound {
+            ref instance_name,
+            ref path,
+        } if instance_name == "win-workstation" && path == &missing_seed_iso
     ));
 }

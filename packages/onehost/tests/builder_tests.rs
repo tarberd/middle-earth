@@ -90,7 +90,7 @@ exec sleep 60
 "#;
         write_executable_script(&swtpm_script_path, swtpm_content);
 
-        let qemu_content = "#!/bin/sh\nexit 0\n";
+        let qemu_content = "#!/bin/sh\nprintf 'ONEHOST_BUILD_SUCCESS\\n'\nexit 0\n";
         write_executable_script(&qemu_script_path, qemu_content);
 
         let storage_config = StorageDirectoriesConfiguration::new(
@@ -685,6 +685,7 @@ fn test_builder_mounts_extra_isos_in_alphabetical_order_and_streams_sanitized_se
 printf '%s\n' "$@" > "{}"
 printf '\033[2J\033[H==> [1/4] Installing VirtIO\r\n'
 printf '\033c==> [2/4] Sysprep complete\r\n'
+printf 'ONEHOST_BUILD_SUCCESS\r\n'
 exit 0
 "#,
         captured_args_path.display()
@@ -847,7 +848,7 @@ fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit()
     write_executable_script(
         &fake_qemu,
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\nprintf 'ONEHOST_BUILD_SUCCESS\\n'\nexit 0\n",
             captured_args_path.display()
         ),
     );
@@ -897,4 +898,56 @@ fn test_builder_default_scratch_dir_keeps_unix_socket_paths_within_linux_limit()
         "owned scratch dir '{}' must be removed after build",
         scratch_parent.display()
     );
+}
+
+#[test]
+fn test_builder_rejects_promotion_when_success_sentinel_missing_or_failed() {
+    let fixture = BuilderTestFixture::new();
+    let storage = QemuImgStorage::new();
+
+    // 1. QEMU exits 0 without emitting ONEHOST_BUILD_SUCCESS
+    let silent_qemu = fixture.scratch_directory.join("silent-qemu.sh");
+    write_executable_script(&silent_qemu, "#!/bin/sh\nprintf 'booting...\\n'\nexit 0\n");
+    let options = ImageBuildOptions {
+        scratch_dir: Some(fixture.scratch_directory.clone()),
+        ..Default::default()
+    };
+    let missing_err = fixture
+        .builder(&storage)
+        .with_qemu_binary(&silent_qemu)
+        .build_image_with_serial_sink(
+            &fixture.manifest,
+            &fixture.image_tag,
+            &options,
+            &mut Vec::new(),
+        )
+        .expect_err("build without ONEHOST_BUILD_SUCCESS must fail");
+    assert!(matches!(
+        missing_err,
+        ImageBuilderError::ProvisioningFailed { .. }
+    ));
+    assert!(!fixture.golden_master_path().exists());
+
+    // 2. Sysprep fails after ONEHOST_BUILD_SUCCESS and emits ONEHOST_BUILD_FAILED
+    let failed_qemu = fixture.scratch_directory.join("failed-sysprep-qemu.sh");
+    write_executable_script(
+        &failed_qemu,
+        "#!/bin/sh\nprintf 'ONEHOST_BUILD_SUCCESS\\nONEHOST_BUILD_FAILED: sysprep exited 1\\n'\nexit 0\n",
+    );
+    let failed_err = fixture
+        .builder(&storage)
+        .with_qemu_binary(&failed_qemu)
+        .build_image_with_serial_sink(
+            &fixture.manifest,
+            &fixture.image_tag,
+            &options,
+            &mut Vec::new(),
+        )
+        .expect_err("build emitting ONEHOST_BUILD_FAILED must fail");
+    assert!(matches!(
+        failed_err,
+        ImageBuilderError::ProvisioningFailed { ref details }
+            if details == "sysprep exited 1"
+    ));
+    assert!(!fixture.golden_master_path().exists());
 }

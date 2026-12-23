@@ -77,9 +77,14 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
     assert!(synthesized_xml.contains("dev='sda'") || synthesized_xml.contains("dev=\"sda\""));
     assert!(synthesized_xml.contains("bus='sata'") || synthesized_xml.contains("bus=\"sata\""));
 
-    // 4. Custom role attributes stripped cleanly, root xmlns:onehost removed, and metadata injected
+    // 4. Custom role attributes stripped cleanly, root xmlns:onehost removed, and metadata with os-disk injected
     assert!(!synthesized_xml.contains("onehost:role"));
-    assert!(!synthesized_xml.contains("os-disk"));
+    assert!(synthesized_xml.contains("os-disk=\"sda\""));
+    assert_eq!(
+        DomainTemplateEngine::extract_os_disk_target(&synthesized_xml)
+            .expect("extract os-disk metadata"),
+        Some("sda".to_string())
+    );
     let root_opening_tag = synthesized_xml.lines().next().unwrap_or("");
     assert!(
         !root_opening_tag.contains("xmlns:onehost"),
@@ -345,6 +350,11 @@ fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
     assert!(
         synthesized_xml.contains("iothread=\"1\""),
         "Expected iothread='1' to be preserved:\n{synthesized_xml}"
+    );
+    assert_eq!(
+        DomainTemplateEngine::extract_os_disk_target(&synthesized_xml)
+            .expect("extract virtio os-disk metadata"),
+        Some("vda".to_string())
     );
 
     let temp_dir = tempfile::tempdir().expect("create tempdir");

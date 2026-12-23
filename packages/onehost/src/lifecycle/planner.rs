@@ -238,8 +238,12 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             .map(|domain_name| {
                 let is_managed = is_hypervisor_domain_managed(self.hypervisor, &domain_name)?;
                 if is_managed {
+                    let domain_xml = self.hypervisor.dump_xml(&domain_name)?;
+                    let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&domain_xml)?;
                     let attached_devices = self.hypervisor.list_block_devices(&domain_name)?;
-                    let overlay_path = find_primary_disk_path(&attached_devices);
+                    let overlay_path = os_disk_target
+                        .as_deref()
+                        .and_then(|target| find_primary_disk_path(&attached_devices, target));
                     let target_pool = overlay_path
                         .as_deref()
                         .and_then(Path::parent)
@@ -358,9 +362,13 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     })
                     .collect();
 
-                let primary_disk = find_primary_disk_path(&attached_devices);
-
                 let current_xml = self.hypervisor.dump_xml(instance_name)?;
+                let live_os_disk_target =
+                    DomainTemplateEngine::extract_os_disk_target(&current_xml)?;
+                let primary_disk = live_os_disk_target
+                    .as_deref()
+                    .and_then(|target| find_primary_disk_path(&attached_devices, target));
+
                 let domain_diff_result =
                     DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &current_xml)?;
 

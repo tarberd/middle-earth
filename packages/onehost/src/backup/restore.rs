@@ -4,6 +4,7 @@ use crate::backup::RestoreError;
 use crate::backup::model::{BackupManifest, RestoreOptions};
 use crate::config::model::OnehostManifest;
 use crate::domain::element::DomainXmlElement;
+use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::Hypervisor;
 use crate::storage::QemuImgStorage;
 
@@ -117,9 +118,19 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
             None
         };
 
+        let domain_xml = self
+            .storage
+            .read_file(&backup_directory.join(&manifest.domain_xml_filename))?;
+
+        let parsed_domain = DomainXmlElement::parse(&domain_xml)?;
+        let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&domain_xml)?
+            .ok_or_else(|| RestoreError::MissingOsDiskMetadata {
+                instance_name: manifest.instance_name.clone(),
+            })?;
+
         manifest.disks.iter().try_fold((), |(), disk_entry| {
             let archive_path = backup_directory.join(&disk_entry.archive_filename);
-            let destination_overlay_path = if disk_entry.target_device == "sda" {
+            let destination_overlay_path = if disk_entry.target_device == os_disk_target {
                 pool_directory_path.join(format!("{}.qcow2", manifest.instance_name))
             } else {
                 pool_directory_path.join(format!(
@@ -137,11 +148,6 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                 .restore_thin_backup(&archive_path, &destination_overlay_path, backing_path)
         })?;
 
-        let domain_xml = self
-            .storage
-            .read_file(&backup_directory.join(&manifest.domain_xml_filename))?;
-
-        let parsed_domain = DomainXmlElement::parse(&domain_xml)?;
         let target_nvram_path = if let Some(ref nvram_directory) = options.nvram_dir {
             nvram_directory.join(format!("{}_VARS.fd", manifest.instance_name))
         } else {

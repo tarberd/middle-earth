@@ -108,11 +108,14 @@ pub enum LifecycleError {
     },
 }
 
-/// Finds the primary OS disk source path from a domain's attached block devices.
-pub fn find_primary_disk_path(attached_devices: &[BlockDeviceInfo]) -> Option<PathBuf> {
+/// Finds the primary OS disk source path from a domain's attached block devices matching `os_disk_target`.
+pub fn find_primary_disk_path(
+    attached_devices: &[BlockDeviceInfo],
+    os_disk_target: &str,
+) -> Option<PathBuf> {
     attached_devices
         .iter()
-        .find(|device| device.target_device == "sda" || device.device_type == "disk")
+        .find(|device| device.device_type == "disk" && device.target_device == os_disk_target)
         .and_then(|device| device.source_file.clone())
 }
 

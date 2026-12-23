@@ -114,6 +114,11 @@ pub enum RestoreError {
     #[error("Domain XML is missing required NVRAM path")]
     MissingNvramPath,
 
+    #[error(
+        "Domain XML in backup for instance '{instance_name}' is missing <metadata><onehost:instance os-disk='...'/>"
+    )]
+    MissingOsDiskMetadata { instance_name: String },
+
     #[error("I/O error during restore: {0}")]
     IoError(#[from] std::io::Error),
 }

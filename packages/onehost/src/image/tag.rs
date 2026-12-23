@@ -330,7 +330,7 @@ impl ImageTagSpecification {
         }
     }
 
-    /// Canonical Release Tuple `<uup_id>-<edition>-<language>` without flavor, content hash, or revision.
+    /// Canonical Release Tuple `<uup_id>-<edition>-<language>` without flavor or revision.
     pub fn release_tuple(&self) -> String {
         format!("{}-{}-{}", self.uup_id, self.edition, self.language)
     }

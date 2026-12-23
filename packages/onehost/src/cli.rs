@@ -11,7 +11,10 @@ use crate::backup::{
 use crate::config::loader::{ManifestLoadError, ManifestLoader};
 use crate::config::model::OnehostManifest;
 use crate::config::validation::ManifestValidationError;
-use crate::domain::template::{DomainTemplateEngine, DomainTemplateSynthesisError};
+use crate::domain::element::DomainXmlElement;
+use crate::domain::template::{
+    DomainTemplateEngine, DomainTemplateInjectionParameters, DomainTemplateSynthesisError,
+};
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::builder::{
     ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError,
@@ -295,6 +298,23 @@ pub enum CliError {
     },
 
     #[error(
+        "Domain template XML for instance '{instance_name}' references missing CD-ROM media file: {path}"
+    )]
+    TemplateMediaNotFound {
+        instance_name: String,
+        path: PathBuf,
+    },
+
+    #[error(
+        "Synthesized domain XML for instance '{instance_name}' failed libvirt schema validation ('{path}'): {details}"
+    )]
+    TemplateSchemaValidationFailed {
+        instance_name: String,
+        path: PathBuf,
+        details: String,
+    },
+
+    #[error(
         "Cannot determine backup destination for instance '{instance_name}': specify --target-dir or provide a manifest with storage.depot_backup_dir"
     )]
     MissingBackupDestination { instance_name: String },
@@ -511,7 +531,24 @@ pub fn collect_status_reports<H: Hypervisor>(
             };
 
             let overlay_path = match hypervisor.list_block_devices(&domain_name) {
-                Ok(devices) => Ok(find_primary_disk_path(&devices)),
+                Ok(devices) => {
+                    let target = if is_managed {
+                        match hypervisor.dump_xml(&domain_name) {
+                            Ok(xml) => DomainTemplateEngine::extract_os_disk_target(&xml)
+                                .ok()
+                                .flatten(),
+                            Err(_) => None,
+                        }
+                    } else {
+                        devices
+                            .iter()
+                            .find(|device| device.device_type == "disk")
+                            .map(|device| device.target_device.clone())
+                    };
+                    Ok(target
+                        .as_deref()
+                        .and_then(|dev| find_primary_disk_path(&devices, dev)))
+                }
                 Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
                 Err(error) => Err(CliError::from(error)),
             }?;
@@ -660,11 +697,72 @@ fn validate_manifest_artifacts(manifest: &OnehostManifest) -> Result<ValidationR
                     source,
                 })?;
 
-            DomainTemplateEngine::validate_template_xml(&template_xml_content).map_err(|source| {
-                CliError::TemplateValidationError {
+            let synthetic_overlay_path =
+                PathBuf::from(format!("/var/lib/onehost/images/{instance_name}.qcow2"));
+            let synthetic_nvram_path = manifest
+                .storage
+                .nvram_dir
+                .join(format!("{instance_name}_VARS.fd"));
+            let injection_parameters = DomainTemplateInjectionParameters {
+                instance_name,
+                instance_uuid: instance_config.uuid.as_str(),
+                overlay_disk_path: &synthetic_overlay_path,
+                instance_nvram_path: &synthetic_nvram_path,
+                nvram_template_path: Some(&manifest.storage.nvram_template),
+                ovmf_code_path: Some(&manifest.storage.ovmf_code),
+            };
+            let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
+                &template_xml_content,
+                &injection_parameters,
+            )
+            .map_err(|source| CliError::TemplateValidationError {
+                instance_name: instance_name.clone(),
+                path: instance_config.template_xml.clone(),
+                source,
+            })?;
+
+            let parsed_template =
+                DomainXmlElement::parse(&template_xml_content).map_err(|err| {
+                    CliError::TemplateValidationError {
+                        instance_name: instance_name.clone(),
+                        path: instance_config.template_xml.clone(),
+                        source: DomainTemplateSynthesisError::from(err),
+                    }
+                })?;
+
+            let cdrom_sources: Vec<PathBuf> = parsed_template
+                .find_child_by_tag("devices")
+                .into_iter()
+                .flat_map(|devices| devices.find_children("disk"))
+                .filter(|disk| disk.has_attribute_value("device", "cdrom"))
+                .filter_map(|disk| disk.child_attribute("source", "file"))
+                .map(PathBuf::from)
+                .collect();
+
+            cdrom_sources.into_iter().try_fold((), |(), media_path| {
+                media_path
+                    .exists()
+                    .then_some(())
+                    .ok_or_else(|| CliError::TemplateMediaNotFound {
+                        instance_name: instance_name.clone(),
+                        path: media_path,
+                    })
+            })?;
+
+            let mut temp_xml_file = tempfile::NamedTempFile::new()?;
+            temp_xml_file.write_all(synthesized_xml.as_bytes())?;
+            let schema_output = std::process::Command::new("virt-xml-validate")
+                .arg(temp_xml_file.path())
+                .arg("domain")
+                .output()?;
+
+            schema_output.status.success().then_some(()).ok_or_else(|| {
+                let stderr = String::from_utf8_lossy(&schema_output.stderr);
+                let stdout = String::from_utf8_lossy(&schema_output.stdout);
+                CliError::TemplateSchemaValidationFailed {
                     instance_name: instance_name.clone(),
                     path: instance_config.template_xml.clone(),
-                    source,
+                    details: format!("{stdout}{stderr}").trim().to_string(),
                 }
             })
         })?;

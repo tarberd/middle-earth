@@ -181,7 +181,10 @@ fi
 exec sleep 60
 "#,
         );
-        write_executable_script(&bin_dir.join("fake-qemu.sh"), "#!/bin/sh\nexit 0\n");
+        write_executable_script(
+            &bin_dir.join("fake-qemu.sh"),
+            "#!/bin/sh\nprintf 'ONEHOST_BUILD_SUCCESS\\n'\nexit 0\n",
+        );
 
         let storage_config = StorageDirectoriesConfiguration::new(
             depot_store_dir.clone(),

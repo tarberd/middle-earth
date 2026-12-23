@@ -22,6 +22,9 @@ fn create_sample_domain_xml(
         "<domain type='kvm'>\
            <name>{instance_name}</name>\
            <uuid>{instance_uuid}</uuid>\
+           <metadata>\
+             <onehost:instance managed='true' os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+           </metadata>\
            <os>\
              <type arch='x86_64' machine='q35'>hvm</type>\
              <nvram>{}</nvram>\
@@ -50,6 +53,9 @@ fn create_sample_multi_disk_domain_xml(
         "<domain type='kvm'>\
            <name>{instance_name}</name>\
            <uuid>{instance_uuid}</uuid>\
+           <metadata>\
+             <onehost:instance managed='true' os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+           </metadata>\
            <os>\
              <type arch='x86_64' machine='q35'>hvm</type>\
              <nvram>{}</nvram>\

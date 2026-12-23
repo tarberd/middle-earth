@@ -14,7 +14,13 @@ use crate::image::tag::{
 };
 use crate::storage::{QemuImgStorage, StorageError};
 
-/// Configuration options controlling the Stage 2 golden master image build process.
+/// Serial sentinel emitted by guest provisioning immediately before Sysprep shutdown.
+pub const PROVISION_SUCCESS_SENTINEL: &str = "ONEHOST_BUILD_SUCCESS";
+
+/// Serial sentinel prefix emitted by guest provisioning on fatal build failure.
+pub const PROVISION_FAILURE_SENTINEL_PREFIX: &str = "ONEHOST_BUILD_FAILED:";
+
+/// Configuration options controlling the Stage 2 base image build process.
 #[derive(Debug, Clone)]
 pub struct ImageBuildOptions {
     pub scratch_dir: Option<PathBuf>,
@@ -96,6 +102,9 @@ pub enum ImageBuilderError {
     #[error("Integrity check failed on staged golden master '{path}': {details}")]
     PromotionIntegrityCheckFailed { path: PathBuf, details: String },
 
+    #[error("Guest provisioning failed: {details}")]
+    ProvisioningFailed { details: String },
+
     #[error("Base installation ISO build failed: {0}")]
     BaseIsoBuildError(#[from] BaseIsoBuildError),
 
@@ -134,6 +143,80 @@ pub fn sanitize_guest_serial_line(raw_line: &str) -> String {
 /// bytes via lossy UTF-8 decoding, sanitizing escape sequences, and prefixing each non-empty line with `[guest-serial] `.
 pub fn stream_guest_serial<R: BufRead, W: Write>(reader: R, writer: &mut W) -> io::Result<()> {
     stream_prefixed_serial(reader, "[guest-serial]", writer)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProvisioningSentinelState {
+    Unseen,
+    Succeeded,
+    Failed(String),
+}
+
+/// Pure verifier ensuring the guest serial stream recorded `ONEHOST_BUILD_SUCCESS`
+/// with no subsequent `ONEHOST_BUILD_FAILED:` marker.
+pub fn verify_provisioning_serial_log(captured_serial: &str) -> Result<(), ImageBuilderError> {
+    let final_state =
+        captured_serial
+            .lines()
+            .fold(ProvisioningSentinelState::Unseen, |state, line| {
+                if let Some(reason_index) = line.find(PROVISION_FAILURE_SENTINEL_PREFIX) {
+                    let reason = line[reason_index + PROVISION_FAILURE_SENTINEL_PREFIX.len()..]
+                        .trim()
+                        .to_string();
+                    let details = if reason.is_empty() {
+                        "Guest provisioning reported failure".to_string()
+                    } else {
+                        reason
+                    };
+                    ProvisioningSentinelState::Failed(details)
+                } else if line.contains(PROVISION_SUCCESS_SENTINEL) {
+                    ProvisioningSentinelState::Succeeded
+                } else {
+                    state
+                }
+            });
+
+    match final_state {
+        ProvisioningSentinelState::Succeeded => Ok(()),
+        ProvisioningSentinelState::Failed(details) => {
+            Err(ImageBuilderError::ProvisioningFailed { details })
+        }
+        ProvisioningSentinelState::Unseen => Err(ImageBuilderError::ProvisioningFailed {
+            details: format!(
+                "QEMU exited without emitting '{PROVISION_SUCCESS_SENTINEL}' sentinel on guest serial"
+            ),
+        }),
+    }
+}
+
+struct SerialTeeWriter<'a, W: Write> {
+    downstream: &'a mut W,
+    captured: Vec<u8>,
+}
+
+impl<'a, W: Write> SerialTeeWriter<'a, W> {
+    fn new(downstream: &'a mut W) -> Self {
+        Self {
+            downstream,
+            captured: Vec::new(),
+        }
+    }
+
+    fn captured_utf8_lossy(&self) -> String {
+        String::from_utf8_lossy(&self.captured).into_owned()
+    }
+}
+
+impl<W: Write> Write for SerialTeeWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.downstream.write(buf)?;
+        self.captured.extend_from_slice(&buf[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.downstream.flush()
+    }
 }
 
 enum ScratchWorkspace {
@@ -267,7 +350,7 @@ impl<'a> ImageBuilder<'a> {
             )
     }
 
-    /// Builds a content-addressed golden master image according to the specified image tag and options,
+    /// Builds a base image according to the specified image tag and options,
     /// streaming sanitized guest serial output to stderr.
     pub fn build_image(
         &self,
@@ -279,7 +362,7 @@ impl<'a> ImageBuilder<'a> {
         self.build_image_with_serial_sink(manifest, image_tag, options, &mut stderr_sink)
     }
 
-    /// Builds a content-addressed golden master image, writing sanitized guest serial (`COM1`) lines
+    /// Builds a base image, writing sanitized guest serial (`COM1`) lines
     /// to `serial_sink` in real time.
     pub fn build_image_with_serial_sink<W: Write>(
         &self,
@@ -288,7 +371,7 @@ impl<'a> ImageBuilder<'a> {
         options: &ImageBuildOptions,
         serial_sink: &mut W,
     ) -> Result<ImageBuildOutcome, ImageBuilderError> {
-        // 1. Resolve flavor derivation metadata and content hash
+        // 1. Resolve flavor derivation metadata
         let flavor_config = manifest.flavors.get(&image_tag.flavor).ok_or_else(|| {
             FlavorResolutionError::UnknownFlavor {
                 requested_flavor: image_tag.flavor.clone(),
@@ -459,14 +542,17 @@ impl<'a> ImageBuilder<'a> {
                     state_directory: &swtpm_directory,
                     socket_path: &swtpm_socket_path,
                 };
+                let mut tee_sink = SerialTeeWriter::new(serial_sink);
                 execute_headless_qemu(
                     &self.qemu_binary_path,
                     &qemu_arguments,
                     &monitor_socket_path,
                     "[guest-serial]",
                     Some(swtpm_config),
-                    serial_sink,
+                    &mut tee_sink,
                 )?;
+
+                verify_provisioning_serial_log(&tee_sink.captured_utf8_lossy())?;
 
                 // 8. Atomic Master Promotion Sequence
                 tracing::info!(
