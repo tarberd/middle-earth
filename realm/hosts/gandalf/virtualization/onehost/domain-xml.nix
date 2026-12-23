@@ -51,11 +51,9 @@ let
         <memory unit='KiB'>${toString memory}</memory>
         <currentMemory unit='KiB'>${toString memory}</currentMemory>
         <vcpu placement='static'>${toString cpus}</vcpu>
-        <iothreads>1</iothreads>
         <cputune>
           ${vcpuPinXml}
           <emulatorpin cpuset='${esc emulatorCpuset}'/>
-          <iothreadpin iothread='1' cpuset='${esc emulatorCpuset}'/>
         </cputune>
         <os firmware='efi'>
           <!-- Pin machine type to prevent Windows virtual motherboard churn across QEMU bumps -->
@@ -107,9 +105,8 @@ let
         <devices>
           <emulator>/run/libvirt/nix-emulators/qemu-system-x86_64</emulator>
           <disk type='file' device='disk' onehost:role='os-disk'>
-            <driver name='qemu' type='qcow2' discard='unmap' iothread='1'/>
-            <target dev='vda' bus='virtio'/>
-            <address type='pci' domain='0x0000' bus='0x06' slot='0x00' function='0x0'/>
+            <target dev='sda' bus='sata'/>
+            <address type='drive' controller='0' bus='0' target='0' unit='0'/>
           </disk>
           <disk type='file' device='cdrom'>
             <driver name='qemu' type='raw'/>
