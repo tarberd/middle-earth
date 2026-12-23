@@ -18,17 +18,24 @@ let
   onehostPkg = flake.packages.x86_64-linux.onehost;
   virtioWinIso = flake.packages.x86_64-linux.virtio-win;
 
-  # Derive OEMDRV flavor builds directly from the declared instance images.
-  oemdrvFlavors = builtins.listToAttrs (
-    map (
-      cfg:
-      lib.nameValuePair cfg.image.flavor (
-        self.iso.mkOemdrv {
-          inherit (cfg.image) flavor edition language;
-        }
-      )
-    ) (builtins.attrValues instances)
-  );
+  # Derive OEMDRV flavor builds directly from the declared instance images,
+  # failing immediately if two instances reuse a flavor name with different specs.
+  oemdrvFlavorSpecs = lib.foldl' (
+    acc: cfg:
+    let
+      spec = {
+        inherit (cfg.image) flavor edition language;
+      };
+    in
+    if builtins.hasAttr spec.flavor acc then
+      assert lib.assertMsg (acc.${spec.flavor} == spec)
+        "Conflicting OEMDRV flavor '${spec.flavor}': instances declare incompatible edition/language specs";
+      acc
+    else
+      acc // { ${spec.flavor} = spec; }
+  ) { } (builtins.attrValues instances);
+
+  oemdrvFlavors = lib.mapAttrs (_name: spec: self.iso.mkOemdrv spec) oemdrvFlavorSpecs;
 
   templateXmls = lib.mapAttrs (
     name: cfg:
@@ -108,11 +115,7 @@ let
     name: cmd:
     pkgs.writeShellApplication {
       inherit name;
-      runtimeInputs = [
-        onehostPkg
-        pkgs.libvirt
-        pkgs.qemu_kvm
-      ];
+      runtimeInputs = [ onehostPkg ];
       text = ''
         if [ "$(id -u)" -ne 0 ]; then
           exec sudo "$0" "$@"
@@ -123,14 +126,14 @@ let
 
   backupApp = pkgs.writeShellApplication {
     name = "onehost-backup";
-    runtimeInputs = [
-      onehostPkg
-      pkgs.libvirt
-      pkgs.qemu_kvm
-    ];
+    runtimeInputs = [ onehostPkg ];
     text = ''
       if [ "$(id -u)" -ne 0 ]; then
         exec sudo "$0" "$@"
+      fi
+
+      if [ "$#" -gt 0 ] && { [ "$1" = "-h" ] || [ "$1" = "--help" ]; }; then
+        exec ${onehostPkg}/bin/onehost backup --help
       fi
 
       if [ "$#" -eq 0 ] || [ "$1" = "all" ] || [[ "$1" == -* ]]; then
@@ -138,11 +141,22 @@ let
         if [ "$#" -gt 0 ] && [ "$1" = "all" ]; then
           EXTRA_ARGS=("''${@:2}")
         fi
+        for arg in "''${EXTRA_ARGS[@]}"; do
+          case "$arg" in
+            -h|--help)
+              exec ${onehostPkg}/bin/onehost backup --help
+              ;;
+            -t|--target-dir|--target-dir=*)
+              echo "[ERROR] --target-dir cannot be used when backing up all instances; specify a single instance name." >&2
+              exit 1
+              ;;
+          esac
+        done
         STATUS=0
         ${lib.concatStringsSep "\n" (
           map (instanceName: ''
             echo "==> Backing up instance ${instanceName}..."
-            if ! ${onehostPkg}/bin/onehost backup "${instanceName}" --manifest "${manifestJson}" "''${EXTRA_ARGS[@]}"; then
+            if ! ${onehostPkg}/bin/onehost backup --manifest "${manifestJson}" "${instanceName}" "''${EXTRA_ARGS[@]}"; then
               echo "[ERROR] Backup failed for instance: ${instanceName}" >&2
               STATUS=1
             fi
@@ -150,7 +164,7 @@ let
         )}
         exit "$STATUS"
       else
-        exec ${onehostPkg}/bin/onehost backup "$@" --manifest "${manifestJson}"
+        exec ${onehostPkg}/bin/onehost backup --manifest "${manifestJson}" "$@"
       fi
     '';
   };

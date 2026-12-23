@@ -30,6 +30,8 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
       self.storage
     ];
 
+    system.stateVersion = "26.05";
+
     boot.kernelParams = [
       "net.ifnames=0"
     ];
@@ -47,7 +49,7 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
     networking = {
       hostName = "sauron";
       useDHCP = false;
-      nameservers = net.sauronWan.nameservers;
+      nameservers = net.upstreamDns;
     };
 
     systemd.network = {

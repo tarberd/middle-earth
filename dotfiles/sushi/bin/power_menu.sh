@@ -1,3 +1,4 @@
+#!/usr/bin/env sh
 lock="$HOME/.local/bin/lock.sh"
 
 case $(wofi -d -L 9 -l 3 -W 110 -x -100 -y 10 \

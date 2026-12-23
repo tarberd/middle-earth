@@ -12,9 +12,8 @@ mkFlakeModule.withNixosModule { } (
   let
     cfg = config.services.firewalld;
     format = pkgs.formats.xml { };
-    toXmlAttrs = lib.mapAttrs' (name: lib.nameValuePair ("@" + name));
     mkXmlAttr = name: value: { "@${name}" = value; };
-    filterNullAttrs = lib.filterAttrsRecursive (_: value: value != null);
+    mkXmlAttrList = name: map (mkXmlAttr name);
   in
   {
     options.services.firewalld.policies = lib.mkOption {
@@ -63,21 +62,13 @@ mkFlakeModule.withNixosModule { } (
         name: value:
         lib.nameValuePair "firewalld/policies/${name}.xml" {
           source = format.generate "firewalld-policy-${name}.xml" {
-            policy =
-              let
-                mkXmlAttrList = name: map (mkXmlAttr name);
-              in
-              filterNullAttrs (
-                lib.mergeAttrsList [
-                  (toXmlAttrs { inherit (value) target; })
-                  {
-                    ingress-zone = mkXmlAttrList "name" value.ingressZones;
-                    egress-zone = mkXmlAttrList "name" value.egressZones;
-                    protocol = mkXmlAttrList "value" value.protocols;
-                    service = mkXmlAttrList "name" value.services;
-                  }
-                ]
-              );
+            policy = {
+              "@target" = value.target;
+              ingress-zone = mkXmlAttrList "name" value.ingressZones;
+              egress-zone = mkXmlAttrList "name" value.egressZones;
+              protocol = mkXmlAttrList "value" value.protocols;
+              service = mkXmlAttrList "name" value.services;
+            };
           };
         }
       ) cfg.policies;

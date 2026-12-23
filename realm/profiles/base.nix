@@ -7,8 +7,6 @@
 mkFlakeModule.withNixosModule { } (
   { ... }:
   {
-    system.stateVersion = "26.05";
-
     nix = {
       settings = {
         experimental-features = [

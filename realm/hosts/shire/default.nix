@@ -41,6 +41,8 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
       self.storage
     ];
 
+    system.stateVersion = "26.05";
+
     time.timeZone = "Europe/Amsterdam";
 
     boot.loader.grub = {

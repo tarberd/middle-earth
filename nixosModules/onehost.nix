@@ -33,7 +33,11 @@ mkFlakeModule.withNixosModule { } (
         ${
           if cfg.targetDir == null then
             ''
-              BACKUP_ROOT="$(jq -r '.storage.depot_backup_dir' "$MANIFEST")"
+              BACKUP_ROOT="$(jq -er '.storage.depot_backup_dir // empty' "$MANIFEST")"
+              if [ -z "$BACKUP_ROOT" ]; then
+                echo "[ERROR] Missing storage.depot_backup_dir in manifest: $MANIFEST" >&2
+                exit 1
+              fi
             ''
           else
             ''
@@ -166,7 +170,7 @@ mkFlakeModule.withNixosModule { } (
       };
 
       targetDir = lib.mkOption {
-        type = lib.types.nullOr lib.types.path;
+        type = lib.types.nullOr lib.types.str;
         default = null;
         description = "Optional base directory override for backup artifacts; defaults to depot_backup_dir from the manifest.";
       };

@@ -9,11 +9,18 @@ let
   };
 
   prefixes = {
-    # Statically routed by sauron's VPS provider to sauron (see hosts/sauron/configuration.nix)
+    # Statically routed by sauron's VPS provider to sauron (see realm/hosts/sauron/default.nix)
     publicV6 = "2a0f:9400:738f::/48";
     ulaV6 = "fdef:3e6f:5416::/48";
     tunnelV4 = "10.100.0.0/16";
   };
+
+  upstreamDns = [
+    "1.1.1.1"
+    "1.0.0.1"
+    "2606:4700:4700::1111"
+    "2606:4700:4700::1001"
+  ];
 
   # VPS WAN interface details for sauron; provider statically routes prefixes.publicV6 here.
   sauronWan = {
@@ -23,12 +30,6 @@ let
     ipv6 = "2a0f:9400:fa0:44::1";
     prefixLen6 = 44;
     gateway6 = "2a0f:9400:fa0::1";
-    nameservers = [
-      "8.8.8.8"
-      "8.8.4.4"
-      "2001:4860:4860::8888"
-      "2606:4700:4700::8844"
-    ];
   };
 
   subnets = {
@@ -223,6 +224,7 @@ mkFlakeModule { } {
   inherit
     domains
     prefixes
+    upstreamDns
     sauronWan
     subnets
     wanBridge

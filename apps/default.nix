@@ -82,20 +82,17 @@ let
 
         while [ "$#" -gt 0 ]; do
           case "$1" in
-            --identity)
-              IDENTITY="$2"
-              shift 2
-              ;;
-            --output)
-              OUTPUT_PATH="$2"
-              shift 2
-              ;;
-            --raw-output)
-              RAW_OUTPUT="$2"
-              shift 2
-              ;;
-            --_image-dir)
-              IMAGE_DIR="$2"
+            --identity|--output|--raw-output|--_image-dir)
+              if [ "$#" -lt 2 ]; then
+                echo "Missing value for argument: $1" >&2
+                exit 1
+              fi
+              case "$1" in
+                --identity) IDENTITY="$2" ;;
+                --output) OUTPUT_PATH="$2" ;;
+                --raw-output) RAW_OUTPUT="$2" ;;
+                --_image-dir) IMAGE_DIR="$2" ;;
+              esac
               shift 2
               ;;
             --_privileged)

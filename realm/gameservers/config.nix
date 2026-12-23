@@ -45,7 +45,7 @@ mkFlakeModule { } (
                   via: "${dmz.gateway6}"
               nameservers:
                 addresses:
-          ${lib.concatMapStringsSep "\n" (ns: "        - ${ns}") net.sauronWan.nameservers}
+          ${lib.concatMapStringsSep "\n" (ns: "        - ${ns}") net.upstreamDns}
         '';
       }
       // (lib.optionalAttrs (cfg.cpu != null) { "limits.cpu" = toString cfg.cpu; })

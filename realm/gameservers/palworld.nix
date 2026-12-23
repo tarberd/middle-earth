@@ -180,7 +180,6 @@ let
     runtimeInputs = [
       pkgs.incus
       pkgs.coreutils
-      pkgs.iputils
     ];
     text = ''
       TAG="''${1:-latest}"
@@ -226,7 +225,11 @@ let
 
       echo "==> [5/5] Publishing golden image as palworld/$TAG..."
       incus stop "$BUILDER"
-      incus publish "$BUILDER" --alias "palworld/$TAG" --alias "palworld/latest" --reuse
+      ALIAS_ARGS=(--alias "palworld/$TAG")
+      if [ "$TAG" != "latest" ]; then
+        ALIAS_ARGS+=(--alias "palworld/latest")
+      fi
+      incus publish "$BUILDER" "''${ALIAS_ARGS[@]}" --reuse
 
       echo "==> Archiving image to $ARCHIVE_DIR/palworld-$TAG..."
       mkdir -p "$ARCHIVE_DIR"

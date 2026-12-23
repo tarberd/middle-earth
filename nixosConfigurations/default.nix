@@ -2,6 +2,7 @@
   mkFlakeModule,
   flake,
   nixpkgs,
+  home-manager,
   nixos-artifacts,
   nixos-artifacts-agenix,
   ...
@@ -15,6 +16,7 @@ mkFlakeModule { } (
     lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
+        home-manager.nixosModules.home-manager
         nixos-artifacts.nixosModules.default
         nixos-artifacts-agenix.nixosModules.default
         {

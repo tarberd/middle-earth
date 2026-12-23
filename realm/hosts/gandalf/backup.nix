@@ -64,8 +64,11 @@ mkFlakeModule.withNixosModule { } (
       text = ''
         CONF="''${RUNTIME_DIRECTORY}/rclone.conf"
         install -m 0600 /dev/null "$CONF"
-        cat "${config.artifacts.store.rclone-backup.files.config.path}" \
-          "${config.artifacts.store.rclone-archive-crypt.files.config.path}" > "$CONF"
+        {
+          cat "${config.artifacts.store.rclone-backup.files.config.path}"
+          printf '\n'
+          cat "${config.artifacts.store.rclone-archive-crypt.files.config.path}"
+        } > "$CONF"
 
         TODAY="$(date -u +%F)"
         echo "==> Syncing ${storage.archive} to gdrive-archive-crypt:current (trash: $TODAY)..."
@@ -114,7 +117,7 @@ mkFlakeModule.withNixosModule { } (
     artifacts.store.restic-backup = {
       prompts.password.description = "Enter Restic repository password (or press Enter to auto-generate random 32-char password)";
       generator = pkgs.writeShellScript "gen-restic-password" ''
-        PASS="$(tr -d '[:space:]' < "$prompts/password")"
+        PASS="$(tr -d '\r\n' < "$prompts/password")"
         if [ -n "$PASS" ]; then
           echo "$PASS" > "$out/password"
         else
@@ -142,12 +145,12 @@ mkFlakeModule.withNixosModule { } (
           ]
         }:$PATH"
 
-        PASS="$(tr -d '[:space:]' < "$prompts/password")"
+        PASS="$(tr -d '\r\n' < "$prompts/password")"
         if [ -z "$PASS" ]; then
           PASS="$(pwgen -s 32 1)"
         fi
 
-        SALT="$(tr -d '[:space:]' < "$prompts/salt")"
+        SALT="$(tr -d '\r\n' < "$prompts/salt")"
         if [ -z "$SALT" ]; then
           SALT="$(pwgen -s 32 1)"
         fi

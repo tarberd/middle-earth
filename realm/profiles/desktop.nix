@@ -59,6 +59,7 @@ mkFlakeModule.withNixosModule { } (
       wget
       curl
       pciutils
+      grim
       slurp
       wofi
       wl-clipboard
