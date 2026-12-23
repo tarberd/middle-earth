@@ -220,10 +220,10 @@ mkFlakeModule.withNixosModule { } (
     };
 
     systemd.timers.rclone-archive-sync = {
-      description = "Weekly encrypted off-site sync timer for /data/archive";
+      description = "Daily encrypted off-site sync timer for /data/archive";
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "Sun 04:00";
+        OnCalendar = "04:00";
         Persistent = true;
       };
     };
