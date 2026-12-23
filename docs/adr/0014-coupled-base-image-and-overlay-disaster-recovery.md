@@ -1,0 +1,3 @@
+# Coupled Off-Site Backup of Base Images and Overlays for Disaster Recovery
+
+Windows installations are not bit-for-bit reproducible even from identical installation media and unattended configuration, while copy-on-write Overlays store block-level deltas bound to the exact disk layout of their backing Base Image. Rebuilding a Base Image after catastrophic failure produces a different block layout and cannot safely back an existing Overlay. Therefore, Base Images and Overlays are treated as coupled recovery artifacts under Service State so versioned, deduplicated off-site backups preserve both under a single retention lifecycle rather than storing Base Images in unversioned Archive storage or relying on rebuild-on-restore.

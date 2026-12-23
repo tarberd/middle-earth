@@ -5,6 +5,6 @@ Custom Nix functions and internal declarative schemas across this flake forbid o
 ## Boundary Exceptions
 
 This rule applies strictly to repository-owned Nix functions and internal schemas. It does **not** prohibit:
-- Dynamic map lookups against sparse external or host-scoped dictionaries (e.g., `dotman.toml` `file_map` entries in `dotman2nix/default.nix` or host role maps `config.middle-earth.roles.${role} or [ ]`).
+- Dynamic map lookups against sparse external or host-scoped dictionaries (e.g., `dotman.toml` `file_map` entries in `dotfiles/default.nix` or host role maps `config.middle-earth.roles.${role} or [ ]`).
 - Upstream `nixpkgs` override hooks (`overrideAttrs (old: ...)`) where upstream derivation attributes such as `old.passthru` or `old.buildInputs` may be omitted.
 - Standard NixOS module system option schemas (`lib.mkOption { default = ...; }`), which are typed and evaluated by the NixOS module system itself.
