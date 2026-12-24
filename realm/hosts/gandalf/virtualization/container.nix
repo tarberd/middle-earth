@@ -13,12 +13,14 @@ mkFlakeModule.withNixosModule { } (
     storage = flake.realm.storage;
     gameserversState = storage.stateDir "gameservers";
     gameserversArchive = storage.archiveDir "gameservers";
+    gameserverInstances = builtins.sort builtins.lessThan flake.realm.gameservers.instanceNames;
   in
   {
     middle-earth.storage.stateTmpfiles = [
-      "v ${gameserversState} 0775 tarberd users -"
+      "d ${gameserversState} 0775 tarberd users -"
       "d ${gameserversState}/saves 0775 tarberd users -"
-    ];
+    ]
+    ++ map (name: "v ${gameserversState}/saves/${name} 0775 tarberd users -") gameserverInstances;
 
     middle-earth.storage.archiveTmpfiles = [
       "d ${gameserversArchive} 0755 tarberd users -"

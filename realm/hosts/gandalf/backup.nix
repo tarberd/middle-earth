@@ -13,22 +13,22 @@ mkFlakeModule.withNixosModule { } (
   let
     storage = flake.realm.storage;
 
-    mkServiceResticBackup =
+    mkResticBackup =
       {
-        service,
+        name,
+        repoSubpath,
+        srcDir,
         timerConfig,
         pruneOpts,
-        snapshot,
       }:
       let
-        srcDir = storage.stateDir service;
-        snapDir = storage.resticSnapshotDir service;
+        snapDir = storage.resticSnapshotDir name;
       in
       {
-        repository = "rclone:gdrive:backups/gandalf/state/${service}";
+        repository = "rclone:gdrive:backups/gandalf/state/${repoSubpath}";
         rcloneConfigFile = config.artifacts.store.rclone-backup.files.config.path;
         passwordFile = config.artifacts.store.restic-backup.files.password.path;
-        paths = [ (if snapshot then snapDir else srcDir) ];
+        paths = [ snapDir ];
         inherit timerConfig pruneOpts;
         exclude = [
           "*.tmp"
@@ -38,8 +38,6 @@ mkFlakeModule.withNixosModule { } (
         extraOptions = [
           "rclone.program=${pkgs.rclone}/bin/rclone"
         ];
-      }
-      // lib.optionalAttrs snapshot {
         extraBackupArgs = [ "--ignore-inode" ];
         backupPrepareCommand = ''
           if [ -e "${snapDir}" ]; then
@@ -53,6 +51,9 @@ mkFlakeModule.withNixosModule { } (
           fi
         '';
       };
+
+    onehostInstances = builtins.sort builtins.lessThan config.services.onehost.backup.instances;
+    gameserverInstances = builtins.sort builtins.lessThan flake.realm.gameservers.instanceNames;
 
     archiveSyncRunner = pkgs.writeShellApplication {
       name = "rclone-archive-sync";
@@ -168,66 +169,90 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.restic.backups = {
-      onehost = mkServiceResticBackup {
-        service = "onehost";
-        snapshot = true;
-        timerConfig = null;
-        pruneOpts = [
-          "--keep-daily 3"
-          "--keep-weekly 3"
-          "--keep-monthly 2"
-        ];
-      };
-
-      gameservers = mkServiceResticBackup {
-        service = "gameservers";
-        snapshot = true;
-        timerConfig = {
-          OnCalendar = "00/6:45";
-          Persistent = true;
+    services.restic.backups =
+      builtins.listToAttrs (
+        map (
+          name:
+          lib.nameValuePair "onehost-${name}" (mkResticBackup {
+            name = "onehost-${name}";
+            repoSubpath = "onehost/${name}";
+            srcDir = "${storage.stateDir "onehost"}/backup/${name}";
+            timerConfig = null;
+            pruneOpts = [
+              "--keep-daily 3"
+              "--keep-weekly 3"
+              "--keep-monthly 2"
+            ];
+          })
+        ) onehostInstances
+        ++ map (
+          name:
+          lib.nameValuePair "gameservers-${name}" (mkResticBackup {
+            name = "gameservers-${name}";
+            repoSubpath = "gameservers/${name}";
+            srcDir = "${storage.stateDir "gameservers"}/saves/${name}";
+            timerConfig = {
+              OnCalendar = "00/6:45";
+              Persistent = true;
+            };
+            pruneOpts = [
+              "--keep-hourly 8"
+              "--keep-daily 14"
+              "--keep-weekly 8"
+              "--keep-monthly 12"
+            ];
+          })
+        ) gameserverInstances
+      )
+      // {
+        onehost-store = mkResticBackup {
+          name = "onehost-store";
+          repoSubpath = "onehost/store";
+          srcDir = "${storage.stateDir "onehost"}/store";
+          timerConfig = {
+            OnCalendar = "02:30";
+            Persistent = true;
+          };
+          pruneOpts = [
+            "--keep-daily 7"
+            "--keep-weekly 4"
+            "--keep-monthly 6"
+          ];
         };
-        pruneOpts = [
-          "--keep-hourly 8"
-          "--keep-daily 14"
-          "--keep-weekly 8"
-          "--keep-monthly 12"
-        ];
-      };
 
-      samba = mkServiceResticBackup {
-        service = "samba";
-        snapshot = true;
-        timerConfig = {
-          OnCalendar = "03:00";
-          Persistent = true;
+        samba = mkResticBackup {
+          name = "samba";
+          repoSubpath = "samba";
+          srcDir = storage.stateDir "samba";
+          timerConfig = {
+            OnCalendar = "03:00";
+            Persistent = true;
+          };
+          pruneOpts = [
+            "--keep-daily 7"
+            "--keep-weekly 4"
+            "--keep-monthly 12"
+          ];
         };
-        pruneOpts = [
-          "--keep-daily 7"
-          "--keep-weekly 4"
-          "--keep-monthly 12"
-        ];
-      };
 
-      tofu = mkServiceResticBackup {
-        service = "tofu";
-        snapshot = true;
-        timerConfig = {
-          OnCalendar = "03:30";
-          Persistent = true;
+        tofu = mkResticBackup {
+          name = "tofu";
+          repoSubpath = "tofu";
+          srcDir = storage.stateDir "tofu";
+          timerConfig = {
+            OnCalendar = "03:30";
+            Persistent = true;
+          };
+          pruneOpts = [
+            "--keep-daily 7"
+            "--keep-weekly 4"
+            "--keep-monthly 12"
+          ];
         };
-        pruneOpts = [
-          "--keep-daily 7"
-          "--keep-weekly 4"
-          "--keep-monthly 12"
-        ];
       };
-    };
 
     systemd.services =
       let
-        onehostInstances = config.services.onehost.backup.instances;
-        onehostBackupUnits = map (name: "onehost-backup-${name}.service") onehostInstances;
         mkSnapshotResticUnit = extraAfter: {
           after = [ "data-state-setup.service" ] ++ extraAfter;
           path = [
@@ -245,23 +270,42 @@ mkFlakeModule.withNixosModule { } (
             ];
           };
         };
+
+        onehostResticUnits = map (name: "restic-backups-onehost-${name}.service") onehostInstances;
       in
       builtins.listToAttrs (
         map (
           name:
           lib.nameValuePair "onehost-backup-${name}" {
             after = [ "data-state-setup.service" ];
-            onSuccess = [ "restic-backups-onehost.service" ];
+            onSuccess = [ "restic-backups-onehost-${name}.service" ];
             unitConfig = {
               RequiresMountsFor = [ storage.state ];
               ConditionPathIsMountPoint = storage.state;
             };
           }
         ) onehostInstances
+        ++ lib.imap0 (
+          idx: name:
+          let
+            prevRestic =
+              lib.optional (idx > 0)
+                "restic-backups-onehost-${builtins.elemAt onehostInstances (idx - 1)}.service";
+          in
+          lib.nameValuePair "restic-backups-onehost-${name}" (mkSnapshotResticUnit prevRestic)
+        ) onehostInstances
+        ++ lib.imap0 (
+          idx: name:
+          let
+            prevRestic =
+              lib.optional (idx > 0)
+                "restic-backups-gameservers-${builtins.elemAt gameserverInstances (idx - 1)}.service";
+          in
+          lib.nameValuePair "restic-backups-gameservers-${name}" (mkSnapshotResticUnit prevRestic)
+        ) gameserverInstances
       )
       // {
-        restic-backups-onehost = mkSnapshotResticUnit onehostBackupUnits;
-        restic-backups-gameservers = mkSnapshotResticUnit [ ];
+        restic-backups-onehost-store = mkSnapshotResticUnit onehostResticUnits;
         restic-backups-samba = mkSnapshotResticUnit [ ];
         restic-backups-tofu = mkSnapshotResticUnit [ ];
 

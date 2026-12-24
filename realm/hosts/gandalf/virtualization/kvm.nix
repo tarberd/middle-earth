@@ -199,10 +199,13 @@ mkFlakeModule.withNixosModule { } (
     ];
 
     middle-earth.storage.stateTmpfiles = [
-      "v ${onehostState} 0755 tarberd users -"
+      "d ${onehostState} 0755 tarberd users -"
+      "v ${onehostState}/store 0755 tarberd users -"
       "d ${onehostState}/backup 0755 tarberd users -"
-      "d ${onehostState}/store 0755 tarberd users -"
-    ];
+    ]
+    ++ map (name: "v ${onehostState}/backup/${name} 0755 tarberd users -") (
+      builtins.sort builtins.lessThan (builtins.attrNames instances)
+    );
 
     middle-earth.storage.archiveTmpfiles = [
       "d ${onehostArchive} 0755 tarberd users -"

@@ -48,6 +48,7 @@ mkFlakeModule
   (
     {
       inherit terraformConfiguration tofuWithPlugins;
+      instanceNames = builtins.attrNames self.instances;
       buildPalworldImage = self.palworld.buildApp;
     }
     // apps
