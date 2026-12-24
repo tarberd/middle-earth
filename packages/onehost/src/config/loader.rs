@@ -4,7 +4,6 @@ use thiserror::Error;
 
 use crate::config::model::OnehostManifest;
 use crate::config::validation::{ManifestValidationError, validate_manifest};
-use crate::xdg::{XdgBaseDirectories, XdgDirectoryResolutionError};
 
 /// Enumerates errors that can occur when loading and validating a manifest file.
 #[derive(Debug, Error)]
@@ -25,12 +24,6 @@ pub enum ManifestLoadError {
     ValidationError {
         #[from]
         source: ManifestValidationError,
-    },
-
-    #[error("Failed to resolve XDG configuration path: {source}")]
-    XdgResolutionError {
-        #[from]
-        source: XdgDirectoryResolutionError,
     },
 }
 
@@ -63,19 +56,5 @@ impl ManifestLoader {
         validate_manifest(&manifest)?;
 
         Ok(manifest)
-    }
-
-    /// Resolves the effective manifest path, preferring an explicit CLI argument if provided,
-    /// or falling back to `$XDG_CONFIG_HOME/onehost/onehost.json`.
-    pub fn resolve_manifest_path(
-        xdg_directories: &XdgBaseDirectories,
-        explicit_cli_path: Option<&Path>,
-    ) -> Result<PathBuf, ManifestLoadError> {
-        explicit_cli_path
-            .map(|path| Ok(path.to_path_buf()))
-            .unwrap_or_else(|| {
-                let configuration_directory = xdg_directories.onehost_configuration_directory()?;
-                Ok(configuration_directory.join("onehost.json"))
-            })
     }
 }

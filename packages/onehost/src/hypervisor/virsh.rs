@@ -72,6 +72,7 @@ impl VirshHypervisor {
             {
                 let domain_name = arguments
                     .iter()
+                    .skip(1)
                     .copied()
                     .find(|argument| !argument.starts_with('-'))
                     .unwrap_or("unknown");
@@ -83,6 +84,7 @@ impl VirshHypervisor {
             {
                 let pool_name = arguments
                     .iter()
+                    .skip(1)
                     .copied()
                     .find(|argument| !argument.starts_with('-'))
                     .unwrap_or("unknown");

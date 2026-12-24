@@ -237,6 +237,15 @@ impl<'a> UupPackageFetcher<'a> {
         }
     }
 
+    /// Functional builder: resolves the UUP blob cache root from an injected `XdgBaseDirectories`.
+    pub fn with_xdg_directories(
+        self,
+        xdg_directories: &XdgBaseDirectories,
+    ) -> Result<Self, XdgDirectoryResolutionError> {
+        let uup_cache_dir = xdg_directories.onehost_cache_directory()?.join("uup");
+        Ok(self.with_cache_dir(uup_cache_dir))
+    }
+
     /// Functional builder: overrides the parent directory for ephemeral `aria2c` staging workspaces.
     pub fn with_staging_parent_dir(self, directory: impl Into<PathBuf>) -> Self {
         Self {

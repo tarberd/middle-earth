@@ -50,7 +50,6 @@ pub struct DomainTemplateInjectionParameters<'a> {
     pub overlay_disk_path: &'a Path,
     pub instance_nvram_path: &'a Path,
     pub nvram_template_path: Option<&'a Path>,
-    pub ovmf_code_path: Option<&'a Path>,
 }
 
 /// Transforms declarative Libvirt Domain Template XML into concrete, instance-specific Domain XML.

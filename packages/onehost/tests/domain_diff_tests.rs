@@ -351,3 +351,88 @@ fn test_malformed_xml_returns_error() {
         Err(DomainXmlDiffError::SynthesizedXmlParseError(_))
     ));
 }
+
+#[test]
+fn test_hostdev_devices_on_same_bus_with_different_functions_diff_independently() {
+    let gpu_and_audio = r#"    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x0'/>
+      </source>
+    </hostdev>
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x1'/>
+      </source>
+    </hostdev>
+  </devices>"#;
+
+    let audio_and_gpu_reordered = r#"    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x1'/>
+      </source>
+    </hostdev>
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x0'/>
+      </source>
+    </hostdev>
+  </devices>"#;
+
+    let audio_changed_function = r#"    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x0'/>
+      </source>
+    </hostdev>
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x0a' slot='0x00' function='0x2'/>
+      </source>
+    </hostdev>
+  </devices>"#;
+
+    let expected_xml = BASE_SYNTHESIZED_XML.replace("</devices>", gpu_and_audio);
+    let reordered_xml = BASE_SYNTHESIZED_XML.replace("</devices>", audio_and_gpu_reordered);
+    let drifted_xml = BASE_SYNTHESIZED_XML.replace("</devices>", audio_changed_function);
+
+    let reordered_diff = DomainXmlDiffer::compare_domain_xmls(&expected_xml, &reordered_xml)
+        .expect("reordered hostdev comparison succeeds");
+    assert!(
+        !reordered_diff.has_drift,
+        "reordered hostdevs sharing a bus must match by full PCI address"
+    );
+
+    let drifted_diff = DomainXmlDiffer::compare_domain_xmls(&expected_xml, &drifted_xml)
+        .expect("drifted hostdev comparison succeeds");
+    assert!(
+        drifted_diff.has_drift,
+        "changing a hostdev function on the same bus must be reported as drift"
+    );
+}
+
+#[test]
+fn test_repeated_identical_sibling_elements_produce_zero_false_drift() {
+    let repeated_args_xml = BASE_SYNTHESIZED_XML.replace(
+        "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>",
+        "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>\n    <qemu:arg value='-device'/>\n    <qemu:arg value='virtio-rng-pci'/>",
+    );
+
+    let diff_same = DomainXmlDiffer::compare_domain_xmls(&repeated_args_xml, &repeated_args_xml)
+        .expect("identical repeated siblings comparison succeeds");
+    assert!(
+        !diff_same.has_drift,
+        "repeated identical sibling elements must not collide when tracked by index"
+    );
+
+    let missing_second_device_flag = repeated_args_xml.replacen(
+        "    <qemu:arg value='-device'/>\n    <qemu:arg value='virtio-rng-pci'/>",
+        "    <qemu:arg value='virtio-rng-pci'/>",
+        1,
+    );
+    let diff_missing =
+        DomainXmlDiffer::compare_domain_xmls(&repeated_args_xml, &missing_second_device_flag)
+            .expect("missing duplicate sibling comparison succeeds");
+    assert!(
+        diff_missing.has_drift,
+        "dropping one of two identical sibling elements must be detected as drift"
+    );
+}

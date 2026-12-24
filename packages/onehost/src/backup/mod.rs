@@ -87,6 +87,14 @@ pub enum RestoreError {
     #[error("Domain '{instance_name}' already exists in hypervisor")]
     DomainAlreadyExists { instance_name: String },
 
+    #[error(
+        "Cannot overwrite active domain '{instance_name}' in state '{state:?}': shut it down before restoring"
+    )]
+    DomainNotShutoff {
+        instance_name: String,
+        state: DomainState,
+    },
+
     #[error("Storage pool could not be resolved for restore: no target pool specified")]
     UnresolvedStoragePool,
 

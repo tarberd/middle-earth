@@ -53,9 +53,6 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: Some(Path::new("/run/libvirt/nix-ovmf/edk2-i386-vars.fd")),
-        ovmf_code_path: Some(Path::new(
-            "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd",
-        )),
     };
 
     let synthesized_xml =
@@ -123,7 +120,6 @@ fn test_fails_when_onehost_metadata_is_missing() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result =
@@ -143,7 +139,6 @@ fn test_fails_when_no_disk_matches_os_disk_metadata() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result =
@@ -166,7 +161,6 @@ fn test_fails_when_multiple_disks_match_os_disk_metadata() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result = DomainTemplateEngine::synthesize_concrete_domain_xml(
@@ -193,7 +187,6 @@ fn test_fails_on_malformed_xml() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result = DomainTemplateEngine::synthesize_concrete_domain_xml(malformed_xml, &parameters);
@@ -212,7 +205,6 @@ fn test_fails_if_root_is_not_domain() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result = DomainTemplateEngine::synthesize_concrete_domain_xml(non_domain_xml, &parameters);
@@ -231,7 +223,6 @@ fn test_fails_when_name_element_missing() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result =
@@ -252,7 +243,6 @@ fn test_fails_when_uuid_element_missing() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: None,
-        ovmf_code_path: None,
     };
 
     let result =
@@ -294,9 +284,6 @@ fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_valid
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: Some(Path::new("/run/libvirt/nix-ovmf/edk2-i386-vars.fd")),
-        ovmf_code_path: Some(Path::new(
-            "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd",
-        )),
     };
 
     let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
@@ -366,9 +353,6 @@ fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
         overlay_disk_path: Path::new("/var/lib/libvirt/images/win11-gollum.qcow2"),
         instance_nvram_path: Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd"),
         nvram_template_path: Some(Path::new("/run/libvirt/nix-ovmf/edk2-i386-vars.fd")),
-        ovmf_code_path: Some(Path::new(
-            "/run/libvirt/nix-ovmf/edk2-x86_64-secure-code.fd",
-        )),
     };
 
     let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(

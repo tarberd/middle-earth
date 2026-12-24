@@ -1,3 +1,4 @@
+use std::time::Duration;
 use tempfile::tempdir;
 
 use onehost::config::loader::ManifestLoader;
@@ -638,4 +639,155 @@ fn test_destroyer_idempotent_undefine_ignores_domain_not_found_but_propagates_hy
         error_result.expect_err("hypervisor error expected"),
         LifecycleError::HypervisorError { .. }
     ));
+}
+
+#[test]
+fn test_destroyer_rejects_paused_domain_without_force_and_destroys_with_force() {
+    let manifest =
+        ManifestLoader::load_from_json_string(SAMPLE_MANIFEST_JSON).expect("load sample manifest");
+    let pool_directory = tempdir().expect("create tempdir");
+    let overlay_path = pool_directory.path().join("win11-gollum.qcow2");
+    let pool_xml = format!(
+        "<pool type='dir'><name>default</name><target><path>{}</path></target></pool>",
+        pool_directory.path().display()
+    );
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&overlay_path, 20 * 1024 * 1024)
+        .expect("create overlay");
+
+    let domain_xml = format!(
+        "<domain type='kvm'>\
+           <name>win11-gollum</name>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/></metadata>\
+           <devices><disk type='file' device='disk'><source file='{}'/><target dev='sda' bus='sata'/></disk></devices>\
+         </domain>",
+        overlay_path.display()
+    );
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", pool_xml)
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Paused,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &domain_xml,
+        );
+
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
+    let paused_error = destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force: false })
+        .expect_err("paused domain must fail graceful destroy without --force");
+    assert!(matches!(
+        paused_error,
+        LifecycleError::DomainShutdownFailed { ref instance_name, .. }
+            if instance_name == "win11-gollum"
+    ));
+    assert!(overlay_path.exists());
+    assert!(hypervisor.snapshot().domains.contains_key("win11-gollum"));
+
+    destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force: true })
+        .expect("paused domain must be destroyed when --force is set");
+    assert!(!overlay_path.exists());
+    assert!(!hypervisor.snapshot().domains.contains_key("win11-gollum"));
+}
+
+#[test]
+fn test_destroyer_times_out_when_guest_ignores_graceful_shutdown() {
+    let manifest =
+        ManifestLoader::load_from_json_string(SAMPLE_MANIFEST_JSON).expect("load sample manifest");
+    let pool_directory = tempdir().expect("create tempdir");
+    let overlay_path = pool_directory.path().join("win11-gollum.qcow2");
+    let pool_xml = format!(
+        "<pool type='dir'><name>default</name><target><path>{}</path></target></pool>",
+        pool_directory.path().display()
+    );
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&overlay_path, 20 * 1024 * 1024)
+        .expect("create overlay");
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", pool_xml)
+        .with_unresponsive_guest_shutdown(true)
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Running,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            CONCRETE_XML,
+        );
+
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage)
+        .with_shutdown_polling(2, Duration::ZERO);
+    let timeout_error = destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force: false })
+        .expect_err("unresponsive guest must fail graceful destroy with timeout");
+    assert!(matches!(
+        timeout_error,
+        LifecycleError::DomainShutdownFailed { ref instance_name, .. }
+            if instance_name == "win11-gollum"
+    ));
+    assert!(overlay_path.exists());
+    assert!(hypervisor.snapshot().domains.contains_key("win11-gollum"));
+}
+
+#[test]
+fn test_destroyer_unlinks_relocated_live_attached_overlay() {
+    let manifest =
+        ManifestLoader::load_from_json_string(SAMPLE_MANIFEST_JSON).expect("load sample manifest");
+    let temp_root = tempdir().expect("create tempdir");
+    let declared_pool_dir = temp_root.path().join("declared-pool");
+    let relocated_pool_dir = temp_root.path().join("relocated-pool");
+    std::fs::create_dir_all(&declared_pool_dir).expect("create declared pool");
+    std::fs::create_dir_all(&relocated_pool_dir).expect("create relocated pool");
+
+    let relocated_overlay = relocated_pool_dir.join("win11-gollum.qcow2");
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&relocated_overlay, 20 * 1024 * 1024)
+        .expect("create relocated overlay");
+
+    let pool_xml = format!(
+        "<pool type='dir'><name>default</name><target><path>{}</path></target></pool>",
+        declared_pool_dir.display()
+    );
+    let domain_xml = format!(
+        "<domain type='kvm'>\
+           <name>win11-gollum</name>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <devices><disk type='file' device='disk'><source file='{}'/><target dev='vda' bus='virtio'/></disk></devices>\
+         </domain>",
+        relocated_overlay.display()
+    );
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", pool_xml)
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &domain_xml,
+        );
+
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
+    destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions { force: false })
+        .expect("destroy succeeds");
+
+    assert!(
+        !relocated_overlay.exists(),
+        "destroyer must unlink the live attached OS disk even if relocated out of manifest pool"
+    );
+    assert!(!hypervisor.snapshot().domains.contains_key("win11-gollum"));
 }

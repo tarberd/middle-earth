@@ -816,3 +816,79 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
         [InstancePlanAction::Recreate { .. }]
     ));
 }
+
+#[test]
+fn test_plan_missing_primary_overlay_schedules_recreate_not_noop() {
+    let fixture = PlannerTestFixture::new();
+    let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+
+    let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
+    let expected_concrete_xml = match &initial_plan.actions[0] {
+        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        other => unreachable!("expected Create, got {other:?}"),
+    };
+
+    let missing_overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
+    assert!(!missing_overlay_path.exists());
+
+    let live_hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(16),
+                memory_kib: Some(16777216),
+                autostart: false,
+            },
+            expected_concrete_xml,
+        )
+        .with_block_devices(
+            "win11-gollum",
+            vec![BlockDeviceInfo {
+                target_device: "sda".to_string(),
+                source_file: Some(missing_overlay_path),
+                device_type: "disk".to_string(),
+            }],
+        );
+
+    let live_planner = DomainLifecyclePlanner::new(&live_hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+    let plan = live_planner
+        .plan(&fixture.manifest)
+        .expect("planning with missing overlay succeeds");
+
+    assert!(
+        matches!(
+            plan.actions.as_slice(),
+            [InstancePlanAction::Recreate { instance_name, .. }] if instance_name == "win11-gollum"
+        ),
+        "missing primary overlay file must schedule Recreate, not NoOp"
+    );
+}
+
+#[test]
+fn test_plan_filter_for_instance_filters_dangling_snapshots() {
+    let plan = onehost::lifecycle::planner::OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
+        actions: Vec::new(),
+        dangling_snapshots: vec![
+            DanglingSnapshotAlert {
+                instance_name: "win11-gollum".to_string(),
+                target_device: "vda".to_string(),
+                snapshot_path: PathBuf::from("/var/lib/onehost/images/win11-gollum.vda.snap"),
+            },
+            DanglingSnapshotAlert {
+                instance_name: "win11-beruthiel".to_string(),
+                target_device: "vda".to_string(),
+                snapshot_path: PathBuf::from("/var/lib/onehost/images/win11-beruthiel.vda.snap"),
+            },
+        ],
+    };
+
+    let filtered = plan.filter_for_instance("win11-gollum");
+    assert_eq!(filtered.dangling_snapshots.len(), 1);
+    assert_eq!(filtered.dangling_snapshots[0].instance_name, "win11-gollum");
+}

@@ -168,11 +168,11 @@ fn test_hypervisor_list_domains_enumerates_defined_domains() {
 }
 
 #[test]
-fn test_plan_halts_when_declared_instance_is_running_or_paused() {
+fn test_plan_allows_active_declared_instance_while_apply_halts() {
     let fixture = QuiescenceFixture::new();
 
     let active_states = [DomainState::Running, DomainState::Paused];
-    let results: Vec<LifecycleError> = active_states
+    let apply_errors: Vec<LifecycleError> = active_states
         .into_iter()
         .map(|state| {
             let hypervisor = FakeHypervisor::new()
@@ -189,13 +189,18 @@ fn test_plan_halts_when_declared_instance_is_running_or_paused() {
                 );
             let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
                 .with_template_resolver(|_| Ok(TEMPLATE_XML.to_string()));
-            planner
+            let plan = planner
                 .plan(&fixture.manifest)
-                .expect_err("plan must fail when declared instance is active")
+                .expect("read-only plan must succeed even when declared instance is active");
+
+            let applier = DomainLifecycleApplier::new(&hypervisor, &fixture.storage);
+            applier
+                .apply_with_manifest(&plan, &fixture.manifest)
+                .expect_err("apply must fail when declared instance is active")
         })
         .collect();
 
-    assert!(results.iter().all(|error| matches!(
+    assert!(apply_errors.iter().all(|error| matches!(
         error,
         LifecycleError::HypervisorNotQuiescent { active_domains }
             if active_domains == &vec!["win11-gollum".to_string()]
@@ -203,7 +208,7 @@ fn test_plan_halts_when_declared_instance_is_running_or_paused() {
 }
 
 #[test]
-fn test_plan_halts_when_unlisted_onehost_tagged_domain_is_active() {
+fn test_plan_allows_active_unlisted_managed_domain_while_apply_halts() {
     let fixture = QuiescenceFixture::new();
 
     let hypervisor = FakeHypervisor::new()
@@ -222,9 +227,14 @@ fn test_plan_halts_when_unlisted_onehost_tagged_domain_is_active() {
     let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
         .with_template_resolver(|_| Ok(TEMPLATE_XML.to_string()));
 
-    let error = planner
+    let plan = planner
         .plan(&fixture.manifest)
-        .expect_err("plan must halt when an unlisted onehost-tagged domain is active");
+        .expect("read-only plan must succeed even when an unlisted managed domain is active");
+
+    let applier = DomainLifecycleApplier::new(&hypervisor, &fixture.storage);
+    let error = applier
+        .apply_with_manifest(&plan, &fixture.manifest)
+        .expect_err("apply must halt when an unlisted onehost-tagged domain is active");
 
     assert!(matches!(
         error,

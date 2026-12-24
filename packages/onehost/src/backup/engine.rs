@@ -99,18 +99,19 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         let instance_declaration =
             manifest_config.and_then(|config| config.instances.get(instance_name));
 
-        let base_image_tag = instance_declaration.map(|declaration| declaration.image.to_string());
+        let golden_master_filename = disk_entries
+            .iter()
+            .find_map(|disk| disk.backing_file.as_ref())
+            .and_then(|backing_file| backing_file.file_name())
+            .and_then(|file_name| file_name.to_str())
+            .map(ToString::to_string);
 
-        let golden_master_filename = instance_declaration
-            .map(|declaration| ImagePathResolver::resolve_base_image_filename(&declaration.image))
-            .or_else(|| {
-                disk_entries
-                    .iter()
-                    .find_map(|disk| disk.backing_file.as_ref())
-                    .and_then(|backing_file| backing_file.file_name())
-                    .and_then(|file_name| file_name.to_str())
-                    .map(ToString::to_string)
-            });
+        let base_image_tag = instance_declaration.and_then(|declaration| {
+            let declared_filename =
+                ImagePathResolver::resolve_base_image_filename(&declaration.image);
+            (golden_master_filename.as_deref() == Some(declared_filename.as_str()))
+                .then(|| declaration.image.to_string())
+        });
 
         let golden_master_sha256 = disk_entries
             .iter()
@@ -118,12 +119,24 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             .map(|backing_path| self.storage.compute_file_sha256(backing_path))
             .transpose()?;
 
-        let storage_pool = instance_declaration.and_then(|declaration| {
-            declaration
-                .effective_pool(instance_name)
-                .ok()
-                .map(ToString::to_string)
-        });
+        let storage_pool = disk_devices
+            .iter()
+            .find_map(|device| device.source_file.as_deref())
+            .and_then(Path::parent)
+            .and_then(|directory| {
+                self.hypervisor
+                    .resolve_pool_name_by_path(directory)
+                    .ok()
+                    .flatten()
+            })
+            .or_else(|| {
+                instance_declaration.and_then(|declaration| {
+                    declaration
+                        .effective_pool(instance_name)
+                        .ok()
+                        .map(ToString::to_string)
+                })
+            });
 
         let timestamp = options
             .timestamp
@@ -317,7 +330,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             BackupConsistencyLevel::CrashConsistent
         };
 
-        let mut cleanup_guard = SnapshotCleanupGuard::new(
+        let cleanup_guard = SnapshotCleanupGuard::new(
             self.hypervisor,
             self.storage,
             instance_name,

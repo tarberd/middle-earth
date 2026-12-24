@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
@@ -7,7 +8,11 @@ use onehost::backup::model::{
 use onehost::backup::{
     BackupEngine, BackupError, RestoreEngine, RestoreError, format_epoch_seconds_to_backup_dir_name,
 };
-use onehost::config::model::InstanceUuid;
+use onehost::config::model::{
+    FlavorConfiguration, InstanceConfiguration, InstanceUuid, OnehostManifest,
+    StorageDirectoriesConfiguration,
+};
+use onehost::domain::element::DomainXmlElement;
 use onehost::hypervisor::traits::{DomainInfo, DomainState};
 use onehost::storage::qemu_img::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
@@ -771,7 +776,7 @@ fn test_restore_engine_rejects_already_existing_domain() {
     );
     let domain_info = DomainInfo {
         name: instance_name.to_string(),
-        state: DomainState::Running,
+        state: DomainState::Shutoff,
         vcpu_count: Some(4),
         memory_kib: Some(8_388_608),
         autostart: true,
@@ -1561,4 +1566,298 @@ fn test_online_backup_vss_fallback_cleans_leftover_unattached_snapshot_file() {
             .source_file,
         Some(overlay_path)
     );
+}
+
+#[test]
+fn test_restore_engine_rejects_running_domain_even_with_allow_overwrite() {
+    let instance_name = "win11-running-restore";
+    let instance_uuid_literal = "34567890-abcd-4ef0-1234-56789abcdef0";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let backup_directory = temporary_directory.path().join("backup");
+    let pool_directory = temporary_directory.path().join("pool");
+    let nvram_directory = temporary_directory.path().join("nvram");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let disk_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &disk_path,
+        &nvram_path,
+    );
+    let domain_info = DomainInfo {
+        name: instance_name.to_string(),
+        state: DomainState::Running,
+        vcpu_count: Some(4),
+        memory_kib: Some(8_388_608),
+        autostart: false,
+    };
+
+    let hypervisor = FakeHypervisor::new().with_domain(domain_info, &domain_xml);
+
+    let manifest = BackupManifest {
+        instance_name: instance_name.to_string(),
+        instance_uuid: InstanceUuid::parse(instance_uuid_literal).expect("Valid UUID"),
+        timestamp: "2026-09-26T20:00:00Z".to_string(),
+        consistency_level: BackupConsistencyLevel::Offline,
+        storage_pool: Some("default".to_string()),
+        base_image_tag: None,
+        golden_master_filename: None,
+        golden_master_sha256: None,
+        disks: vec![DiskBackupEntry {
+            target_device: "sda".to_string(),
+            archive_filename: "sda.qcow2".to_string(),
+            virtual_size_bytes: 20 * 1024 * 1024,
+            archive_size_bytes: 1_000_000,
+            backing_file: None,
+        }],
+        domain_xml_filename: "domain.xml".to_string(),
+        nvram_filename: "nvram.fd".to_string(),
+    };
+    let manifest_json = serde_json::to_string_pretty(&manifest).expect("Valid JSON");
+    std::fs::write(backup_directory.join("manifest.json"), manifest_json).expect("write manifest");
+
+    let storage = QemuImgStorage::new();
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+    let options = RestoreOptions {
+        allow_overwrite: true,
+        ..Default::default()
+    };
+
+    let result = restore_engine.restore_instance(&backup_directory, &options, None);
+    assert!(matches!(
+        result,
+        Err(RestoreError::DomainNotShutoff {
+            ref instance_name,
+            state: DomainState::Running,
+        }) if instance_name == "win11-running-restore"
+    ));
+}
+
+#[test]
+fn test_backup_manifest_derives_base_image_from_live_backing_file_not_declared_manifest() {
+    let instance_name = "win11-pre-upgrade";
+    let instance_uuid_literal = "45678901-abcd-4ef0-1234-56789abcdef0";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let depot_store_dir = temporary_directory.path().join("depot-store");
+    let depot_iso_dir = temporary_directory.path().join("depot-iso");
+    let backup_directory = temporary_directory.path().join("backup");
+    let pool_directory = temporary_directory.path().join("pool-live");
+    let nvram_directory = temporary_directory.path().join("nvram");
+    std::fs::create_dir_all(&depot_store_dir).expect("create depot store");
+    std::fs::create_dir_all(&depot_iso_dir).expect("create depot iso");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let storage = QemuImgStorage::new();
+    let r1_filename = "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2";
+    let r1_base_path = pool_directory.join(r1_filename);
+    storage
+        .create_empty_disk(&r1_base_path, 20 * 1024 * 1024)
+        .expect("create r1 base");
+    let expected_r1_sha = storage
+        .compute_file_sha256(&r1_base_path)
+        .expect("hash r1 base");
+
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_cow_overlay(&r1_base_path, &overlay_path)
+        .expect("create r1-backed overlay");
+
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_DATA").expect("write nvram");
+    let oemdrv_path = temporary_directory.path().join("oemdrv.iso");
+    std::fs::write(&oemdrv_path, b"oemdrv").expect("write oemdrv");
+
+    let storage_config = StorageDirectoriesConfiguration::new(
+        depot_store_dir,
+        depot_iso_dir,
+        backup_directory.clone(),
+        nvram_directory,
+        temporary_directory.path().join("OVMF_VARS.fd"),
+        temporary_directory.path().join("OVMF_CODE.fd"),
+    );
+    // Manifest already declares r2 (pre-upgrade) while live VM is still on r1
+    let declared_manifest = OnehostManifest::new(
+        "1.0",
+        storage_config,
+        vec![
+            "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r2"
+                .parse()
+                .expect("valid iso tag"),
+        ],
+        HashMap::from([(
+            "looking-glass".to_string(),
+            FlavorConfiguration::new_simple(oemdrv_path),
+        )]),
+        HashMap::from([(
+            instance_name.to_string(),
+            InstanceConfiguration::new(
+                InstanceUuid::parse(instance_uuid_literal).expect("valid uuid"),
+                PathBuf::from("/nix/store/template.xml"),
+                "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
+                    .parse()
+                    .expect("valid image tag"),
+                "other-pool",
+            ),
+        )]),
+    )
+    .expect("valid manifest");
+
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &overlay_path,
+        &nvram_path,
+    );
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml(
+            "live-pool",
+            create_sample_pool_xml("live-pool", &pool_directory),
+        )
+        .with_domain(
+            DomainInfo {
+                name: instance_name.to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(4),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &domain_xml,
+        );
+
+    let engine = BackupEngine::new(&hypervisor, &storage);
+    let backup_manifest = engine
+        .backup_instance(
+            instance_name,
+            &backup_directory,
+            &BackupOptions::default(),
+            Some(&declared_manifest),
+        )
+        .expect("backup succeeds");
+
+    assert_eq!(
+        backup_manifest.golden_master_filename.as_deref(),
+        Some(r1_filename),
+        "backup manifest must record the live backing filename, not the manifest's r2 target"
+    );
+    assert_eq!(
+        backup_manifest.base_image_tag, None,
+        "base_image_tag must be omitted when live backing filename differs from manifest declaration"
+    );
+    assert_eq!(
+        backup_manifest.golden_master_sha256.as_deref(),
+        Some(expected_r1_sha.as_str())
+    );
+    assert_eq!(
+        backup_manifest.storage_pool.as_deref(),
+        Some("live-pool"),
+        "storage_pool must reflect the live disk's actual pool"
+    );
+}
+
+#[test]
+fn test_restore_engine_rewrites_domain_xml_disk_and_nvram_paths_on_relocation() {
+    let instance_name = "win11-relocate";
+    let instance_uuid_literal = "56789012-abcd-4ef0-1234-56789abcdef0";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let backup_directory = temporary_directory.path().join("backup");
+    let new_pool_directory = temporary_directory.path().join("new-pool");
+    let new_nvram_directory = temporary_directory.path().join("new-nvram");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&new_pool_directory).expect("create new pool dir");
+    std::fs::create_dir_all(&new_nvram_directory).expect("create new nvram dir");
+
+    let old_disk_path = PathBuf::from("/old-pool/win11-relocate.qcow2");
+    let old_nvram_path = PathBuf::from("/old-nvram/win11-relocate_VARS.fd");
+    let backup_domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &old_disk_path,
+        &old_nvram_path,
+    );
+
+    let storage = QemuImgStorage::new();
+    let backup_sda_path = backup_directory.join("sda.qcow2");
+    storage
+        .create_empty_disk(&backup_sda_path, 20 * 1024 * 1024)
+        .expect("create backup disk");
+
+    let manifest = BackupManifest {
+        instance_name: instance_name.to_string(),
+        instance_uuid: InstanceUuid::parse(instance_uuid_literal).expect("valid uuid"),
+        timestamp: "2026-09-26T20:00:00Z".to_string(),
+        consistency_level: BackupConsistencyLevel::Offline,
+        storage_pool: Some("old-pool".to_string()),
+        base_image_tag: None,
+        golden_master_filename: None,
+        golden_master_sha256: None,
+        disks: vec![DiskBackupEntry {
+            target_device: "sda".to_string(),
+            archive_filename: "sda.qcow2".to_string(),
+            virtual_size_bytes: 20 * 1024 * 1024,
+            archive_size_bytes: 1_000_000,
+            backing_file: None,
+        }],
+        domain_xml_filename: "domain.xml".to_string(),
+        nvram_filename: "nvram.fd".to_string(),
+    };
+    std::fs::write(
+        backup_directory.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).expect("serialize manifest"),
+    )
+    .expect("write manifest");
+    std::fs::write(backup_directory.join("domain.xml"), &backup_domain_xml)
+        .expect("write domain xml");
+    std::fs::write(backup_directory.join("nvram.fd"), b"RELOCATED_NVRAM").expect("write nvram");
+
+    let hypervisor = FakeHypervisor::new().with_pool_xml(
+        "new-pool",
+        create_sample_pool_xml("new-pool", &new_pool_directory),
+    );
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+    let options = RestoreOptions {
+        target_pool: Some("new-pool".to_string()),
+        depot_store_dir: None,
+        nvram_dir: Some(new_nvram_directory.clone()),
+        allow_overwrite: false,
+    };
+
+    restore_engine
+        .restore_instance(&backup_directory, &options, None)
+        .expect("relocated restore succeeds");
+
+    let expected_new_disk = new_pool_directory.join("win11-relocate.qcow2");
+    let expected_new_nvram = new_nvram_directory.join("win11-relocate_VARS.fd");
+    assert!(expected_new_disk.exists());
+    assert!(expected_new_nvram.exists());
+
+    let snapshot = hypervisor.snapshot();
+    let defined_xml = &snapshot
+        .domains
+        .get(instance_name)
+        .expect("domain must be defined")
+        .xml;
+    let parsed_defined = DomainXmlElement::parse(defined_xml).expect("parse defined xml");
+
+    assert_eq!(
+        parsed_defined.path_text(&["os", "nvram"]),
+        Some(expected_new_nvram.to_string_lossy().as_ref()),
+        "defined domain XML must rewrite <os><nvram> to restored path"
+    );
+    let defined_disk_source = parsed_defined
+        .find_child_by_tag("devices")
+        .and_then(|devices| devices.find_children("disk").next())
+        .and_then(|disk| disk.child_attribute("source", "file"));
+    assert_eq!(
+        defined_disk_source,
+        Some(expected_new_disk.to_string_lossy().as_ref()),
+        "defined domain XML must rewrite disk <source file> to restored pool path"
+    );
+    assert!(!defined_xml.contains("/old-pool"));
+    assert!(!defined_xml.contains("/old-nvram"));
 }

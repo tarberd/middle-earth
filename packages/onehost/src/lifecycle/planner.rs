@@ -135,10 +135,16 @@ impl OnehostPlan {
             .filter(|prereq| required_masters.contains(&prereq.golden_master_path))
             .collect();
 
+        let filtered_dangling_snapshots: Vec<DanglingSnapshotAlert> = self
+            .dangling_snapshots
+            .into_iter()
+            .filter(|alert| alert.instance_name == target_instance)
+            .collect();
+
         Self {
             prerequisite_image_builds: filtered_prerequisites,
             actions: filtered_actions,
-            dangling_snapshots: self.dangling_snapshots,
+            dangling_snapshots: filtered_dangling_snapshots,
         }
     }
 }
@@ -174,13 +180,8 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
         }
     }
 
-    /// Evaluates the declared manifest against live hypervisor and storage state.
+    /// Evaluates the declared manifest against live hypervisor and storage state (read-only).
     pub fn plan(&self, manifest: &OnehostManifest) -> Result<OnehostPlan, LifecycleError> {
-        crate::lifecycle::ensure_hypervisor_quiescent(
-            self.hypervisor,
-            manifest.instances.keys().cloned(),
-        )?;
-
         let planned_instances = manifest
             .instances
             .iter()
@@ -321,7 +322,6 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             overlay_disk_path: &overlay_path,
             instance_nvram_path: &nvram_path,
             nvram_template_path: Some(&manifest.storage.nvram_template),
-            ovmf_code_path: Some(&manifest.storage.ovmf_code),
         };
 
         let concrete_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
@@ -440,7 +440,22 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                 };
                                 Ok(planned_action)
                             }
-                            Err(StorageError::SourceFileNotFound { .. }) => Ok(None),
+                            Err(StorageError::SourceFileNotFound { .. }) => {
+                                Ok(Some(InstancePlanAction::Recreate {
+                                    instance_name: instance_name.to_string(),
+                                    reason: format!(
+                                        "Primary overlay disk '{}' is missing on disk (forces replacement)",
+                                        active_disk_path.display()
+                                    ),
+                                    concrete_xml: concrete_xml.clone(),
+                                    target_pool: effective_pool.to_string(),
+                                    overlay_path: overlay_path.clone(),
+                                    base_cache_path: base_cache_path.clone(),
+                                    golden_master_path: golden_master_path.clone(),
+                                    nvram_path: nvram_path.clone(),
+                                    nvram_template_path: manifest.storage.nvram_template.clone(),
+                                }))
+                            }
                             Err(storage_error) => Err(LifecycleError::from(storage_error)),
                         }
                     })

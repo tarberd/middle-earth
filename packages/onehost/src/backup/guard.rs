@@ -38,14 +38,9 @@ impl<'a, H: Hypervisor> SnapshotCleanupGuard<'a, H> {
         }
     }
 
-    /// Disarms the guard when snapshots have been cleanly committed and unlinked.
-    pub fn disarm(&mut self) {
+    /// Consumes and disarms the guard when snapshots have been cleanly committed and unlinked.
+    pub fn disarm(mut self) {
         self.armed = false;
-    }
-
-    /// Returns whether the guard is currently armed.
-    pub fn is_armed(&self) -> bool {
-        self.armed
     }
 
     /// Returns the active snapshots protected by this guard.

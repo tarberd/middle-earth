@@ -562,7 +562,7 @@ impl<'a> BaseIsoBuilder<'a> {
             overlay_directory_tree(&setup_du_dir, &isodir_sources)?;
 
             let seed_boot_wim = isodir_sources.join("boot.wim");
-            let boot_wim_du_cmd = format!("add {} /sources", setup_du_dir.display());
+            let boot_wim_du_cmd = format!("add \"{}\" /sources", setup_du_dir.display());
             self.run_wimlib(
                 "apply Setup Dynamic Update to boot.wim Index 2",
                 &[
@@ -751,15 +751,15 @@ impl<'a> BaseIsoBuilder<'a> {
 
         // Inject winpeshl.ini, slipstream.cmd, and diskpart.txt into WinPE Index 1
         let update_cmd_1 = format!(
-            "add {} /Windows/System32/winpeshl.ini",
+            "add \"{}\" /Windows/System32/winpeshl.ini",
             winpeshl_ini_path.display()
         );
         let update_cmd_2 = format!(
-            "add {} /Windows/System32/slipstream.cmd",
+            "add \"{}\" /Windows/System32/slipstream.cmd",
             slipstream_cmd_path.display()
         );
         let update_cmd_3 = format!(
-            "add {} /Windows/System32/diskpart.txt",
+            "add \"{}\" /Windows/System32/diskpart.txt",
             diskpart_txt_path.display()
         );
         self.run_wimlib(

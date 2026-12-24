@@ -21,10 +21,11 @@ use crate::image::builder::{
 };
 use crate::image::iso_builder::BaseIsoBuilder;
 use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
+use crate::image::uup::UupPackageFetcher;
 use crate::lifecycle::{
     DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
-    InstancePlanAction, LifecycleError, OnehostPlan, find_primary_disk_path,
-    is_hypervisor_domain_managed,
+    InstancePlanAction, LifecycleError, OnehostPlan, ensure_hypervisor_quiescent,
+    find_primary_disk_path, is_hypervisor_domain_managed,
 };
 use crate::lock::{ProcessLockError, ProcessLockGuard};
 use crate::storage::{QemuImgStorage, StorageError};
@@ -360,6 +361,16 @@ fn resolve_manifest_path_with_xdg(
     }
 }
 
+fn resolve_optional_manifest_path_with_xdg(
+    explicit_path: Option<&Path>,
+    xdg_directories: &XdgBaseDirectories,
+) -> Result<Option<PathBuf>, CliError> {
+    match explicit_path {
+        Some(path) => resolve_manifest_path_with_xdg(Some(path), xdg_directories).map(Some),
+        None => Ok(resolve_manifest_path_with_xdg(None, xdg_directories).ok()),
+    }
+}
+
 /// Formats a human-readable OpenTofu-style execution plan diff.
 pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
     let prerequisite_lines = plan.prerequisite_image_builds.iter().map(|prereq| {
@@ -418,8 +429,18 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
         }
     });
 
+    let dangling_snapshot_lines = plan.dangling_snapshots.iter().map(|alert| {
+        format!(
+            "  ! warning: dangling backup snapshot on '{}' ({}): {}",
+            alert.instance_name,
+            alert.target_device,
+            alert.snapshot_path.display()
+        )
+    });
+
     let actions_output = prerequisite_lines
         .chain(action_lines)
+        .chain(dangling_snapshot_lines)
         .collect::<Vec<_>>()
         .join("\n");
 
@@ -709,7 +730,6 @@ fn validate_manifest_artifacts(manifest: &OnehostManifest) -> Result<ValidationR
                 overlay_disk_path: &synthetic_overlay_path,
                 instance_nvram_path: &synthetic_nvram_path,
                 nvram_template_path: Some(&manifest.storage.nvram_template),
-                ovmf_code_path: Some(&manifest.storage.ovmf_code),
             };
             let synthesized_xml = DomainTemplateEngine::synthesize_concrete_domain_xml(
                 &template_xml_content,
@@ -852,6 +872,8 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                 resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = ManifestLoader::load_from_path(&manifest_path)?;
 
+            ensure_hypervisor_quiescent(hypervisor, manifest.instances.keys().cloned())?;
+
             let planner = DomainLifecyclePlanner::new(hypervisor, storage);
             let raw_plan = planner.plan(&manifest)?;
             let plan = match args.instance {
@@ -871,7 +893,8 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                 confirm_operator_approval("Do you want to perform these actions?", input, output)?;
             }
 
-            let applier = DomainLifecycleApplier::new(hypervisor, storage);
+            let applier = DomainLifecycleApplier::new(hypervisor, storage)
+                .with_image_builder(build_image_builder_with_xdg(storage, xdg_directories));
             applier.apply_with_manifest(&plan, &manifest)?;
 
             writeln!(
@@ -918,7 +941,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
         Commands::Backup(args) => {
             let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
-                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
+                resolve_optional_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = match manifest_path {
                 Some(ref path) => Some(ManifestLoader::load_from_path(path)?),
                 None => None,
@@ -973,7 +996,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
         Commands::Restore(args) => {
             let lock_guard = ProcessLockGuard::acquire_from_environment(xdg_directories)?;
             let manifest_path =
-                resolve_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories).ok();
+                resolve_optional_manifest_path_with_xdg(cli.manifest.as_deref(), xdg_directories)?;
             let manifest = match manifest_path {
                 Some(ref path) => Some(ManifestLoader::load_from_path(path)?),
                 None => None,
@@ -1022,8 +1045,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                     cpu_count: args.cpus,
                 };
 
-                let builder =
-                    ImageBuilder::new(storage).with_base_iso_builder(BaseIsoBuilder::new(storage));
+                let builder = build_image_builder_with_xdg(storage, xdg_directories);
                 let outcome = builder.build_image(&manifest, &image_tag, &build_options)?;
 
                 match outcome {
@@ -1093,4 +1115,17 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
             Ok(0)
         }
     }
+}
+
+fn build_image_builder_with_xdg<'a>(
+    storage: &'a QemuImgStorage,
+    xdg_directories: &XdgBaseDirectories,
+) -> ImageBuilder<'a> {
+    let package_fetcher =
+        match UupPackageFetcher::new(storage).with_xdg_directories(xdg_directories) {
+            Ok(configured) => configured,
+            Err(_) => UupPackageFetcher::new(storage),
+        };
+    let base_iso_builder = BaseIsoBuilder::new(storage).with_package_fetcher(package_fetcher);
+    ImageBuilder::new(storage).with_base_iso_builder(base_iso_builder)
 }

@@ -25,12 +25,6 @@ pub use planner::{
 /// Enumerates errors that can occur during domain lifecycle planning, application, or destruction.
 #[derive(Debug, Error)]
 pub enum LifecycleError {
-    #[error("Lifecycle policy violation for '{instance_name}': {details}")]
-    LifecyclePolicyViolation {
-        instance_name: String,
-        details: String,
-    },
-
     #[error("Hypervisor error: {source}")]
     HypervisorError {
         #[from]
@@ -76,11 +70,8 @@ pub enum LifecycleError {
         source: ManifestValidationError,
     },
 
-    #[error("Configuration error: {details}")]
-    ConfigurationError { details: String },
-
     #[error(
-        "Hypervisor is not quiescent: managed domain(s) {active_domains:?} must be shut off before planning or applying changes"
+        "Hypervisor is not quiescent: managed domain(s) {active_domains:?} must be shut off before applying changes"
     )]
     HypervisorNotQuiescent { active_domains: Vec<String> },
 
@@ -105,6 +96,12 @@ pub enum LifecycleError {
     IoError {
         #[from]
         source: std::io::Error,
+    },
+
+    #[error("Failed to shut down domain '{instance_name}': {reason}")]
+    DomainShutdownFailed {
+        instance_name: String,
+        reason: String,
     },
 }
 

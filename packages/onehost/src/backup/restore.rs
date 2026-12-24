@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::backup::RestoreError;
@@ -5,7 +6,7 @@ use crate::backup::model::{BackupManifest, RestoreOptions};
 use crate::config::model::OnehostManifest;
 use crate::domain::element::DomainXmlElement;
 use crate::domain::template::DomainTemplateEngine;
-use crate::hypervisor::traits::Hypervisor;
+use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::storage::QemuImgStorage;
 
 /// Engine orchestrating single-command disaster recovery and instance restoration from backups.
@@ -42,12 +43,17 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                 instance_name: manifest.instance_name.clone(),
             })?;
 
-        let domain_exists = self.hypervisor.domain_info(&manifest.instance_name).is_ok();
-        (options.allow_overwrite || !domain_exists)
-            .then_some(())
-            .ok_or_else(|| RestoreError::DomainAlreadyExists {
+        match self.hypervisor.domain_info(&manifest.instance_name) {
+            Ok(info) if info.state != DomainState::Shutoff => Err(RestoreError::DomainNotShutoff {
                 instance_name: manifest.instance_name.clone(),
-            })?;
+                state: info.state,
+            }),
+            Ok(_) if !options.allow_overwrite => Err(RestoreError::DomainAlreadyExists {
+                instance_name: manifest.instance_name.clone(),
+            }),
+            Ok(_) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
+            Err(error) => Err(RestoreError::from(error)),
+        }?;
 
         let target_pool = options
             .target_pool
@@ -128,25 +134,34 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                 instance_name: manifest.instance_name.clone(),
             })?;
 
-        manifest.disks.iter().try_fold((), |(), disk_entry| {
-            let archive_path = backup_directory.join(&disk_entry.archive_filename);
-            let destination_overlay_path = if disk_entry.target_device == os_disk_target {
-                pool_directory_path.join(format!("{}.qcow2", manifest.instance_name))
-            } else {
-                pool_directory_path.join(format!(
-                    "{}-{}.qcow2",
-                    manifest.instance_name, disk_entry.target_device
-                ))
-            };
+        let restored_disk_paths: HashMap<String, PathBuf> = manifest
+            .disks
+            .iter()
+            .map(|disk_entry| {
+                let archive_path = backup_directory.join(&disk_entry.archive_filename);
+                let destination_overlay_path = if disk_entry.target_device == os_disk_target {
+                    pool_directory_path.join(format!("{}.qcow2", manifest.instance_name))
+                } else {
+                    pool_directory_path.join(format!(
+                        "{}-{}.qcow2",
+                        manifest.instance_name, disk_entry.target_device
+                    ))
+                };
 
-            let backing_path = disk_entry
-                .backing_file
-                .as_ref()
-                .and(maybe_base_cache_path.as_deref());
+                let backing_path = disk_entry
+                    .backing_file
+                    .as_ref()
+                    .and(maybe_base_cache_path.as_deref());
 
-            self.storage
-                .restore_thin_backup(&archive_path, &destination_overlay_path, backing_path)
-        })?;
+                self.storage.restore_thin_backup(
+                    &archive_path,
+                    &destination_overlay_path,
+                    backing_path,
+                )?;
+
+                Ok((disk_entry.target_device.clone(), destination_overlay_path))
+            })
+            .collect::<Result<HashMap<String, PathBuf>, RestoreError>>()?;
 
         let target_nvram_path = if let Some(ref nvram_directory) = options.nvram_dir {
             nvram_directory.join(format!("{}_VARS.fd", manifest.instance_name))
@@ -162,10 +177,53 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
             &target_nvram_path,
         )?;
 
-        self.hypervisor.define_domain(&domain_xml)?;
+        let rewritten_domain =
+            rewrite_domain_xml_for_restore(parsed_domain, &restored_disk_paths, &target_nvram_path);
+        self.hypervisor
+            .define_domain(&rewritten_domain.to_xml_string(0))?;
 
         self.hypervisor.pool_refresh(target_pool)?;
 
         Ok(())
     }
+}
+
+fn rewrite_domain_xml_for_restore(
+    parsed_domain: DomainXmlElement,
+    restored_disk_paths: &HashMap<String, PathBuf>,
+    target_nvram_path: &Path,
+) -> DomainXmlElement {
+    let rendered_nvram = target_nvram_path.to_string_lossy().into_owned();
+    parsed_domain.transform_children(|child| match child.tag_name.as_str() {
+        "os" => Some(child.transform_children(|os_child| {
+            if os_child.tag_name == "nvram" {
+                Some(os_child.with_replaced_text(&rendered_nvram))
+            } else {
+                Some(os_child)
+            }
+        })),
+        "devices" => Some(child.transform_children(|device_child| {
+            if device_child.tag_name == "disk" && device_child.has_attribute_value("device", "disk")
+            {
+                let target_override = device_child
+                    .child_attribute("target", "dev")
+                    .and_then(|target_dev| restored_disk_paths.get(target_dev))
+                    .map(|path| path.to_string_lossy().into_owned());
+
+                match target_override {
+                    Some(new_source_path) => Some(device_child.transform_children(|disk_child| {
+                        if disk_child.tag_name == "source" {
+                            Some(disk_child.with_attribute("file", &new_source_path))
+                        } else {
+                            Some(disk_child)
+                        }
+                    })),
+                    None => Some(device_child),
+                }
+            } else {
+                Some(device_child)
+            }
+        })),
+        _ => Some(child),
+    })
 }

@@ -12,6 +12,7 @@ use crate::image::qemu::{
 use crate::image::tag::{
     FlavorResolutionError, ImagePathResolver, ImageTagParseError, ImageTagSpecification,
 };
+use crate::image::uup::is_non_empty_file;
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Serial sentinel emitted by guest provisioning immediately before Sysprep shutdown.
@@ -287,7 +288,7 @@ impl<'a> ImageBuilder<'a> {
     ) -> Result<PathBuf, ImageBuilderError> {
         let release_tuple = image_tag.release_tuple();
         if let Some(ref explicit_iso_path) = options.iso_path {
-            let iso_exists = self.storage.inspect_image(explicit_iso_path).is_ok();
+            let iso_exists = is_non_empty_file(explicit_iso_path);
             (iso_exists)
                 .then(|| explicit_iso_path.clone())
                 .ok_or_else(|| ImageBuilderError::IsoNotFound {
@@ -315,7 +316,7 @@ impl<'a> ImageBuilder<'a> {
             let candidate_path =
                 ImagePathResolver::resolve_depot_iso_path(&manifest.storage.depot_iso_dir, iso_tag);
 
-            if self.storage.inspect_image(&candidate_path).is_ok() {
+            if is_non_empty_file(&candidate_path) {
                 Ok(candidate_path)
             } else if let Some(ref iso_builder) = self.base_iso_builder {
                 match iso_builder.ensure_iso(&manifest.storage, iso_tag)? {

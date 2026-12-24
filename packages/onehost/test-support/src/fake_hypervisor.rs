@@ -25,6 +25,7 @@ pub struct FakeHypervisorState {
     pub injected_pool_errors: HashMap<String, String>,
     pub fail_quiesce: bool,
     pub fail_quiesce_leaving_snapshot_files: bool,
+    pub ignore_graceful_shutdown: bool,
 }
 
 /// In-memory fake hypervisor implementing the `Hypervisor` trait boundary port.
@@ -173,6 +174,14 @@ impl FakeHypervisor {
         if let Ok(mut locked_state) = self.state.lock() {
             locked_state.fail_quiesce = leave_files;
             locked_state.fail_quiesce_leaving_snapshot_files = leave_files;
+        }
+        self
+    }
+
+    /// Functional builder: simulates a guest that ignores ACPI graceful shutdown signals.
+    pub fn with_unresponsive_guest_shutdown(self, ignore: bool) -> Self {
+        if let Ok(mut locked_state) = self.state.lock() {
+            locked_state.ignore_graceful_shutdown = ignore;
         }
         self
     }
@@ -355,13 +364,16 @@ impl Hypervisor for FakeHypervisor {
             .lock()
             .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
 
+        let ignore_shutdown = locked_state.ignore_graceful_shutdown;
         let domain_entry = locked_state.domains.get_mut(domain_name).ok_or_else(|| {
             HypervisorError::DomainNotFound {
                 domain_name: domain_name.to_string(),
             }
         })?;
 
-        domain_entry.info.state = DomainState::Shutoff;
+        if !ignore_shutdown {
+            domain_entry.info.state = DomainState::Shutoff;
+        }
         Ok(())
     }
 

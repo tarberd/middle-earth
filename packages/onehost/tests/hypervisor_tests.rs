@@ -1,8 +1,10 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use onehost::hypervisor::{
-    BlockDeviceInfo, DomainState, HypervisorError, parse_domain_list_output,
-    parse_domblklist_output, parse_dominfo_output, parse_pool_target_path,
+    BlockDeviceInfo, DomainState, Hypervisor, HypervisorError, VirshHypervisor,
+    parse_domain_list_output, parse_domblklist_output, parse_dominfo_output,
+    parse_pool_target_path,
 };
 
 const SAMPLE_POOL_XML: &str = r#"
@@ -157,4 +159,56 @@ fn test_virsh_parsing_domain_list() {
             "legacy-linux".to_string()
         ]
     );
+}
+
+#[test]
+fn test_virsh_not_found_errors_report_target_name_not_subcommand() {
+    let temp_dir = tempfile::tempdir().expect("create tempdir");
+    let fake_virsh_path = temp_dir.path().join("fake-virsh");
+    let script = r#"#!/bin/sh
+case "$1" in
+  dominfo|dumpxml)
+    echo "error: failed to get domain '$2'" >&2
+    exit 1
+    ;;
+  pool-dumpxml)
+    echo "error: failed to get pool '$2'" >&2
+    exit 1
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#;
+    std::fs::write(&fake_virsh_path, script).expect("write fake virsh");
+    std::fs::set_permissions(&fake_virsh_path, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fake virsh");
+
+    let hypervisor = VirshHypervisor::new()
+        .with_executable(&fake_virsh_path)
+        .with_connection_uri(None);
+
+    let dominfo_err = hypervisor
+        .domain_info("win11-missing")
+        .expect_err("missing domain must return DomainNotFound");
+    assert!(matches!(
+        dominfo_err,
+        HypervisorError::DomainNotFound { ref domain_name } if domain_name == "win11-missing"
+    ));
+
+    let dumpxml_err = hypervisor
+        .dump_xml("win11-missing")
+        .expect_err("dumpxml on missing domain must skip --inactive flag");
+    assert!(matches!(
+        dumpxml_err,
+        HypervisorError::DomainNotFound { ref domain_name } if domain_name == "win11-missing"
+    ));
+
+    let pool_err = hypervisor
+        .pool_dump_xml("missing-pool")
+        .expect_err("missing pool must return StoragePoolNotFound");
+    assert!(matches!(
+        pool_err,
+        HypervisorError::StoragePoolNotFound { ref pool_name } if pool_name == "missing-pool"
+    ));
 }

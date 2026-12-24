@@ -301,13 +301,16 @@ fn test_cli_apply_reconciles_infrastructure() {
 #[test]
 fn test_cli_destroy_deprovisions_instance() {
     let fixture = CliTestFixture::new();
-    let domain_xml = fixture.template_xml_content();
+    let overlay_path = fixture.pool_directory.join("win-workstation.qcow2");
+    let domain_xml = fixture.template_xml_content().replace(
+        "/dummy-template-disk.qcow2",
+        &overlay_path.to_string_lossy(),
+    );
 
     let hypervisor = FakeHypervisor::new()
         .with_pool_xml("default", fixture.default_pool_xml())
         .with_domain(fixture.domain_info(), &domain_xml);
 
-    let overlay_path = fixture.pool_directory.join("win-workstation.qcow2");
     let storage = QemuImgStorage::new();
     storage
         .create_empty_disk(&overlay_path, 20 * 1024 * 1024)
@@ -1009,5 +1012,95 @@ fn test_cli_validate_rejects_missing_cdrom_media_in_template() {
             ref instance_name,
             ref path,
         } if instance_name == "win-workstation" && path == &missing_seed_iso
+    ));
+}
+
+#[test]
+fn test_cli_plan_human_output_renders_dangling_snapshots() {
+    let fixture = CliTestFixture::new();
+    let snap_path = fixture.pool_directory.join("win-workstation.sda.snap");
+    let domain_xml = fixture
+        .template_xml_content()
+        .replace("/dummy-template-disk.qcow2", &snap_path.to_string_lossy());
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(fixture.domain_info(), &domain_xml);
+    let storage = QemuImgStorage::new();
+
+    let cli_args = Cli {
+        manifest: Some(fixture.manifest_path.clone()),
+        json: false,
+        command: Commands::Plan(PlanArgs { instance: None }),
+    };
+
+    let mut output_buffer = Vec::new();
+    let exit_code = cli::dispatch(cli_args, &hypervisor, &storage, &mut output_buffer)
+        .expect("dispatch plan succeeds");
+    assert_eq!(exit_code, 0);
+
+    let output_text = String::from_utf8(output_buffer).expect("valid utf8");
+    assert!(
+        output_text.contains("! warning: dangling backup snapshot on 'win-workstation' (sda):"),
+        "human plan output must warn about dangling snapshots, got:\n{output_text}"
+    );
+    assert!(output_text.contains(&snap_path.display().to_string()));
+}
+
+#[test]
+fn test_cli_backup_and_restore_fail_loudly_on_nonexistent_explicit_manifest() {
+    let fixture = CliTestFixture::new();
+    let missing_manifest = fixture
+        .temporary_directory
+        .path()
+        .join("does-not-exist-onehost.json");
+    let hypervisor = FakeHypervisor::new();
+    let storage = QemuImgStorage::new();
+
+    let backup_cli = Cli {
+        manifest: Some(missing_manifest.clone()),
+        json: false,
+        command: Commands::Backup(BackupArgs {
+            instance: "win-workstation".to_string(),
+            target_dir: Some(fixture.temporary_directory.path().join("out")),
+            crash_consistent: true,
+            no_compress: false,
+        }),
+    };
+    let mut backup_output = Vec::new();
+    let backup_error = cli::dispatch_with_xdg(
+        backup_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut backup_output,
+    )
+    .expect_err("explicit missing --manifest must fail backup");
+    assert!(matches!(
+        backup_error,
+        cli::CliError::ManifestNotFound { ref path } if path == &missing_manifest
+    ));
+
+    let restore_cli = Cli {
+        manifest: Some(missing_manifest.clone()),
+        json: false,
+        command: Commands::Restore(RestoreArgs {
+            backup_dir: fixture.temporary_directory.path().join("backup-dir"),
+            pool: Some("default".to_string()),
+            allow_overwrite: false,
+        }),
+    };
+    let mut restore_output = Vec::new();
+    let restore_error = cli::dispatch_with_xdg(
+        restore_cli,
+        &hypervisor,
+        &storage,
+        &fixture.xdg(),
+        &mut restore_output,
+    )
+    .expect_err("explicit missing --manifest must fail restore");
+    assert!(matches!(
+        restore_error,
+        cli::CliError::ManifestNotFound { ref path } if path == &missing_manifest
     ));
 }
