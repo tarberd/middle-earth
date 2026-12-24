@@ -17,7 +17,7 @@ mkFlakeModule.withNixosModule { } (
     home = "/home/${username}";
 
     hasDesktopRole =
-      (lib.elem "desktop" (config.middle-earth.userRoles.${username} or [ ]))
+      (lib.elem "desktop" config.middle-earth.userRoles.${username})
       && (config.middle-earth.roles ? desktop);
   in
   {

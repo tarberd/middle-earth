@@ -48,12 +48,10 @@ mkFlakeModule.withNixosModule { } (
     nixpkgs.config.allowUnfree = true;
 
     environment.systemPackages = with pkgs; [
-      openssh
       jq
       tree
       vim
       wget
-      curl
       pciutils
       grim
       slurp

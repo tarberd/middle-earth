@@ -16,7 +16,7 @@ mkFlakeModule.withNixosModule { } (
     tarberdShare = "${sambaState}/tarberd";
   in
   {
-    systemd.tmpfiles.rules = [
+    middle-earth.storage.stateTmpfiles = [
       "v ${sambaState} 0755 root root -"
       "d ${tarberdShare} 0775 tarberd users -"
     ];
@@ -101,14 +101,22 @@ mkFlakeModule.withNixosModule { } (
       };
       script = ''
         PASS_FILE="${config.artifacts.store.samba-tarberd.files.password.path}"
-        if [ -r "$PASS_FILE" ]; then
-          ${pkgs.coreutils}/bin/mkdir -p /var/lib/samba/private
-          PASS="$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$PASS_FILE")"
-          printf '%s\n%s\n' "$PASS" "$PASS" | ${pkgs.samba}/bin/smbpasswd -a -s tarberd
+        if [ ! -r "$PASS_FILE" ]; then
+          echo "[ERROR] Samba password file is missing or unreadable: $PASS_FILE" >&2
+          exit 1
         fi
+        ${pkgs.coreutils}/bin/mkdir -p /var/lib/samba/private
+        PASS="$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$PASS_FILE")"
+        printf '%s\n%s\n' "$PASS" "$PASS" | ${pkgs.samba}/bin/smbpasswd -a -s tarberd
       '';
     };
 
-    systemd.services.samba-smbd.unitConfig.RequiresMountsFor = [ storage.state ];
+    systemd.services.samba-smbd = {
+      after = [ "data-state-setup.service" ];
+      unitConfig = {
+        RequiresMountsFor = [ storage.state ];
+        ConditionPathIsMountPoint = storage.state;
+      };
+    };
   }
 )

@@ -171,7 +171,7 @@ mkFlakeModule.withNixosModule { } (
     services.restic.backups = {
       onehost = mkServiceResticBackup {
         service = "onehost";
-        snapshot = false;
+        snapshot = true;
         timerConfig = null;
         pruneOpts = [
           "--keep-daily 3"
@@ -224,62 +224,63 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    systemd.services = {
-      onehost-backup = {
-        onSuccess = [ "restic-backups-onehost.service" ];
-        unitConfig.RequiresMountsFor = [ storage.state ];
-      };
+    systemd.services =
+      let
+        onehostInstances = config.services.onehost.backup.instances;
+        onehostBackupUnits = map (name: "onehost-backup-${name}.service") onehostInstances;
+        mkSnapshotResticUnit = extraAfter: {
+          after = [ "data-state-setup.service" ] ++ extraAfter;
+          path = [
+            pkgs.rclone
+            pkgs.btrfs-progs
+          ];
+          unitConfig = {
+            RequiresMountsFor = [
+              storage.state
+              storage.snapshots
+            ];
+            ConditionPathIsMountPoint = [
+              storage.state
+              storage.snapshots
+            ];
+          };
+        };
+      in
+      builtins.listToAttrs (
+        map (
+          name:
+          lib.nameValuePair "onehost-backup-${name}" {
+            after = [ "data-state-setup.service" ];
+            onSuccess = [ "restic-backups-onehost.service" ];
+            unitConfig = {
+              RequiresMountsFor = [ storage.state ];
+              ConditionPathIsMountPoint = storage.state;
+            };
+          }
+        ) onehostInstances
+      )
+      // {
+        restic-backups-onehost = mkSnapshotResticUnit onehostBackupUnits;
+        restic-backups-gameservers = mkSnapshotResticUnit [ ];
+        restic-backups-samba = mkSnapshotResticUnit [ ];
+        restic-backups-tofu = mkSnapshotResticUnit [ ];
 
-      restic-backups-onehost = {
-        path = [ pkgs.rclone ];
-        unitConfig.RequiresMountsFor = [ storage.state ];
-      };
-
-      restic-backups-gameservers = {
-        path = [
-          pkgs.rclone
-          pkgs.btrfs-progs
-        ];
-        unitConfig.RequiresMountsFor = [
-          storage.state
-          storage.snapshots
-        ];
-      };
-
-      restic-backups-samba = {
-        path = [
-          pkgs.rclone
-          pkgs.btrfs-progs
-        ];
-        unitConfig.RequiresMountsFor = [
-          storage.state
-          storage.snapshots
-        ];
-      };
-
-      restic-backups-tofu = {
-        path = [
-          pkgs.rclone
-          pkgs.btrfs-progs
-        ];
-        unitConfig.RequiresMountsFor = [
-          storage.state
-          storage.snapshots
-        ];
-      };
-
-      rclone-archive-sync = {
-        description = "Encrypted rclone sync of ${storage.archive} to Google Drive with 30-day trash";
-        unitConfig.RequiresMountsFor = [ storage.archive ];
-        serviceConfig = {
-          Type = "oneshot";
-          User = "root";
-          RuntimeDirectory = "rclone-archive-sync";
-          RuntimeDirectoryMode = "0700";
-          ExecStart = "${archiveSyncRunner}/bin/rclone-archive-sync";
+        rclone-archive-sync = {
+          description = "Encrypted rclone sync of ${storage.archive} to Google Drive with 30-day trash";
+          after = [ "data-archive-setup.service" ];
+          unitConfig = {
+            RequiresMountsFor = [ storage.archive ];
+            ConditionPathIsMountPoint = storage.archive;
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            User = "root";
+            RuntimeDirectory = "rclone-archive-sync";
+            RuntimeDirectoryMode = "0700";
+            ExecStart = "${archiveSyncRunner}/bin/rclone-archive-sync";
+          };
         };
       };
-    };
 
     systemd.timers.rclone-archive-sync = {
       description = "Daily encrypted off-site sync timer for ${storage.archive}";

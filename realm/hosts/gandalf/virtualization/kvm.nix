@@ -196,9 +196,15 @@ mkFlakeModule.withNixosModule { } (
 
     systemd.tmpfiles.rules = [
       "d /var/lib/onehost/images 0755 root root -"
-      "d ${onehostState} 0755 tarberd users -"
+    ];
+
+    middle-earth.storage.stateTmpfiles = [
+      "v ${onehostState} 0755 tarberd users -"
       "d ${onehostState}/backup 0755 tarberd users -"
       "d ${onehostState}/store 0755 tarberd users -"
+    ];
+
+    middle-earth.storage.archiveTmpfiles = [
       "d ${onehostArchive} 0755 tarberd users -"
       "d ${onehostArchive}/iso 0755 tarberd users -"
     ];
@@ -281,6 +287,7 @@ mkFlakeModule.withNixosModule { } (
       backup = {
         enable = true;
         manifest = super.onehost.manifest;
+        instances = builtins.attrNames instances;
         keepLast = 2;
       };
     };

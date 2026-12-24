@@ -433,7 +433,6 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
     };
 
     environment.systemPackages = with pkgs; [
-      curl
       wireguard-tools
       tcpdump
       dnsutils

@@ -5,7 +5,7 @@
   ...
 }:
 mkFlakeModule.withNixosModule { } (
-  { ... }:
+  { pkgs, ... }:
   {
     nix = {
       settings = {
@@ -42,5 +42,7 @@ mkFlakeModule.withNixosModule { } (
     };
 
     programs.zsh.enable = true;
+
+    environment.systemPackages = [ pkgs.curl ];
   }
 )

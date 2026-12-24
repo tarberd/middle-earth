@@ -4,7 +4,7 @@ Onehost natively manages the retrieval, offline update slipstreaming, and master
 
 1. **UUP Package Acquisition & Content-Addressed SHA-1 Cache (`image/uup.rs` — `UupPackageFetcher`)**:
    - Fetches the release's `aria2` manifest from `uupdump.net/get.php?id=<uup_id>&pack=<language>&edition=<edition>&aria2=2` via `curl` (aborting on `#UUPDUMP_ERROR:`).
-   - Checks every SHA-1-checksummed entry against an ephemeral content-addressed blob cache at `$XDG_CACHE_HOME/onehost/uup/sha1/<sha1>` for the invoking user (`sudo`/`doas` uses root's cache dir), reusing identical language-neutral and cross-release packages across languages and `uup_id` bumps without placing ephemeral files in `/data/depot`.
+   - Checks every SHA-1-checksummed entry against an ephemeral content-addressed blob cache at `$XDG_CACHE_HOME/onehost/uup/sha1/<sha1>` for the invoking user (`sudo`/`doas` uses root's cache dir), reusing identical language-neutral and cross-release packages across languages and `uup_id` bumps without placing ephemeral files in the Depot.
    - Downloads only cache misses via `aria2c` into an isolated `/tmp` staging directory, promotes verified blobs (without `.aria2` sidecars) into `$XDG_CACHE_HOME/onehost/uup/sha1/`, and materializes a hermetic caller-owned `/tmp/.../UUPs/` directory via hardlinks (with cross-device copy fallback). Has zero knowledge of QEMU, ISO mastering, or `depot_iso_dir`.
 
 2. **Base Installation ISO Builder & Offline WinPE Update Slipstreaming (`image/iso_builder.rs` — `BaseIsoBuilder`)**:

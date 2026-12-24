@@ -15,11 +15,19 @@ mkFlakeModule.withNixosModule { } (
     gameserversArchive = storage.archiveDir "gameservers";
   in
   {
-    systemd.tmpfiles.rules = [
+    middle-earth.storage.stateTmpfiles = [
       "v ${gameserversState} 0775 tarberd users -"
       "d ${gameserversState}/saves 0775 tarberd users -"
+    ];
+
+    middle-earth.storage.archiveTmpfiles = [
       "d ${gameserversArchive} 0755 tarberd users -"
       "d ${gameserversArchive}/images 0755 tarberd users -"
+    ];
+
+    systemd.services.incus.after = [
+      "data-state-setup.service"
+      "data-archive-setup.service"
     ];
 
     virtualisation.incus = {

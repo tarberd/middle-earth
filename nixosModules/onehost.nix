@@ -22,7 +22,7 @@ mkFlakeModule.withNixosModule { } (
     extraFlagsStr = lib.escapeShellArgs extraFlags;
 
     backupRunner = pkgs.writeShellApplication {
-      name = "onehost-backup-service";
+      name = "onehost-backup-instance";
       runtimeInputs = [
         cfg.package
         pkgs.coreutils
@@ -30,6 +30,11 @@ mkFlakeModule.withNixosModule { } (
         pkgs.jq
       ];
       text = ''
+        if [ "$#" -ne 1 ]; then
+          echo "Usage: onehost-backup-instance <instance>" >&2
+          exit 2
+        fi
+        INSTANCE="$1"
         MANIFEST=${lib.escapeShellArg (toString cfg.manifest)}
         ${
           if cfg.targetDir == null then
@@ -45,21 +50,6 @@ mkFlakeModule.withNixosModule { } (
               BACKUP_ROOT=${lib.escapeShellArg (toString cfg.targetDir)}
             ''
         }
-        ${
-          if cfg.instances == [ ] then
-            ''
-              mapfile -t INSTANCES < <(jq -r '.instances | keys[]' "$MANIFEST")
-            ''
-          else
-            ''
-              INSTANCES=(${lib.escapeShellArgs cfg.instances})
-            ''
-        }
-
-        if [ "''${#INSTANCES[@]}" -eq 0 ]; then
-          echo "No onehost instances declared to back up."
-          exit 0
-        fi
         ${lib.optionalString (cfg.keepLast != null) ''
           prune_old_backups() {
             local INSTANCE_DIR="$1"
@@ -85,39 +75,54 @@ mkFlakeModule.withNixosModule { } (
           }
         ''}
 
-        STATUS=0
-        for INSTANCE in "''${INSTANCES[@]}"; do
-          echo "==> Backing up onehost instance: $INSTANCE"
-          ${
-            if cfg.targetDir == null then
-              ''
-                if onehost backup "$INSTANCE" --manifest "$MANIFEST" ${extraFlagsStr}; then
-                  ${lib.optionalString (cfg.keepLast != null) ''
-                    prune_old_backups "$BACKUP_ROOT/$INSTANCE" ${toString cfg.keepLast}
-                  ''}
-                else
-                  echo "[ERROR] Backup failed for instance: $INSTANCE" >&2
-                  STATUS=1
-                fi
-              ''
-            else
-              ''
-                TARGET_DIR="$BACKUP_ROOT/$INSTANCE/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-                if onehost backup "$INSTANCE" --manifest "$MANIFEST" --target-dir "$TARGET_DIR" ${extraFlagsStr}; then
-                  ${lib.optionalString (cfg.keepLast != null) ''
-                    prune_old_backups "$BACKUP_ROOT/$INSTANCE" ${toString cfg.keepLast}
-                  ''}
-                else
-                  echo "[ERROR] Backup failed for instance: $INSTANCE" >&2
-                  STATUS=1
-                fi
-              ''
-          }
-        done
-
-        exit "$STATUS"
+        echo "==> Backing up onehost instance: $INSTANCE"
+        ${
+          if cfg.targetDir == null then
+            ''
+              onehost backup "$INSTANCE" --manifest "$MANIFEST" ${extraFlagsStr}
+            ''
+          else
+            ''
+              TARGET_DIR="$BACKUP_ROOT/$INSTANCE/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+              onehost backup "$INSTANCE" --manifest "$MANIFEST" --target-dir "$TARGET_DIR" ${extraFlagsStr}
+            ''
+        }
+        ${lib.optionalString (cfg.keepLast != null) ''
+          prune_old_backups "$BACKUP_ROOT/$INSTANCE" ${toString cfg.keepLast}
+        ''}
       '';
     };
+
+    sortedInstances = builtins.sort builtins.lessThan cfg.instances;
+
+    mkInstanceService =
+      idx: instanceName:
+      let
+        prevService =
+          lib.optional (idx > 0)
+            "onehost-backup-${builtins.elemAt sortedInstances (idx - 1)}.service";
+      in
+      lib.nameValuePair "onehost-backup-${instanceName}" {
+        description = "Scheduled thin backup for onehost instance ${instanceName}";
+        after = [ "libvirtd.service" ] ++ prevService;
+        wants = [ "libvirtd.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          User = "root";
+          ExecStart = "${backupRunner}/bin/onehost-backup-instance ${lib.escapeShellArg instanceName}";
+        };
+      };
+
+    mkInstanceTimer =
+      instanceName:
+      lib.nameValuePair "onehost-backup-${instanceName}" {
+        description = "Scheduled backup timer for onehost instance ${instanceName}";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = cfg.onCalendar;
+          Persistent = cfg.persistent;
+        };
+      };
   in
   {
     options.services.onehost = {
@@ -140,7 +145,7 @@ mkFlakeModule.withNixosModule { } (
         instances = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ ];
-          description = "Instance names to back up. When empty, backs up every instance declared in the manifest.";
+          description = "Declared instance names to generate independent per-VM backup services and timers for.";
         };
 
         onCalendar = lib.mkOption {
@@ -190,25 +195,15 @@ mkFlakeModule.withNixosModule { } (
       })
 
       (lib.mkIf cfg.enable {
-        systemd.services.onehost-backup = {
-          description = "Scheduled thin backup for onehost-managed Libvirt VMs";
-          after = [ "libvirtd.service" ];
-          wants = [ "libvirtd.service" ];
-          serviceConfig = {
-            Type = "oneshot";
-            User = "root";
-            ExecStart = "${backupRunner}/bin/onehost-backup-service";
-          };
-        };
+        assertions = [
+          {
+            assertion = cfg.instances != [ ];
+            message = "services.onehost.backup.instances must be non-empty when scheduled backups are enabled";
+          }
+        ];
 
-        systemd.timers.onehost-backup = {
-          description = "Scheduled backup timer for onehost-managed Libvirt VMs";
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = cfg.onCalendar;
-            Persistent = cfg.persistent;
-          };
-        };
+        systemd.services = builtins.listToAttrs (lib.imap0 mkInstanceService sortedInstances);
+        systemd.timers = builtins.listToAttrs (map mkInstanceTimer sortedInstances);
       })
     ];
   }
