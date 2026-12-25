@@ -2063,3 +2063,147 @@ fn test_restore_engine_ejects_missing_cdrom_media_while_preserving_existing_cdro
     );
     assert!(!defined_xml.contains("gc-removed-seed.iso"));
 }
+
+#[test]
+fn test_multi_disk_backup_and_restore_bind_base_image_metadata_strictly_to_os_disk() {
+    let instance_name = "win11-multidisk-os";
+    let instance_uuid_literal = "89012345-abcd-4ef0-1234-56789abcdef0";
+    let temp = tempdir().expect("create tempdir");
+    let store_dir = temp.path().join("store");
+    let pool_dir = temp.path().join("pool-os");
+    let data_dir = temp.path().join("data-disks");
+    let backup_dir = temp.path().join("backup");
+    let nvram_dir = temp.path().join("nvram");
+    std::fs::create_dir_all(&store_dir).expect("create store");
+    std::fs::create_dir_all(&pool_dir).expect("create pool");
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    std::fs::create_dir_all(&nvram_dir).expect("create nvram");
+
+    let storage = QemuImgStorage::new();
+    let os_base_name = "win11-os-r1.qcow2";
+    let os_base_store = store_dir.join(os_base_name);
+    let os_base_pool = pool_dir.join(os_base_name);
+    let os_overlay = pool_dir.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_empty_disk(&os_base_store, 20 * 1024 * 1024)
+        .expect("create os base");
+    storage
+        .copy_base_image(&os_base_store, &os_base_pool)
+        .expect("cache os base");
+    storage
+        .create_cow_overlay(&os_base_pool, &os_overlay)
+        .expect("create os overlay");
+    let expected_os_sha = storage
+        .compute_file_sha256(&os_base_pool)
+        .expect("hash os base");
+
+    // Secondary data disk has its OWN distinct backing file and appears FIRST in XML!
+    let data_base = data_dir.join("games-base.qcow2");
+    let data_overlay = data_dir.join("games-data.qcow2");
+    storage
+        .create_empty_disk(&data_base, 15 * 1024 * 1024)
+        .expect("create data base");
+    storage
+        .create_cow_overlay(&data_base, &data_overlay)
+        .expect("create data overlay");
+
+    let nvram_path = nvram_dir.join(format!("{instance_name}_VARS.fd"));
+    std::fs::write(&nvram_path, b"NVRAM_MULTIDISK").expect("write nvram");
+
+    let domain_xml = format!(
+        "<domain type='kvm'>\
+           <name>{instance_name}</name>\
+           <uuid>{instance_uuid_literal}</uuid>\
+           <metadata>\
+             <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/>\
+           </metadata>\
+           <os><type arch='x86_64' machine='q35'>hvm</type><nvram>{}</nvram></os>\
+           <devices>\
+             <disk type='file' device='disk'>\
+               <driver name='qemu' type='qcow2'/>\
+               <source file='{}'/>\
+               <target dev='vdb' bus='virtio'/>\
+             </disk>\
+             <disk type='file' device='disk'>\
+               <driver name='qemu' type='qcow2'/>\
+               <source file='{}'/>\
+               <target dev='vda' bus='virtio'/>\
+             </disk>\
+           </devices>\
+         </domain>",
+        nvram_path.display(),
+        data_overlay.display(),
+        os_overlay.display(),
+    );
+
+    let hv_backup = FakeHypervisor::new()
+        .with_pool_xml("os-pool", create_sample_pool_xml("os-pool", &pool_dir))
+        .with_domain(
+            DomainInfo {
+                name: instance_name.to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &domain_xml,
+        );
+
+    let backup_manifest = BackupEngine::new(&hv_backup, &storage)
+        .backup_instance(instance_name, &backup_dir, &BackupOptions::default(), None)
+        .expect("multi-disk backup succeeds");
+
+    assert_eq!(
+        backup_manifest.golden_master_filename.as_deref(),
+        Some(os_base_name),
+        "golden_master_filename must come from os-disk (vda), not first disk (vdb)"
+    );
+    assert_eq!(
+        backup_manifest.golden_master_sha256.as_deref(),
+        Some(expected_os_sha.as_str())
+    );
+    assert_eq!(
+        backup_manifest.storage_pool.as_deref(),
+        Some("os-pool"),
+        "storage_pool must resolve from os-disk (vda), not vdb"
+    );
+
+    // Restore into a fresh pool and verify vda uses os_base while vdb preserves data_base
+    let restore_pool_dir = temp.path().join("restore-pool");
+    let restore_nvram_dir = temp.path().join("restore-nvram");
+    std::fs::create_dir_all(&restore_pool_dir).expect("create restore pool");
+    std::fs::create_dir_all(&restore_nvram_dir).expect("create restore nvram");
+
+    let hv_restore = FakeHypervisor::new().with_pool_xml(
+        "restore-pool",
+        create_sample_pool_xml("restore-pool", &restore_pool_dir),
+    );
+    let restore_options = RestoreOptions {
+        target_pool: Some("restore-pool".to_string()),
+        depot_store_dir: Some(store_dir),
+        nvram_dir: Some(restore_nvram_dir),
+        allow_overwrite: false,
+    };
+    RestoreEngine::new(&hv_restore, &storage)
+        .restore_instance(&backup_dir, &restore_options, None)
+        .expect("multi-disk restore succeeds");
+
+    let restored_vda = restore_pool_dir.join(format!("{instance_name}.qcow2"));
+    let restored_vdb = restore_pool_dir.join(format!("{instance_name}-vdb.qcow2"));
+    assert_eq!(
+        storage
+            .inspect_image(&restored_vda)
+            .expect("inspect vda")
+            .backing_file,
+        Some(restore_pool_dir.join(os_base_name)),
+        "os-disk vda must be backed by the restored pool's OS Base Image"
+    );
+    assert_eq!(
+        storage
+            .inspect_image(&restored_vdb)
+            .expect("inspect vdb")
+            .backing_file,
+        Some(data_base),
+        "secondary disk vdb must preserve its own backing file, not be rebased onto the OS Base Image"
+    );
+}

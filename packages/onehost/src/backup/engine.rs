@@ -9,6 +9,7 @@ use crate::backup::model::{
 };
 use crate::config::model::{InstanceUuid, OnehostManifest};
 use crate::domain::element::DomainXmlElement;
+use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{
     BlockDeviceInfo, DiskSnapshotSpecification, DomainState, Hypervisor,
 };
@@ -141,9 +142,18 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         let instance_declaration =
             manifest_config.and_then(|config| config.instances.get(instance_name));
 
-        let golden_master_filename = disk_entries
-            .iter()
-            .find_map(|disk| disk.backing_file.as_ref())
+        let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&raw_domain_xml)?;
+        let primary_disk_entry = os_disk_target
+            .as_deref()
+            .and_then(|target| {
+                disk_entries
+                    .iter()
+                    .find(|disk| disk.target_device == target)
+            })
+            .or_else(|| disk_entries.iter().find(|disk| disk.backing_file.is_some()));
+
+        let golden_master_filename = primary_disk_entry
+            .and_then(|disk| disk.backing_file.as_ref())
             .and_then(|backing_file| backing_file.file_name())
             .and_then(|file_name| file_name.to_str())
             .map(ToString::to_string);
@@ -155,15 +165,22 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                 .then(|| declaration.image.to_string())
         });
 
-        let golden_master_sha256 = disk_entries
-            .iter()
-            .find_map(|disk| disk.backing_file.as_deref())
+        let golden_master_sha256 = primary_disk_entry
+            .and_then(|disk| disk.backing_file.as_deref())
             .map(|backing_path| self.storage.compute_file_sha256(backing_path))
             .transpose()?;
 
-        let storage_pool = disk_devices
-            .iter()
-            .find_map(|device| device.source_file.as_deref())
+        let primary_disk_device = os_disk_target
+            .as_deref()
+            .and_then(|target| {
+                disk_devices
+                    .iter()
+                    .find(|device| device.target_device == target)
+            })
+            .or_else(|| disk_devices.first());
+
+        let storage_pool = primary_disk_device
+            .and_then(|device| device.source_file.as_deref())
             .and_then(Path::parent)
             .and_then(|directory| {
                 self.hypervisor

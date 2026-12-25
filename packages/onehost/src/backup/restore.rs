@@ -160,10 +160,14 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                     ))
                 };
 
-                let backing_path = disk_entry
-                    .backing_file
-                    .as_ref()
-                    .and(maybe_base_cache_path.as_deref());
+                let backing_path = if disk_entry.target_device == os_disk_target {
+                    disk_entry
+                        .backing_file
+                        .as_ref()
+                        .and(maybe_base_cache_path.as_deref())
+                } else {
+                    disk_entry.backing_file.as_deref()
+                };
 
                 self.storage.restore_thin_backup(
                     &archive_path,
