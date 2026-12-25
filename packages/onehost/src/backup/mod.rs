@@ -104,6 +104,11 @@ pub enum RestoreError {
     BaseImageNotFound { path: PathBuf },
 
     #[error(
+        "Backup manifest references base image '{filename}' without required golden_master_sha256 checksum"
+    )]
+    MissingBaseImageChecksum { filename: String },
+
+    #[error(
         "Base image SHA-256 checksum mismatch at '{path}': expected '{expected}', found '{actual}'"
     )]
     BaseImageChecksumMismatch {

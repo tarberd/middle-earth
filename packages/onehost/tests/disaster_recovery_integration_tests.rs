@@ -134,7 +134,12 @@ impl DisasterRecoveryWorkspace {
     "ovmf_code": "/run/libvirt/nix-ovmf/code.fd"
   }},
   "isos": [
-    "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+    {{
+      "uup_id": "ce863cb6-6967-4632-a567-eb965a6f2ea3",
+      "edition": "pro",
+      "language": "en-us",
+      "revision": 1
+    }}
   ],
   "flavors": {{
     "looking-glass": {{
@@ -146,7 +151,13 @@ impl DisasterRecoveryWorkspace {
     "win11-gollum": {{
       "uuid": "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
       "template_xml": "{}",
-      "image": "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1",
+      "image": {{
+        "uup_id": "ce863cb6-6967-4632-a567-eb965a6f2ea3",
+        "edition": "pro",
+        "language": "en-us",
+        "flavor": "looking-glass",
+        "revision": 1
+      }},
       "pool": "default"
     }}
   }}

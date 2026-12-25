@@ -407,7 +407,11 @@ fn test_cli_restore_restores_from_staged_directory() {
     let temporary_path = fixture.temporary_directory.path();
     let backup_stage_directory = temporary_path.join("staged-backup-2026-09-27");
 
+    let storage = QemuImgStorage::new();
     let golden_master = fixture.golden_master_path();
+    let golden_master_sha256 = storage
+        .compute_file_sha256(&golden_master)
+        .expect("hash golden master");
     let backup_manifest = BackupManifest {
         instance_name: "win-workstation".to_string(),
         instance_uuid: "550e8400-e29b-41d4-a716-446655440000"
@@ -422,7 +426,7 @@ fn test_cli_restore_restores_from_staged_directory() {
         golden_master_filename: Some(
             "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2".to_string(),
         ),
-        golden_master_sha256: None,
+        golden_master_sha256: Some(golden_master_sha256),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2.thin".to_string(),
@@ -448,7 +452,6 @@ fn test_cli_restore_restores_from_staged_directory() {
     std::fs::write(&backup_xml_path, fixture.template_xml_content()).expect("write backup xml");
     std::fs::write(&backup_nvram_path, b"NVRAM_BINARY_DATA").expect("write backup nvram");
 
-    let storage = QemuImgStorage::new();
     storage
         .create_empty_disk(&backup_disk_path, 20 * 1024 * 1024)
         .expect("create thin backup disk");

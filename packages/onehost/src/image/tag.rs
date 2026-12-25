@@ -248,30 +248,18 @@ struct StructuredIsoTag {
     revision: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum IsoTagRepresentation {
-    Structured(StructuredIsoTag),
-    String(String),
-}
-
 impl<'de> Deserialize<'de> for IsoTagSpecification {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let representation = IsoTagRepresentation::deserialize(deserializer)?;
-        match representation {
-            IsoTagRepresentation::String(tag_str) => {
-                Self::from_str(&tag_str).map_err(serde::de::Error::custom)
-            }
-            IsoTagRepresentation::Structured(StructuredIsoTag {
-                uup_id,
-                edition,
-                language,
-                revision,
-            }) => Self::new(uup_id, edition, language, revision).map_err(serde::de::Error::custom),
-        }
+        let StructuredIsoTag {
+            uup_id,
+            edition,
+            language,
+            revision,
+        } = StructuredIsoTag::deserialize(deserializer)?;
+        Self::new(uup_id, edition, language, revision).map_err(serde::de::Error::custom)
     }
 }
 
@@ -399,32 +387,19 @@ struct StructuredImageTag {
     revision: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ImageTagRepresentation {
-    Structured(StructuredImageTag),
-    String(String),
-}
-
 impl<'de> Deserialize<'de> for ImageTagSpecification {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let representation = ImageTagRepresentation::deserialize(deserializer)?;
-        match representation {
-            ImageTagRepresentation::String(tag_str) => {
-                Self::from_str(&tag_str).map_err(serde::de::Error::custom)
-            }
-            ImageTagRepresentation::Structured(StructuredImageTag {
-                uup_id,
-                edition,
-                language,
-                flavor,
-                revision,
-            }) => Self::new(uup_id, edition, language, flavor, revision)
-                .map_err(serde::de::Error::custom),
-        }
+        let StructuredImageTag {
+            uup_id,
+            edition,
+            language,
+            flavor,
+            revision,
+        } = StructuredImageTag::deserialize(deserializer)?;
+        Self::new(uup_id, edition, language, flavor, revision).map_err(serde::de::Error::custom)
     }
 }
 

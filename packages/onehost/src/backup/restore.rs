@@ -79,25 +79,26 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
 
         let pool_directory_path = self.hypervisor.resolve_pool_path(target_pool)?;
 
-        let verify_checksum = |candidate_path: &Path| -> Result<(), RestoreError> {
-            match manifest.golden_master_sha256.as_deref() {
-                Some(expected_sha256) => {
-                    let actual_sha256 = self.storage.compute_file_sha256(candidate_path)?;
-                    (actual_sha256 == expected_sha256)
-                        .then_some(())
-                        .ok_or_else(|| RestoreError::BaseImageChecksumMismatch {
-                            path: candidate_path.to_path_buf(),
-                            expected: expected_sha256.to_string(),
-                            actual: actual_sha256,
-                        })
-                }
-                None => Ok(()),
-            }
-        };
-
         let maybe_base_cache_path = if let Some(ref golden_master_filename) =
             manifest.golden_master_filename
         {
+            let expected_sha256 = manifest.golden_master_sha256.as_deref().ok_or_else(|| {
+                RestoreError::MissingBaseImageChecksum {
+                    filename: golden_master_filename.clone(),
+                }
+            })?;
+
+            let verify_checksum = |candidate_path: &Path| -> Result<(), RestoreError> {
+                let actual_sha256 = self.storage.compute_file_sha256(candidate_path)?;
+                (actual_sha256 == expected_sha256)
+                    .then_some(())
+                    .ok_or_else(|| RestoreError::BaseImageChecksumMismatch {
+                        path: candidate_path.to_path_buf(),
+                        expected: expected_sha256.to_string(),
+                        actual: actual_sha256,
+                    })
+            };
+
             let base_cache_path = pool_directory_path.join(golden_master_filename);
 
             let cached_base = match observe_pool_base_cache(self.storage, &base_cache_path) {

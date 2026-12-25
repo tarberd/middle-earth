@@ -29,14 +29,15 @@ fn test_parse_valid_stage1_iso_tag() {
     assert_eq!(parsed_tag.revision, 2);
     assert_eq!(parsed_tag.to_string(), raw_tag);
 
-    // Structured JSON roundtrip & string deserialization
+    // Structured JSON roundtrip succeeds; legacy string JSON is rejected
     let serialized = serde_json::to_string(&parsed_tag).expect("serialize iso tag");
     let deserialized: IsoTagSpecification =
         serde_json::from_str(&serialized).expect("deserialize iso tag");
     assert_eq!(deserialized, parsed_tag);
-    let from_string: IsoTagSpecification =
-        serde_json::from_str(&format!("\"{raw_tag}\"")).expect("deserialize iso tag string");
-    assert_eq!(from_string, parsed_tag);
+    assert!(
+        serde_json::from_str::<IsoTagSpecification>(&format!("\"{raw_tag}\"")).is_err(),
+        "legacy string JSON representation must be rejected"
+    );
 }
 
 #[test]
@@ -212,11 +213,12 @@ fn test_serde_json_roundtrip_from_string() {
     assert_eq!(parsed_json["flavor"], "looking-glass");
     assert_eq!(parsed_json["revision"], 1);
 
-    // Also verify deserialization from 5-segment string JSON
+    // Legacy string JSON representation must be rejected
     let string_json = format!("\"{}\"", raw_tag);
-    let from_string: ImageTagSpecification =
-        serde_json::from_str(&string_json).expect("deserialize string json");
-    assert_eq!(from_string, tag);
+    assert!(
+        serde_json::from_str::<ImageTagSpecification>(&string_json).is_err(),
+        "legacy string JSON representation must be rejected"
+    );
 }
 
 #[test]

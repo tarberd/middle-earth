@@ -933,7 +933,9 @@ fn test_restore_engine_fails_when_base_image_not_found() {
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
         golden_master_filename: Some("missing-master.qcow2".to_string()),
-        golden_master_sha256: None,
+        golden_master_sha256: Some(
+            "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+        ),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -966,6 +968,59 @@ fn test_restore_engine_fails_when_base_image_not_found() {
     assert!(
         matches!(restore_result, Err(RestoreError::BaseImageNotFound { .. })),
         "Restore must fail when golden master base image is missing from store"
+    );
+}
+
+#[test]
+fn test_restore_engine_rejects_missing_base_image_checksum() {
+    let temporary_directory = tempdir().expect("create tempdir");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backup_directory = temporary_directory.path().join("backup-missing-sha256");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+
+    let storage = QemuImgStorage::new();
+    let pool_name = "default";
+    let pool_xml = create_sample_pool_xml(pool_name, &pool_directory);
+    let hypervisor = FakeHypervisor::new().with_pool_xml(pool_name, &pool_xml);
+
+    let manifest = BackupManifest {
+        instance_name: "win11-missing-sha256".to_string(),
+        instance_uuid: InstanceUuid::parse("f1f2f3f4-1111-2222-3333-444455556666")
+            .expect("Valid UUID"),
+        timestamp: "2026-09-26T20:00:00Z".to_string(),
+        consistency_level: BackupConsistencyLevel::Offline,
+        storage_pool: Some(pool_name.to_string()),
+        base_image_tag: None,
+        golden_master_filename: Some("base.qcow2".to_string()),
+        golden_master_sha256: None,
+        disks: vec![DiskBackupEntry {
+            target_device: "sda".to_string(),
+            archive_filename: "sda.qcow2".to_string(),
+            virtual_size_bytes: 20 * 1024 * 1024,
+            archive_size_bytes: 1_000_000,
+            backing_file: Some(pool_directory.join("base.qcow2")),
+        }],
+        domain_xml_filename: "domain.xml".to_string(),
+        nvram_filename: "nvram.fd".to_string(),
+    };
+
+    let manifest_json = serde_json::to_string_pretty(&manifest).expect("Valid JSON");
+    std::fs::write(backup_directory.join("manifest.json"), manifest_json).expect("write manifest");
+
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+    let options = RestoreOptions {
+        target_pool: Some(pool_name.to_string()),
+        ..Default::default()
+    };
+
+    let restore_result = restore_engine.restore_instance(&backup_directory, &options, None);
+    assert!(
+        matches!(
+            restore_result,
+            Err(RestoreError::MissingBaseImageChecksum { ref filename }) if filename == "base.qcow2"
+        ),
+        "Expected MissingBaseImageChecksum error, got: {restore_result:?}"
     );
 }
 
