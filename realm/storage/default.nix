@@ -30,7 +30,7 @@ let
     images = "${archiveDir "gameservers"}/images";
   };
 in
-mkFlakeModule { } {
+mkFlakeModule { public = [ ./secondary.nix ]; } {
   inherit
     root
     state
