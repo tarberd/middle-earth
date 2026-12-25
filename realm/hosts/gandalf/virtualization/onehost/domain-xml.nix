@@ -9,13 +9,11 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
   lanBridge = flake.realm.network.subnets.lan.bridge;
-  hardware = flake.realm.hosts.gandalf.virtualization.hardware;
-  firmware = hardware.firmware;
-  gpu = hardware.gpu;
   esc = lib.escapeXML;
 
   mkDomainVFIOTemplateXml =
     {
+      hardware,
       name,
       uuid,
       mac,
@@ -34,6 +32,8 @@ let
     assert lib.assertMsg (lib.mod cpus cpuThreadsPerCore == 0)
       "Instance '${name}': cpus (${toString cpus}) must be divisible by cpuThreadsPerCore (${toString cpuThreadsPerCore})";
     let
+      firmware = hardware.firmware;
+      gpu = hardware.gpu;
       osDiskDev = "vda";
       cores = cpus / cpuThreadsPerCore;
       vcpuPinXml = lib.concatStringsSep "\n          " (

@@ -1,6 +1,5 @@
 {
   mkFlakeModule,
-  flake,
   nixpkgs,
   ...
 }:
@@ -8,7 +7,6 @@ let
   system = "x86_64-linux";
   pkgs = nixpkgs.legacyPackages.${system};
   lib = pkgs.lib;
-  windows = flake.realm.hosts.gandalf.virtualization.windows;
 
   cloudbaseInitMsiName = "CloudbaseInitSetup_1_1_6_x64.msi";
 
@@ -18,12 +16,7 @@ let
     hash = "sha256-74G8UcKdeW241n0S5qdcXERN3rM7+s/tgCwVOxKTOho=";
   };
 
-  provisionPs1 = windows.mkProvisionPs1 {
-    inherit cloudbaseInitMsiName;
-  };
-
-  # Build a byte-for-byte deterministic ISO 9660 + Joliet + Rock Ridge image so
-  # nixpkgs/xorriso bumps never cause spurious store-path rebuilds when payloads are unchanged.
+  # Build a byte-for-byte reproducible ISO 9660 + Joliet + Rock Ridge image using fixed timestamps.
   mkDeterministicIso =
     {
       name,
@@ -75,12 +68,16 @@ let
 
   mkOemdrv =
     {
+      windows,
       flavor,
       edition,
       language,
       extraIsoKeys,
     }:
     let
+      provisionPs1 = windows.mkProvisionPs1 {
+        inherit cloudbaseInitMsiName;
+      };
       virtioDriveLetter = resolveExtraIsoDriveLetter "virtio" extraIsoKeys;
       autounattend = windows.mkAutounattendXml {
         inherit edition language virtioDriveLetter;

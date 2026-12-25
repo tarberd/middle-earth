@@ -12,7 +12,9 @@ let
   lib = pkgs.lib;
 
   instances = super.instances;
-  firmware = super.hardware.firmware;
+  hardware = super.hardware;
+  firmware = hardware.firmware;
+  windows = super.windows;
   storage = flake.realm.storage;
   onehostPkg = flake.packages.x86_64-linux.onehost;
   virtioWinIso = self.packages.virtio-win;
@@ -43,6 +45,7 @@ let
     self.iso.mkOemdrv (
       spec
       // {
+        inherit windows;
         extraIsoKeys = builtins.attrNames flavorExtraIsos;
       }
     )
@@ -64,7 +67,7 @@ let
       };
     in
     self.domain-xml.mkDomainVFIOTemplateXml {
-      inherit name seedIso;
+      inherit hardware name seedIso;
       inherit (cfg)
         uuid
         mac

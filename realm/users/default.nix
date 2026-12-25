@@ -50,7 +50,6 @@ mkFlakeModule.withNixosModule
           tmux
           ripgrep
           bat
-          code2prompt
         ];
 
         # 3. Automatically map each user's declared roles to the host's granted groups
