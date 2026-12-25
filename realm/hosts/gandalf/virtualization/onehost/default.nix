@@ -175,11 +175,11 @@ let
           continue
         fi
         case "$arg" in
-          -t|--target-dir|-m|--manifest)
+          -t|--target-dir)
             EXTRA_ARGS+=("$arg")
             EXPECT_VAL=1
             ;;
-          --target-dir=*|--manifest=*|-*)
+          --target-dir=*|-*)
             EXTRA_ARGS+=("$arg")
             ;;
           *)

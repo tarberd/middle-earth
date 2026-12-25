@@ -7,7 +7,6 @@
 }:
 let
   pkgs = nixpkgs.legacyPackages.x86_64-linux;
-  lib = pkgs.lib;
   net = flake.realm.network;
   onehostApps = flake.realm.hosts.gandalf.virtualization.onehost.apps;
 
@@ -66,17 +65,14 @@ let
       ]
       ++ extraRuntimeInputs;
       text = ''
-        set -euo pipefail
-
         IDENTITY=""
         OUTPUT_PATH="${defaultOutput}"
-        RAW_OUTPUT=""
         IMAGE_DIR=""
         PRIVILEGED=0
 
         while [ "$#" -gt 0 ]; do
           case "$1" in
-            --identity|--output|--raw-output|--_image-dir)
+            --identity|--output|--_image-dir)
               if [ "$#" -lt 2 ]; then
                 echo "Missing value for argument: $1" >&2
                 exit 1
@@ -84,7 +80,6 @@ let
               case "$1" in
                 --identity) IDENTITY="$2" ;;
                 --output) OUTPUT_PATH="$2" ;;
-                --raw-output) RAW_OUTPUT="$2" ;;
                 --_image-dir) IMAGE_DIR="$2" ;;
               esac
               shift 2
@@ -94,7 +89,7 @@ let
               shift
               ;;
             -h|--help)
-              echo "Usage: ${name} [--identity <ssh-private-key>] [--output <path>] [--raw-output <path>]"
+              echo "Usage: ${name} [--identity <ssh-private-key>] [--output <path>]"
               exit 0
               ;;
             *)
@@ -116,11 +111,7 @@ let
           echo "==> Building diskoImages for ${flakeAttr}..."
           IMAGE_DIR="$(nix build --no-link --print-out-paths ".#nixosConfigurations.${flakeAttr}.config.system.build.diskoImages")"
 
-          ARGS=(--_privileged --_image-dir "$IMAGE_DIR" --identity "$IDENTITY" --output "$OUTPUT_PATH")
-          if [ -n "$RAW_OUTPUT" ]; then
-            ARGS+=(--raw-output "$RAW_OUTPUT")
-          fi
-          exec sudo "$0" "''${ARGS[@]}"
+          exec sudo "$0" --_privileged --_image-dir "$IMAGE_DIR" --identity "$IDENTITY" --output "$OUTPUT_PATH"
         fi
 
         WORKDIR="$(mktemp -d)"
@@ -179,16 +170,6 @@ let
         losetup -d "$LOOP_DEV"
         LOOP_DEV=""
 
-        if [ -n "$RAW_OUTPUT" ]; then
-          mkdir -p "$(dirname "$RAW_OUTPUT")"
-          mv "$WORKDIR/disk1.raw" "$RAW_OUTPUT"
-          if [ -n "''${SUDO_UID:-}" ] && [ -n "''${SUDO_GID:-}" ]; then
-            chown "$SUDO_UID:$SUDO_GID" "$RAW_OUTPUT"
-          fi
-          echo "==> Wrote ready-to-flash raw image to $RAW_OUTPUT"
-          exit 0
-        fi
-
         mkdir -p "$(dirname "$OUTPUT_PATH")"
         ${finalizeScript}
       '';
@@ -226,11 +207,7 @@ let
           mv "$TMP_OUTPUT" "$OUTPUT_PATH"
           TMP_OUTPUT=""
           echo "==> Starting ${libvirtDomain}..."
-          if systemctl cat "${libvirtDomain}-vm.service" >/dev/null 2>&1; then
-            systemctl restart "${libvirtDomain}-vm.service"
-          else
-            virsh -c qemu:///system start "${libvirtDomain}"
-          fi
+          systemctl restart "${libvirtDomain}-vm.service"
         else
           mv "$TMP_OUTPUT" "$OUTPUT_PATH"
           TMP_OUTPUT=""

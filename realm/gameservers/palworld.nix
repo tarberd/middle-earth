@@ -207,7 +207,7 @@ let
       echo "==> [2/5] Waiting for network connectivity in builder container..."
       CONNECTED=0
       for _ in $(seq 1 45); do
-        if incus exec "$BUILDER" -- ping -c 1 -W 1 8.8.8.8 >/dev/null 2>&1; then
+        if incus exec "$BUILDER" -- ping -c 1 -W 1 ${builtins.head flake.realm.network.upstreamDns} >/dev/null 2>&1; then
           CONNECTED=1
           break
         fi

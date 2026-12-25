@@ -33,27 +33,16 @@ mkFlakeModule { } (
         text = ''
           ${preInitScript}
           TOFU_ROOT="${storage.stateDir "tofu"}"
-          if [ -n "''${TOFU_STATE_DIR:-}" ]; then
-            STATE_DIR="$TOFU_STATE_DIR"
-            mkdir -p "$STATE_DIR"
-          else
-            if ! mountpoint -q "${storage.state}"; then
-              echo "[ERROR] ${storage.state} is not mounted; refusing to read or write OpenTofu state on rootfs." >&2
-              exit 1
-            fi
-            if [ ! -d "$TOFU_ROOT" ]; then
-              echo "[ERROR] $TOFU_ROOT does not exist. Run 'nixos-rebuild switch' first so it is provisioned as a Btrfs subvolume." >&2
-              exit 1
-            fi
-            STATE_DIR="$TOFU_ROOT/${stateSubdir}"
-            LEGACY_STATE="''${XDG_STATE_HOME:-$HOME/.local/state}/middle-earth/${stateSubdir}/terraform.tfstate"
-            if [ ! -f "$STATE_DIR/terraform.tfstate" ] && [ -f "$LEGACY_STATE" ]; then
-              echo "[ERROR] Legacy OpenTofu state found at $LEGACY_STATE but $STATE_DIR/terraform.tfstate is missing." >&2
-              echo "Migrate your state files into $STATE_DIR before running ${namePrefix}-${op}." >&2
-              exit 1
-            fi
-            mkdir -p "$STATE_DIR"
+          if ! mountpoint -q "${storage.state}"; then
+            echo "[ERROR] ${storage.state} is not mounted; refusing to read or write OpenTofu state on rootfs." >&2
+            exit 1
           fi
+          if [ ! -d "$TOFU_ROOT" ]; then
+            echo "[ERROR] $TOFU_ROOT does not exist. Run 'nixos-rebuild switch' first so it is provisioned as a Btrfs subvolume." >&2
+            exit 1
+          fi
+          STATE_DIR="$TOFU_ROOT/${stateSubdir}"
+          mkdir -p "$STATE_DIR"
           ${lib.optionalString (op == "apply") preApplyScript}
           ln -sf "${terraformConfiguration}" "$STATE_DIR/config.tf.json"
           cd "$STATE_DIR"
