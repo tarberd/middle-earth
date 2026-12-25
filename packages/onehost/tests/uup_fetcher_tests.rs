@@ -15,6 +15,7 @@ use onehost::image::uup::{
     parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
 };
 use onehost::storage::QemuImgStorage;
+use onehost::xdg::{XdgBaseDirectories, XdgDirectoryResolutionError};
 
 const SHARED_SHA1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const JA_JP_SHA1: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -876,4 +877,32 @@ fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master
 
     assert!(fixture.expected_iso_path().exists());
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));
+}
+
+#[test]
+fn test_uup_package_fetcher_propagates_injected_xdg_resolution_error() {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let storage = QemuImgStorage::new();
+    let invalid_xdg = XdgBaseDirectories::from_environment_lookup(|key| match key {
+        "XDG_CACHE_HOME" => Some("relative/cache/path".to_string()),
+        _ => None,
+    });
+
+    let fetcher = UupPackageFetcher::new(&storage).with_xdg_directories(&invalid_xdg);
+    let iso_tag = "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/r1"
+        .parse()
+        .expect("valid iso tag");
+    let mut progress = Vec::new();
+    let error = fetcher
+        .materialize_packages(&iso_tag, &temp.path().join("uups"), &mut progress)
+        .expect_err("relative XDG_CACHE_HOME must fail instead of falling back to process env");
+
+    assert!(matches!(
+        error,
+        UupPackageFetchError::CacheDirectoryResolutionError(
+            XdgDirectoryResolutionError::RelativePathNotAllowed {
+                ref variable_name, ..
+            }
+        ) if variable_name == "XDG_CACHE_HOME"
+    ));
 }

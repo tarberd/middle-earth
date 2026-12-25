@@ -1127,13 +1127,9 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
 
 fn build_image_builder_with_xdg<'a>(
     storage: &'a QemuImgStorage,
-    xdg_directories: &XdgBaseDirectories,
+    xdg_directories: &'a XdgBaseDirectories,
 ) -> ImageBuilder<'a> {
-    let package_fetcher =
-        match UupPackageFetcher::new(storage).with_xdg_directories(xdg_directories) {
-            Ok(configured) => configured,
-            Err(_) => UupPackageFetcher::new(storage),
-        };
+    let package_fetcher = UupPackageFetcher::new(storage).with_xdg_directories(xdg_directories);
     let base_iso_builder = BaseIsoBuilder::new(storage).with_package_fetcher(package_fetcher);
     ImageBuilder::new(storage).with_base_iso_builder(base_iso_builder)
 }

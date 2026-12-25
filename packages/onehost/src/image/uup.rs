@@ -198,6 +198,7 @@ pub struct UupPackageFetcher<'a> {
     pub curl_binary_path: PathBuf,
     pub aria2c_binary_path: PathBuf,
     pub uup_cache_dir: Option<PathBuf>,
+    pub xdg_directories: Option<&'a XdgBaseDirectories>,
     pub staging_parent_dir: Option<PathBuf>,
 }
 
@@ -209,6 +210,7 @@ impl<'a> UupPackageFetcher<'a> {
             curl_binary_path: PathBuf::from("curl"),
             aria2c_binary_path: PathBuf::from("aria2c"),
             uup_cache_dir: None,
+            xdg_directories: None,
             staging_parent_dir: None,
         }
     }
@@ -237,13 +239,12 @@ impl<'a> UupPackageFetcher<'a> {
         }
     }
 
-    /// Functional builder: resolves the UUP blob cache root from an injected `XdgBaseDirectories`.
-    pub fn with_xdg_directories(
-        self,
-        xdg_directories: &XdgBaseDirectories,
-    ) -> Result<Self, XdgDirectoryResolutionError> {
-        let uup_cache_dir = xdg_directories.onehost_cache_directory()?.join("uup");
-        Ok(self.with_cache_dir(uup_cache_dir))
+    /// Functional builder: injects an `XdgBaseDirectories` resolver evaluated lazily when fetching UUP packages.
+    pub fn with_xdg_directories(self, xdg_directories: &'a XdgBaseDirectories) -> Self {
+        Self {
+            xdg_directories: Some(xdg_directories),
+            ..self
+        }
     }
 
     /// Functional builder: overrides the parent directory for ephemeral `aria2c` staging workspaces.
@@ -444,9 +445,10 @@ impl<'a> UupPackageFetcher<'a> {
     }
 
     fn resolve_sha1_cache_dir(&self) -> Result<PathBuf, UupPackageFetchError> {
-        let uup_cache_root = match self.uup_cache_dir {
-            Some(ref custom_cache_dir) => custom_cache_dir.clone(),
-            None => XdgBaseDirectories::from_process_environment()
+        let uup_cache_root = match (&self.uup_cache_dir, self.xdg_directories) {
+            (Some(custom_cache_dir), _) => custom_cache_dir.clone(),
+            (None, Some(xdg)) => xdg.onehost_cache_directory()?.join("uup"),
+            (None, None) => XdgBaseDirectories::from_process_environment()
                 .onehost_cache_directory()?
                 .join("uup"),
         };
