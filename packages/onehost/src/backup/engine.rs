@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::backup::BackupError;
+use crate::backup::archive::BackupAbsent;
 use crate::backup::guard::{ActiveSnapshotInfo, SnapshotCleanupGuard};
 use crate::backup::model::{
     BackupConsistencyLevel, BackupManifest, BackupOptions, DiskBackupEntry,
@@ -158,13 +159,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             nvram_filename: "nvram.fd".to_string(),
         };
 
-        let manifest_json = serde_json::to_string_pretty(&manifest)?;
-        self.storage.write_file(
-            &target_backup_directory.join("manifest.json"),
-            &manifest_json,
-        )?;
+        let committed = BackupAbsent {
+            backup_dir: target_backup_directory.to_path_buf(),
+        }
+        .commit_manifest(self.storage, manifest)?;
 
-        Ok(manifest)
+        Ok(committed.manifest)
     }
 
     fn recover_dangling_active_snapshots(

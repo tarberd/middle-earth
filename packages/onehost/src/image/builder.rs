@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::config::model::OnehostManifest;
+use crate::image::artifact::{
+    BaseImageStoreState, IsoArtifactState, observe_base_image_in_store, observe_iso_artifact,
+};
 use crate::image::iso_builder::{BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder};
 use crate::image::qemu::{
     QemuRunnerError, SwtpmConfig, build_ahci_cdrom_arguments, execute_headless_qemu,
@@ -12,7 +15,6 @@ use crate::image::qemu::{
 use crate::image::tag::{
     FlavorResolutionError, ImagePathResolver, ImageTagParseError, ImageTagSpecification,
 };
-use crate::image::uup::is_non_empty_file;
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Serial sentinel emitted by guest provisioning immediately before Sysprep shutdown.
@@ -288,7 +290,10 @@ impl<'a> ImageBuilder<'a> {
     ) -> Result<PathBuf, ImageBuilderError> {
         let release_tuple = image_tag.release_tuple();
         if let Some(ref explicit_iso_path) = options.iso_path {
-            let iso_exists = is_non_empty_file(explicit_iso_path);
+            let iso_exists = matches!(
+                observe_iso_artifact(explicit_iso_path),
+                IsoArtifactState::Present(_)
+            );
             (iso_exists)
                 .then(|| explicit_iso_path.clone())
                 .ok_or_else(|| ImageBuilderError::IsoNotFound {
@@ -316,18 +321,21 @@ impl<'a> ImageBuilder<'a> {
             let candidate_path =
                 ImagePathResolver::resolve_depot_iso_path(&manifest.storage.depot_iso_dir, iso_tag);
 
-            if is_non_empty_file(&candidate_path) {
-                Ok(candidate_path)
-            } else if let Some(ref iso_builder) = self.base_iso_builder {
-                match iso_builder.ensure_iso(&manifest.storage, iso_tag)? {
-                    BaseIsoBuildOutcome::AlreadyExists { iso_path }
-                    | BaseIsoBuildOutcome::Built { iso_path } => Ok(iso_path),
+            match observe_iso_artifact(&candidate_path) {
+                IsoArtifactState::Present(present) => Ok(present.iso_path),
+                IsoArtifactState::Absent(_) => {
+                    if let Some(ref iso_builder) = self.base_iso_builder {
+                        match iso_builder.ensure_iso(&manifest.storage, iso_tag)? {
+                            BaseIsoBuildOutcome::AlreadyExists { iso_path }
+                            | BaseIsoBuildOutcome::Built { iso_path } => Ok(iso_path),
+                        }
+                    } else {
+                        Err(ImageBuilderError::IsoNotFound {
+                            iso_directory: manifest.storage.depot_iso_dir.clone(),
+                            release_tuple: iso_tag.to_string(),
+                        })
+                    }
                 }
-            } else {
-                Err(ImageBuilderError::IsoNotFound {
-                    iso_directory: manifest.storage.depot_iso_dir.clone(),
-                    release_tuple: iso_tag.to_string(),
-                })
             }
         }
     }
@@ -413,17 +421,22 @@ impl<'a> ImageBuilder<'a> {
             .depot_store_dir
             .join(&golden_master_filename);
 
-        // 2. Preflight guardrail: check if base image already exists (immutable store)
-        let master_already_exists = self.storage.inspect_image(&destination_master_path).is_ok();
-        if master_already_exists {
-            tracing::info!(
-                path = %destination_master_path.display(),
-                "Golden master already exists in depot store; skipping build"
-            );
-            Ok(ImageBuildOutcome::AlreadyExists {
-                golden_master_path: destination_master_path,
-            })
-        } else {
+        // 2. Preflight guardrail: observe depot store state (immutable store)
+        let destination_master_path =
+            match observe_base_image_in_store(self.storage, &destination_master_path) {
+                BaseImageStoreState::InStore(in_store) => {
+                    tracing::info!(
+                        path = %in_store.store_path.display(),
+                        "Golden master already exists in depot store; skipping build"
+                    );
+                    return Ok(ImageBuildOutcome::AlreadyExists {
+                        golden_master_path: in_store.store_path,
+                    });
+                }
+                BaseImageStoreState::Absent(absent) => absent.store_path,
+            };
+
+        {
             // 3. Locate required Windows installation ISO (Stage 1 builds and cleans its own scratch before returning)
             let win_iso_path = self.resolve_iso_path(manifest, image_tag, options)?;
 

@@ -1,4 +1,5 @@
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
+use crate::image::artifact::ensure_pool_base_cached;
 use crate::lifecycle::state::{
     AbsentState, ConvergedState, OrphanState, PoolDriftedState, RecreateState, RemovedState,
     XmlDriftedState,
@@ -49,25 +50,18 @@ impl AbsentState {
             "Creating instance"
         );
 
-        storage
-            .inspect_image(&desired.base_cache_path)
-            .is_err()
-            .then(|| {
-                tracing::info!(
-                    source = %desired.golden_master_path.display(),
-                    destination = %desired.base_cache_path.display(),
-                    "Caching base image into target storage pool"
-                );
-                storage.copy_base_image(&desired.golden_master_path, &desired.base_cache_path)
-            })
-            .transpose()?;
+        let cached_base = ensure_pool_base_cached(
+            storage,
+            &desired.golden_master_path,
+            &desired.base_cache_path,
+        )?;
 
         tracing::info!(
             overlay = %desired.overlay_path.display(),
-            backing = %desired.base_cache_path.display(),
+            backing = %cached_base.pool_cache_path.display(),
             "Creating copy-on-write overlay"
         );
-        storage.create_cow_overlay(&desired.base_cache_path, &desired.overlay_path)?;
+        storage.create_cow_overlay(&cached_base.pool_cache_path, &desired.overlay_path)?;
         storage.initialize_nvram(&desired.nvram_template_path, &desired.nvram_path)?;
         hypervisor.define_domain(&desired.concrete_xml)?;
         hypervisor.pool_refresh(&desired.target_pool)?;
@@ -123,13 +117,13 @@ impl RecreateState {
             Err(error) => Err(error),
         }?;
 
-        storage
-            .inspect_image(&desired.base_cache_path)
-            .is_err()
-            .then(|| storage.copy_base_image(&desired.golden_master_path, &desired.base_cache_path))
-            .transpose()?;
+        let cached_base = ensure_pool_base_cached(
+            storage,
+            &desired.golden_master_path,
+            &desired.base_cache_path,
+        )?;
 
-        storage.create_cow_overlay(&desired.base_cache_path, &desired.overlay_path)?;
+        storage.create_cow_overlay(&cached_base.pool_cache_path, &desired.overlay_path)?;
         storage.initialize_nvram(&desired.nvram_template_path, &desired.nvram_path)?;
         hypervisor.define_domain(&desired.concrete_xml)?;
         hypervisor.pool_refresh(&desired.target_pool)?;
@@ -159,18 +153,16 @@ impl PoolDriftedState {
             "Relocating instance storage pool"
         );
 
-        storage
-            .inspect_image(&self.target_base_cache_path)
-            .is_err()
-            .then(|| {
-                storage.copy_base_image(&self.golden_master_path, &self.target_base_cache_path)
-            })
-            .transpose()?;
+        let cached_target_base = ensure_pool_base_cached(
+            storage,
+            &self.golden_master_path,
+            &self.target_base_cache_path,
+        )?;
 
         storage.move_file_safely(&self.source_overlay_path, &self.target_overlay_path)?;
         storage.rebase_overlay(
             &self.target_overlay_path,
-            &self.target_base_cache_path,
+            &cached_target_base.pool_cache_path,
             true,
         )?;
         hypervisor.define_domain(&self.concrete_xml)?;

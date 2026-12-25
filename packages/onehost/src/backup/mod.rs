@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod engine;
 pub mod guard;
 pub mod model;
@@ -11,6 +12,7 @@ use crate::domain::element::DomainXmlParseError;
 use crate::hypervisor::traits::{DomainState, HypervisorError};
 use crate::storage::StorageError;
 
+pub use archive::{BackupAbsent, BackupArchiveState, BackupCommitted, observe_backup_archive};
 pub use engine::{
     BackupEngine, format_epoch_seconds_to_backup_dir_name, generate_utc_backup_dir_name,
 };

@@ -1,9 +1,15 @@
+pub mod artifact;
 pub mod builder;
 pub mod iso_builder;
 pub mod qemu;
 pub mod tag;
 pub mod uup;
 
+pub use artifact::{
+    BaseAbsent, BaseImageStoreState, BaseInStore, IsoAbsent, IsoArtifactState, IsoPresent,
+    PoolBaseAbsent, PoolBaseCacheState, PoolBaseCached, ensure_pool_base_cached,
+    observe_base_image_in_store, observe_iso_artifact, observe_pool_base_cache,
+};
 pub use builder::{ImageBuildOptions, ImageBuildOutcome, ImageBuilder, ImageBuilderError};
 pub use iso_builder::{
     BaseIsoBuildError, BaseIsoBuildOutcome, BaseIsoBuilder, UupPreparedMetadata,

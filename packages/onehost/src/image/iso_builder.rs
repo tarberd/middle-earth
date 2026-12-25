@@ -6,6 +6,7 @@ use std::process::Command;
 use thiserror::Error;
 
 use crate::config::model::StorageDirectoriesConfiguration;
+use crate::image::artifact::{IsoAbsent, IsoArtifactState, IsoPresent, observe_iso_artifact};
 use crate::image::qemu::{
     QemuRunnerError, build_ahci_cdrom_arguments, execute_headless_qemu, run_streaming_command,
 };
@@ -450,16 +451,36 @@ impl<'a> BaseIsoBuilder<'a> {
         let final_iso_path =
             ImagePathResolver::resolve_depot_iso_path(&storage_config.depot_iso_dir, iso_tag);
 
-        if is_non_empty_file(&final_iso_path) {
-            tracing::info!(
-                path = %final_iso_path.display(),
-                "Windows installation ISO already cached in depot"
-            );
-            Ok(BaseIsoBuildOutcome::AlreadyExists {
-                iso_path: final_iso_path,
-            })
-        } else {
-            self.build_and_promote_iso(storage_config, iso_tag, final_iso_path, progress_sink)
+        match observe_iso_artifact(&final_iso_path) {
+            IsoArtifactState::Present(present) => {
+                tracing::info!(
+                    path = %present.iso_path.display(),
+                    "Windows installation ISO already cached in depot"
+                );
+                Ok(BaseIsoBuildOutcome::AlreadyExists {
+                    iso_path: present.iso_path,
+                })
+            }
+            IsoArtifactState::Absent(absent) => {
+                let promoted =
+                    self.promote_absent_iso(absent, storage_config, iso_tag, progress_sink)?;
+                Ok(BaseIsoBuildOutcome::Built {
+                    iso_path: promoted.iso_path,
+                })
+            }
+        }
+    }
+
+    fn promote_absent_iso<W: Write + Send>(
+        &self,
+        absent: IsoAbsent,
+        storage_config: &StorageDirectoriesConfiguration,
+        iso_tag: &IsoTagSpecification,
+        progress_sink: &mut W,
+    ) -> Result<IsoPresent, BaseIsoBuildError> {
+        match self.build_and_promote_iso(storage_config, iso_tag, absent.iso_path, progress_sink)? {
+            BaseIsoBuildOutcome::Built { iso_path }
+            | BaseIsoBuildOutcome::AlreadyExists { iso_path } => Ok(IsoPresent { iso_path }),
         }
     }
 

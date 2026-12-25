@@ -2,12 +2,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::backup::RestoreError;
-use crate::backup::model::{BackupManifest, RestoreOptions};
+use crate::backup::archive::{BackupArchiveState, observe_backup_archive};
+use crate::backup::model::RestoreOptions;
 use crate::config::model::OnehostManifest;
 use crate::domain::element::DomainXmlElement;
 use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
-use crate::storage::QemuImgStorage;
+use crate::image::artifact::{
+    BaseImageStoreState, PoolBaseCacheState, observe_base_image_in_store, observe_pool_base_cache,
+};
+use crate::storage::{QemuImgStorage, StorageError};
 
 /// Engine orchestrating single-command disaster recovery and instance restoration from backups.
 pub struct RestoreEngine<'a, H: Hypervisor> {
@@ -31,11 +35,15 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
         options: &RestoreOptions,
         manifest_config: Option<&OnehostManifest>,
     ) -> Result<(), RestoreError> {
-        let manifest_content = self
-            .storage
-            .read_file(&backup_directory.join("manifest.json"))?;
-
-        let manifest: BackupManifest = serde_json::from_str(&manifest_content)?;
+        let committed_backup = match observe_backup_archive(self.storage, backup_directory)? {
+            BackupArchiveState::Committed(committed) => committed,
+            BackupArchiveState::Absent(absent) => {
+                return Err(RestoreError::from(StorageError::SourceFileNotFound {
+                    path: absent.backup_dir.join("manifest.json"),
+                }));
+            }
+        };
+        let manifest = committed_backup.manifest;
 
         (!manifest.disks.is_empty())
             .then_some(())
@@ -92,34 +100,38 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
         {
             let base_cache_path = pool_directory_path.join(golden_master_filename);
 
-            let is_already_cached = self.storage.inspect_image(&base_cache_path).is_ok();
-            if is_already_cached {
-                verify_checksum(&base_cache_path)?;
-            } else {
-                let depot_store_directory = options.depot_store_dir.as_deref().or_else(|| {
-                    manifest_config.map(|config| config.storage.depot_store_dir.as_path())
-                });
+            let cached_base = match observe_pool_base_cache(self.storage, &base_cache_path) {
+                PoolBaseCacheState::Cached(cached) => {
+                    verify_checksum(&cached.pool_cache_path)?;
+                    cached
+                }
+                PoolBaseCacheState::Absent(absent) => {
+                    let depot_store_directory = options.depot_store_dir.as_deref().or_else(|| {
+                        manifest_config.map(|config| config.storage.depot_store_dir.as_path())
+                    });
 
-                let depot_master_path = depot_store_directory
-                    .map(|directory| directory.join(golden_master_filename))
-                    .ok_or_else(|| RestoreError::BaseImageNotFound {
-                        path: base_cache_path.clone(),
-                    })?;
+                    let depot_master_path = depot_store_directory
+                        .map(|directory| directory.join(golden_master_filename))
+                        .ok_or_else(|| RestoreError::BaseImageNotFound {
+                            path: absent.pool_cache_path.clone(),
+                        })?;
 
-                let depot_master_exists = self.storage.inspect_image(&depot_master_path).is_ok();
-                depot_master_exists.then_some(()).ok_or_else(|| {
-                    RestoreError::BaseImageNotFound {
-                        path: depot_master_path.clone(),
-                    }
-                })?;
+                    let store_base =
+                        match observe_base_image_in_store(self.storage, &depot_master_path) {
+                            BaseImageStoreState::InStore(in_store) => in_store,
+                            BaseImageStoreState::Absent(missing) => {
+                                return Err(RestoreError::BaseImageNotFound {
+                                    path: missing.store_path,
+                                });
+                            }
+                        };
 
-                verify_checksum(&depot_master_path)?;
+                    verify_checksum(&store_base.store_path)?;
+                    store_base.cache_in_pool(self.storage, absent)?
+                }
+            };
 
-                self.storage
-                    .copy_base_image(&depot_master_path, &base_cache_path)?;
-            }
-
-            Some(base_cache_path)
+            Some(cached_base.pool_cache_path)
         } else {
             None
         };

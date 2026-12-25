@@ -5,8 +5,10 @@ use crate::config::model::{InstanceConfiguration, OnehostManifest};
 use crate::domain::diff::DomainXmlDiffer;
 use crate::domain::template::{DomainTemplateEngine, DomainTemplateInjectionParameters};
 use crate::hypervisor::traits::Hypervisor;
+use crate::image::artifact::{
+    BaseImageStoreState, IsoArtifactState, observe_base_image_in_store, observe_iso_artifact,
+};
 use crate::image::tag::{FlavorResolutionError, ImagePathResolver, ImageTagSpecification};
-use crate::image::uup::is_non_empty_file;
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle::LifecycleError;
@@ -439,7 +441,12 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
 
         let prerequisite_build = action
             .required_golden_master_path()
-            .filter(|required_master| self.storage.inspect_image(required_master).is_err())
+            .and_then(|required_master| {
+                match observe_base_image_in_store(self.storage, required_master) {
+                    BaseImageStoreState::InStore(_) => None,
+                    BaseImageStoreState::Absent(absent) => Some(absent.store_path),
+                }
+            })
             .map(|required_master| {
                 let iso_tag = manifest
                     .resolve_iso_for_image(&instance_configuration.image)
@@ -463,11 +470,14 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     &manifest.storage.depot_iso_dir,
                     iso_tag,
                 );
-                let iso_fetch_required = !is_non_empty_file(&depot_iso_path);
+                let iso_fetch_required = matches!(
+                    observe_iso_artifact(&depot_iso_path),
+                    IsoArtifactState::Absent(_)
+                );
 
                 Ok::<PrerequisiteImageBuildAction, LifecycleError>(PrerequisiteImageBuildAction {
                     image_tag: instance_configuration.image.clone(),
-                    golden_master_path: required_master.to_path_buf(),
+                    golden_master_path: required_master,
                     depot_iso_path,
                     iso_fetch_required,
                 })
