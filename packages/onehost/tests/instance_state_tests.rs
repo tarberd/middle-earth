@@ -446,6 +446,8 @@ fn test_quiescent_witness_and_typed_state_transitions() {
 
     let converged_recreated = RecreateState {
         reason: "rebuild".to_string(),
+        previous_overlay_path: None,
+        previous_pool: None,
         desired: desired_b.clone(),
     }
     .recreate(&quiescent, &storage)

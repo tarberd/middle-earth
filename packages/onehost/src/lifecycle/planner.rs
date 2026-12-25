@@ -344,6 +344,8 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                 "Primary overlay disk '{}' is missing on disk (forces replacement)",
                                 path.display()
                             ),
+                            previous_overlay_path: None,
+                            previous_pool: None,
                             desired: broken.desired,
                         })
                     }
@@ -376,6 +378,8 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                     "OS disk '{target_device}' is detached and overlay '{}' does not match base image '{expected_base_filename}' (forces replacement)",
                                     broken.desired.overlay_path.display()
                                 ),
+                                previous_overlay_path: None,
+                                previous_pool: None,
                                 desired: broken.desired,
                             }),
                             Err(StorageError::SourceFileNotFound { .. }) => {
@@ -384,6 +388,8 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                         "OS disk '{target_device}' is detached and target overlay '{}' is missing on disk (forces replacement)",
                                         broken.desired.overlay_path.display()
                                     ),
+                                    previous_overlay_path: None,
+                                    previous_pool: None,
                                     desired: broken.desired,
                                 })
                             }

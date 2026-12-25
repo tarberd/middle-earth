@@ -102,6 +102,8 @@ impl RecreateState {
         storage: &QemuImgStorage,
     ) -> Result<ConvergedState, LifecycleError> {
         let desired = self.desired;
+        let previous_overlay_path = self.previous_overlay_path;
+        let previous_pool = self.previous_pool;
         let hypervisor = hv.inner();
 
         tracing::info!(
@@ -115,6 +117,13 @@ impl RecreateState {
             Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
             Err(error) => Err(error),
         }?;
+
+        if let Some(ref old_overlay) = previous_overlay_path {
+            match storage.delete_image(old_overlay) {
+                Ok(()) | Err(StorageError::SourceFileNotFound { .. }) => Ok(()),
+                Err(error) => Err(error),
+            }?;
+        }
 
         match storage.delete_image(&desired.overlay_path) {
             Ok(()) | Err(StorageError::SourceFileNotFound { .. }) => Ok(()),
@@ -130,6 +139,11 @@ impl RecreateState {
         storage.create_cow_overlay(&cached_base.pool_cache_path, &desired.overlay_path)?;
         storage.initialize_nvram(&desired.nvram_template_path, &desired.nvram_path)?;
         hypervisor.define_domain(&desired.concrete_xml)?;
+        if let Some(ref old_pool) = previous_pool
+            && old_pool != &desired.target_pool
+        {
+            hypervisor.pool_refresh(old_pool)?;
+        }
         hypervisor.pool_refresh(&desired.target_pool)?;
 
         tracing::info!(instance = %desired.instance_name, "Instance recreated");

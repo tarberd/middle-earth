@@ -131,6 +131,10 @@ pub struct PoolDriftedState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecreateState {
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_overlay_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_pool: Option<String>,
     #[serde(flatten)]
     pub desired: DesiredInstance,
 }
@@ -278,10 +282,22 @@ where
     F: Fn(&Path) -> Option<String>,
 {
     if !backing_matches_desired_base(backing_file, &desired, expected_base_filename) {
+        let (previous_overlay_path, previous_pool) =
+            if active_disk_path != desired.overlay_path.as_path() {
+                (
+                    Some(active_disk_path.to_path_buf()),
+                    active_disk_path.parent().and_then(&resolve_pool_name),
+                )
+            } else {
+                (None, None)
+            };
+
         return Ok(ReconciledInstanceState::BaseImageDrifted(RecreateState {
             reason: format!(
                 "Base image changed to '{expected_base_filename}' (forces replacement)"
             ),
+            previous_overlay_path,
+            previous_pool,
             desired,
         }));
     }

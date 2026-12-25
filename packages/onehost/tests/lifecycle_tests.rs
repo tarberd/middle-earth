@@ -239,6 +239,8 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
         prerequisite_image_builds: Vec::new(),
         actions: vec![InstancePlanAction::Recreate(RecreateState {
             reason: "Base image changed (forces replacement)".to_string(),
+            previous_overlay_path: None,
+            previous_pool: None,
             desired: DesiredInstance {
                 instance_name: "win11-gollum".to_string(),
                 concrete_xml: CONCRETE_XML.to_string(),
@@ -1064,5 +1066,105 @@ fn test_apply_relocate_storage_pool_preserves_source_overlay_if_define_fails() {
             .get("win11-gollum")
             .map(|d| d.xml.as_str()),
         Some(CONCRETE_XML)
+    );
+}
+
+#[test]
+fn test_apply_recreate_unlinks_previous_pool_overlay_on_simultaneous_image_and_pool_change() {
+    let temp = tempdir().expect("create tempdir");
+    let depot_dir = temp.path().join("depot");
+    let old_pool_dir = temp.path().join("pool-old");
+    let new_pool_dir = temp.path().join("pool-new");
+    let nvram_dir = temp.path().join("nvram");
+    std::fs::create_dir_all(&depot_dir).expect("create depot");
+    std::fs::create_dir_all(&old_pool_dir).expect("create old pool");
+    std::fs::create_dir_all(&new_pool_dir).expect("create new pool");
+    std::fs::create_dir_all(&nvram_dir).expect("create nvram");
+
+    let storage = QemuImgStorage::new();
+    let old_base = old_pool_dir.join("base-r1.qcow2");
+    let old_overlay = old_pool_dir.join("win11-gollum.qcow2");
+    let new_master = depot_dir.join("base-r2.qcow2");
+    let new_base_cache = new_pool_dir.join("base-r2.qcow2");
+    let new_overlay = new_pool_dir.join("win11-gollum.qcow2");
+    let nvram_template = temp.path().join("OVMF_VARS.fd");
+    let nvram_path = nvram_dir.join("win11-gollum_VARS.fd");
+    std::fs::write(&nvram_template, b"NVRAM").expect("write nvram template");
+
+    storage
+        .create_empty_disk(&old_base, 20 * 1024 * 1024)
+        .expect("create old base");
+    storage
+        .create_cow_overlay(&old_base, &old_overlay)
+        .expect("create old overlay");
+    storage
+        .create_empty_disk(&new_master, 20 * 1024 * 1024)
+        .expect("create new master");
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml(
+            "pool-old",
+            format!(
+                "<pool type='dir'><name>pool-old</name><target><path>{}</path></target></pool>",
+                old_pool_dir.display()
+            ),
+        )
+        .with_pool_xml(
+            "pool-new",
+            format!(
+                "<pool type='dir'><name>pool-new</name><target><path>{}</path></target></pool>",
+                new_pool_dir.display()
+            ),
+        )
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            CONCRETE_XML,
+        );
+
+    let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
+        actions: vec![InstancePlanAction::Recreate(RecreateState {
+            reason: "Base image changed to 'base-r2.qcow2' (forces replacement)".to_string(),
+            previous_overlay_path: Some(old_overlay.clone()),
+            previous_pool: Some("pool-old".to_string()),
+            desired: DesiredInstance {
+                instance_name: "win11-gollum".to_string(),
+                concrete_xml: CONCRETE_XML.to_string(),
+                target_pool: "pool-new".to_string(),
+                overlay_path: new_overlay.clone(),
+                base_cache_path: new_base_cache.clone(),
+                golden_master_path: new_master,
+                nvram_path,
+                nvram_template_path: nvram_template,
+            },
+        })],
+        dangling_snapshots: Vec::new(),
+    };
+
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    applier
+        .apply(&plan)
+        .expect("recreate across pools succeeds");
+
+    assert!(
+        !old_overlay.exists(),
+        "previous pool's overlay must be unlinked during simultaneous image+pool recreate"
+    );
+    assert!(
+        new_overlay.exists(),
+        "new overlay must exist in target pool"
+    );
+    assert_eq!(
+        storage
+            .inspect_image(&new_overlay)
+            .expect("inspect new overlay")
+            .backing_file,
+        Some(new_base_cache)
     );
 }
