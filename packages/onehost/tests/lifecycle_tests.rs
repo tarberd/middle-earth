@@ -7,6 +7,9 @@ use onehost::lifecycle::LifecycleError;
 use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::destroyer::{DestroyOptions, DomainLifecycleDestroyer};
 use onehost::lifecycle::planner::{InstancePlanAction, OnehostPlan};
+use onehost::lifecycle::state::{
+    AbsentState, DesiredInstance, OrphanState, PoolDriftedState, RecreateState, XmlDriftedState,
+};
 use onehost::storage::qemu_img::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
 
@@ -76,16 +79,18 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
 
     let plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::Create {
-            instance_name: "win11-gollum".to_string(),
-            concrete_xml: CONCRETE_XML.to_string(),
-            target_pool: "default".to_string(),
-            overlay_path: overlay_path.clone(),
-            base_cache_path: base_cache_path.clone(),
-            golden_master_path,
-            nvram_path: nvram_path.clone(),
-            nvram_template_path,
-        }],
+        actions: vec![InstancePlanAction::Create(AbsentState {
+            desired: DesiredInstance {
+                instance_name: "win11-gollum".to_string(),
+                concrete_xml: CONCRETE_XML.to_string(),
+                target_pool: "default".to_string(),
+                overlay_path: overlay_path.clone(),
+                base_cache_path: base_cache_path.clone(),
+                golden_master_path,
+                nvram_path: nvram_path.clone(),
+                nvram_template_path,
+            },
+        })],
         dangling_snapshots: Vec::new(),
     };
 
@@ -161,11 +166,11 @@ fn test_apply_update_domain_xml_redefines_domain() {
     let updated_xml = "<domain><name>win11-gollum</name><vcpu>32</vcpu></domain>";
     let plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::UpdateDomainXml {
+        actions: vec![InstancePlanAction::UpdateDomainXml(XmlDriftedState {
             instance_name: "win11-gollum".to_string(),
             concrete_xml: updated_xml.to_string(),
             diff_summary: "Value mismatch at /domain/vcpu".to_string(),
-        }],
+        })],
         dangling_snapshots: Vec::new(),
     };
 
@@ -231,17 +236,19 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
 
     let plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::Recreate {
-            instance_name: "win11-gollum".to_string(),
+        actions: vec![InstancePlanAction::Recreate(RecreateState {
             reason: "Base image changed (forces replacement)".to_string(),
-            concrete_xml: CONCRETE_XML.to_string(),
-            target_pool: "default".to_string(),
-            overlay_path: old_overlay_path.clone(),
-            base_cache_path: new_base_cache_path.clone(),
-            golden_master_path: new_golden_master,
-            nvram_path: nvram_path.clone(),
-            nvram_template_path,
-        }],
+            desired: DesiredInstance {
+                instance_name: "win11-gollum".to_string(),
+                concrete_xml: CONCRETE_XML.to_string(),
+                target_pool: "default".to_string(),
+                overlay_path: old_overlay_path.clone(),
+                base_cache_path: new_base_cache_path.clone(),
+                golden_master_path: new_golden_master,
+                nvram_path: nvram_path.clone(),
+                nvram_template_path,
+            },
+        })],
         dangling_snapshots: Vec::new(),
     };
 
@@ -344,7 +351,7 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
 
     let plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::RelocateStoragePool {
+        actions: vec![InstancePlanAction::RelocateStoragePool(PoolDriftedState {
             instance_name: "win11-gollum".to_string(),
             source_pool: "default".to_string(),
             target_pool: "bulk-data".to_string(),
@@ -353,7 +360,7 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
             target_base_cache_path: target_base_cache_path.clone(),
             golden_master_path,
             concrete_xml: concrete_xml.clone(),
-        }],
+        })],
         dangling_snapshots: Vec::new(),
     };
 
@@ -428,11 +435,11 @@ fn test_apply_delete_action_deprovisions() {
 
     let delete_plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::Delete {
+        actions: vec![InstancePlanAction::Delete(OrphanState {
             instance_name: "win11-gollum".to_string(),
             target_pool: Some("default".to_string()),
             overlay_path: None,
-        }],
+        })],
         dangling_snapshots: Vec::new(),
     };
 

@@ -211,7 +211,7 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
     let initial_plan = planner.plan(&manifest).expect("initial plan must succeed");
     assert!(matches!(
         &initial_plan.actions[0],
-        InstancePlanAction::Create { .. }
+        InstancePlanAction::Create(_)
     ));
 
     applier
@@ -231,7 +231,7 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
     let idempotent_plan = planner.plan(&manifest).expect("idempotent plan");
     assert!(matches!(
         &idempotent_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 
     // 2. Perform offline backup
@@ -281,7 +281,7 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
     let post_disaster_plan = planner.plan(&manifest).expect("post disaster plan");
     assert!(matches!(
         &post_disaster_plan.actions[0],
-        InstancePlanAction::Create { .. }
+        InstancePlanAction::Create(_)
     ));
 
     // 4. Disaster Recovery: restore instance from staged backup
@@ -317,7 +317,7 @@ fn test_end_to_end_disaster_recovery_round_trip_offline() {
     assert_eq!(post_restore_plan.actions.len(), 1);
     assert!(matches!(
         &post_restore_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -437,7 +437,7 @@ fn test_end_to_end_disaster_recovery_round_trip_online() {
     let post_restore_plan = planner.plan(&manifest).expect("post restore plan");
     assert!(matches!(
         &post_restore_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -475,7 +475,7 @@ fn test_end_to_end_disaster_recovery_with_real_qemu_img_toolchain() {
     let idempotent_plan = planner.plan(&manifest).expect("idempotent plan");
     assert!(matches!(
         &idempotent_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 
     // 2. Backup instance into compressed thin archive
@@ -541,7 +541,7 @@ fn test_end_to_end_disaster_recovery_with_real_qemu_img_toolchain() {
     let post_restore_plan = planner.plan(&manifest).expect("post restore plan");
     assert!(matches!(
         &post_restore_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -617,7 +617,7 @@ fn test_end_to_end_disaster_recovery_missing_base_cache_automatic_repopulation()
     let post_restore_plan = planner.plan(&manifest).expect("post restore plan");
     assert!(matches!(
         &post_restore_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -662,7 +662,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
     let idempotent_plan = planner.plan(&manifest).expect("idempotent plan");
     assert!(matches!(
         &idempotent_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 
     // 2. Perform multi-disk backup
@@ -737,7 +737,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
     let post_restore_plan = planner.plan(&manifest).expect("post restore plan");
     assert!(matches!(
         &post_restore_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -1003,6 +1003,6 @@ fn test_disaster_recovery_roundtrip_with_virtio_vda_primary_disk() {
     let post_restore_plan = planner.plan(&manifest).expect("post restore virtio plan");
     assert!(matches!(
         post_restore_plan.actions.as_slice(),
-        [InstancePlanAction::NoOp { .. }]
+        [InstancePlanAction::NoOp(_)]
     ));
 }

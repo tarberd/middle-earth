@@ -8,6 +8,7 @@ use onehost::hypervisor::traits::{DomainInfo, DomainState, Hypervisor};
 use onehost::lifecycle::LifecycleError;
 use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::planner::{DomainLifecyclePlanner, InstancePlanAction, OnehostPlan};
+use onehost::lifecycle::state::{AbsentState, DesiredInstance};
 use onehost::storage::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
 
@@ -303,16 +304,18 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
 
     let plan = OnehostPlan {
         prerequisite_image_builds: Vec::new(),
-        actions: vec![InstancePlanAction::Create {
-            instance_name: "win11-gollum".to_string(),
-            concrete_xml: "<domain type='kvm'><name>win11-gollum</name></domain>".to_string(),
-            target_pool: "default".to_string(),
-            overlay_path: overlay_path.clone(),
-            base_cache_path: base_cache_path.clone(),
-            golden_master_path,
-            nvram_path: nvram_path.clone(),
-            nvram_template_path: fixture.manifest.storage.nvram_template.clone(),
-        }],
+        actions: vec![InstancePlanAction::Create(AbsentState {
+            desired: DesiredInstance {
+                instance_name: "win11-gollum".to_string(),
+                concrete_xml: "<domain type='kvm'><name>win11-gollum</name></domain>".to_string(),
+                target_pool: "default".to_string(),
+                overlay_path: overlay_path.clone(),
+                base_cache_path: base_cache_path.clone(),
+                golden_master_path,
+                nvram_path: nvram_path.clone(),
+                nvram_template_path: fixture.manifest.storage.nvram_template.clone(),
+            },
+        })],
         dangling_snapshots: Vec::new(),
     };
 

@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::lifecycle::LifecycleError;
 use crate::lifecycle::state::{
-    BrokenStorageReason, ObservedInstanceState, ObservedStorageState, observe_instance,
+    AbsentState, BrokenStorageReason, ConvergedState, DesiredInstance, ObservedInstanceState,
+    OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState, XmlDriftedState,
+    classify_clean_overlay_state, classify_instance, observe_instance,
 };
 use crate::storage::{QemuImgStorage, StorageError};
 
@@ -32,79 +34,35 @@ pub struct DanglingSnapshotAlert {
     pub snapshot_path: PathBuf,
 }
 
-/// Action to reconcile a declared instance.
+/// Action to reconcile a declared or orphan instance, directly wrapping its canonical source state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstancePlanAction {
-    Create {
-        instance_name: String,
-        concrete_xml: String,
-        target_pool: String,
-        overlay_path: PathBuf,
-        base_cache_path: PathBuf,
-        golden_master_path: PathBuf,
-        nvram_path: PathBuf,
-        nvram_template_path: PathBuf,
-    },
-    UpdateDomainXml {
-        instance_name: String,
-        concrete_xml: String,
-        diff_summary: String,
-    },
-    Recreate {
-        instance_name: String,
-        reason: String,
-        concrete_xml: String,
-        target_pool: String,
-        overlay_path: PathBuf,
-        base_cache_path: PathBuf,
-        golden_master_path: PathBuf,
-        nvram_path: PathBuf,
-        nvram_template_path: PathBuf,
-    },
-    RelocateStoragePool {
-        instance_name: String,
-        source_pool: String,
-        target_pool: String,
-        source_overlay_path: PathBuf,
-        target_overlay_path: PathBuf,
-        target_base_cache_path: PathBuf,
-        golden_master_path: PathBuf,
-        concrete_xml: String,
-    },
-    Delete {
-        instance_name: String,
-        target_pool: Option<String>,
-        overlay_path: Option<PathBuf>,
-    },
-    NoOp {
-        instance_name: String,
-    },
+    Create(AbsentState),
+    UpdateDomainXml(XmlDriftedState),
+    Recreate(RecreateState),
+    RelocateStoragePool(PoolDriftedState),
+    Delete(OrphanState),
+    NoOp(ConvergedState),
 }
 
 impl InstancePlanAction {
     pub fn instance_name(&self) -> &str {
         match self {
-            Self::Create { instance_name, .. }
-            | Self::UpdateDomainXml { instance_name, .. }
-            | Self::Recreate { instance_name, .. }
-            | Self::RelocateStoragePool { instance_name, .. }
-            | Self::Delete { instance_name, .. }
-            | Self::NoOp { instance_name } => instance_name,
+            Self::Create(state) => &state.desired.instance_name,
+            Self::UpdateDomainXml(state) => &state.instance_name,
+            Self::Recreate(state) => &state.desired.instance_name,
+            Self::RelocateStoragePool(state) => &state.instance_name,
+            Self::Delete(state) => &state.instance_name,
+            Self::NoOp(state) => &state.instance_name,
         }
     }
 
     pub fn required_golden_master_path(&self) -> Option<&Path> {
         match self {
-            Self::Create {
-                golden_master_path, ..
-            }
-            | Self::Recreate {
-                golden_master_path, ..
-            }
-            | Self::RelocateStoragePool {
-                golden_master_path, ..
-            } => Some(golden_master_path.as_path()),
-            Self::UpdateDomainXml { .. } | Self::Delete { .. } | Self::NoOp { .. } => None,
+            Self::Create(state) => Some(state.desired.golden_master_path.as_path()),
+            Self::Recreate(state) => Some(state.desired.golden_master_path.as_path()),
+            Self::RelocateStoragePool(state) => Some(state.golden_master_path.as_path()),
+            Self::UpdateDomainXml(_) | Self::Delete(_) | Self::NoOp(_) => None,
         }
     }
 }
@@ -250,11 +208,11 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                             .transpose()?
                             .flatten();
 
-                        Ok(Some(InstancePlanAction::Delete {
+                        Ok(Some(InstancePlanAction::Delete(OrphanState {
                             instance_name: domain_name,
                             target_pool,
                             overlay_path,
-                        }))
+                        })))
                     }
                     ObservedInstanceState::Absent | ObservedInstanceState::Defined(_) => Ok(None),
                 }
@@ -327,179 +285,157 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             &injection_parameters,
         )?;
 
+        let desired = DesiredInstance {
+            instance_name: instance_name.to_string(),
+            concrete_xml,
+            target_pool: effective_pool.to_string(),
+            overlay_path,
+            base_cache_path,
+            golden_master_path,
+            nvram_path,
+            nvram_template_path: manifest.storage.nvram_template.clone(),
+        };
+        let expected_base_filename =
+            ImagePathResolver::resolve_base_image_filename(&instance_configuration.image);
+
+        let resolve_pool_name = |directory_path: &Path| {
+            self.hypervisor
+                .resolve_pool_name_by_path(directory_path)
+                .ok()
+                .flatten()
+        };
+
         let observed_state = observe_instance(self.hypervisor, self.storage, instance_name)?;
+        let reconciled_state = classify_instance(
+            observed_state,
+            desired,
+            &expected_base_filename,
+            resolve_pool_name,
+        )?;
 
-        let (action, dangling_snapshot_alerts) = match observed_state {
-            ObservedInstanceState::Absent => {
-                let create_action = InstancePlanAction::Create {
-                    instance_name: instance_name.to_string(),
-                    concrete_xml,
-                    target_pool: effective_pool.to_string(),
-                    overlay_path,
-                    base_cache_path,
-                    golden_master_path: golden_master_path.clone(),
-                    nvram_path,
-                    nvram_template_path: manifest.storage.nvram_template.clone(),
-                };
-                Ok((create_action, Vec::new()))
+        let (action, dangling_snapshot_alerts) = match reconciled_state {
+            ReconciledInstanceState::Absent(state) => {
+                (InstancePlanAction::Create(state), Vec::new())
             }
-            ObservedInstanceState::Defined(domain) => {
-                let domain_diff_result =
-                    DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &domain.current_xml)?;
-
-                let expected_base_filename =
-                    ImagePathResolver::resolve_base_image_filename(&instance_configuration.image);
-
-                let classify_clean_overlay = |active_disk_path: &Path,
-                                              backing_file: Option<&Path>|
-                 -> Option<InstancePlanAction> {
-                    let backing_matches_base = backing_file.is_some_and(|backing_file_path| {
-                        backing_file_path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| name == expected_base_filename)
-                            || backing_file_path == base_cache_path.as_path()
-                            || backing_file_path == golden_master_path.as_path()
-                    });
-
-                    if !backing_matches_base {
-                        Some(InstancePlanAction::Recreate {
-                            instance_name: instance_name.to_string(),
+            ReconciledInstanceState::Converged(state) => {
+                (InstancePlanAction::NoOp(state), Vec::new())
+            }
+            ReconciledInstanceState::XmlDrifted(state) => {
+                (InstancePlanAction::UpdateDomainXml(state), Vec::new())
+            }
+            ReconciledInstanceState::PoolDrifted(state) => {
+                (InstancePlanAction::RelocateStoragePool(state), Vec::new())
+            }
+            ReconciledInstanceState::BaseImageDrifted(state) => {
+                (InstancePlanAction::Recreate(state), Vec::new())
+            }
+            ReconciledInstanceState::BrokenStorage(broken) => {
+                let action = match broken.reason {
+                    BrokenStorageReason::MissingOverlayFile { path, .. } => {
+                        InstancePlanAction::Recreate(RecreateState {
                             reason: format!(
-                                "Base image changed to '{expected_base_filename}' (forces replacement)"
+                                "Primary overlay disk '{}' is missing on disk (forces replacement)",
+                                path.display()
                             ),
-                            concrete_xml: concrete_xml.clone(),
-                            target_pool: effective_pool.to_string(),
-                            overlay_path: overlay_path.clone(),
-                            base_cache_path: base_cache_path.clone(),
-                            golden_master_path: golden_master_path.clone(),
-                            nvram_path: nvram_path.clone(),
-                            nvram_template_path: manifest.storage.nvram_template.clone(),
+                            desired: broken.desired,
                         })
-                    } else {
-                        let active_disk_directory = active_disk_path.parent();
-                        let target_overlay_directory = overlay_path.parent();
-
-                        if active_disk_directory != target_overlay_directory {
-                            let source_pool = active_disk_directory
-                                .and_then(|directory_path| {
-                                    self.hypervisor
-                                        .resolve_pool_name_by_path(directory_path)
-                                        .ok()
-                                        .flatten()
-                                })
-                                .or_else(|| {
-                                    active_disk_directory.map(|directory_path| {
-                                        directory_path.to_string_lossy().to_string()
-                                    })
-                                })
-                                .unwrap_or_else(|| "unknown".to_string());
-
-                            Some(InstancePlanAction::RelocateStoragePool {
-                                instance_name: instance_name.to_string(),
-                                source_pool,
-                                target_pool: effective_pool.to_string(),
-                                source_overlay_path: active_disk_path.to_path_buf(),
-                                target_overlay_path: overlay_path.clone(),
-                                target_base_cache_path: base_cache_path.clone(),
-                                golden_master_path: golden_master_path.clone(),
-                                concrete_xml: concrete_xml.clone(),
+                    }
+                    BrokenStorageReason::MissingOsDiskMetadata
+                    | BrokenStorageReason::DetachedOsDisk { .. } => {
+                        let diff = DomainXmlDiffer::compare_domain_xmls(
+                            &broken.desired.concrete_xml,
+                            &broken.current_xml,
+                        )?;
+                        if diff.has_drift {
+                            InstancePlanAction::UpdateDomainXml(XmlDriftedState {
+                                instance_name: broken.desired.instance_name,
+                                concrete_xml: broken.desired.concrete_xml,
+                                diff_summary: diff.summary(),
                             })
                         } else {
-                            None
+                            InstancePlanAction::NoOp(ConvergedState {
+                                instance_name: broken.desired.instance_name,
+                            })
                         }
                     }
                 };
+                (action, Vec::new())
+            }
+            ReconciledInstanceState::DanglingSnapshot(dangling) => {
+                let alerts: Vec<DanglingSnapshotAlert> = dangling
+                    .snapshots
+                    .into_iter()
+                    .map(|snapshot| DanglingSnapshotAlert {
+                        instance_name: dangling.instance_name.clone(),
+                        target_device: snapshot.target_device,
+                        snapshot_path: snapshot.snapshot_path,
+                    })
+                    .collect();
 
-                let missing_overlay_recreate = |missing_path: &Path| InstancePlanAction::Recreate {
-                    instance_name: instance_name.to_string(),
-                    reason: format!(
-                        "Primary overlay disk '{}' is missing on disk (forces replacement)",
-                        missing_path.display()
-                    ),
-                    concrete_xml: concrete_xml.clone(),
-                    target_pool: effective_pool.to_string(),
-                    overlay_path: overlay_path.clone(),
-                    base_cache_path: base_cache_path.clone(),
-                    golden_master_path: golden_master_path.clone(),
-                    nvram_path: nvram_path.clone(),
-                    nvram_template_path: manifest.storage.nvram_template.clone(),
-                };
-
-                let primary_disk_path = domain.primary_disk_path();
-
-                let (storage_reconciliation_action, dangling_snapshot_alerts): (
-                    Option<InstancePlanAction>,
-                    Vec<DanglingSnapshotAlert>,
-                ) = match domain.storage {
-                    ObservedStorageState::CleanOverlay {
-                        overlay_path: active_disk_path,
-                        inspection,
-                        ..
-                    } => (
-                        classify_clean_overlay(
-                            &active_disk_path,
+                let action = match dangling.primary_disk_path.as_deref() {
+                    Some(active_disk_path) => match self.storage.inspect_image(active_disk_path) {
+                        Ok(inspection) => match classify_clean_overlay_state(
+                            active_disk_path,
                             inspection.backing_file.as_deref(),
-                        ),
-                        Vec::new(),
-                    ),
-                    ObservedStorageState::Broken {
-                        reason: BrokenStorageReason::MissingOverlayFile { path, .. },
-                    } => (Some(missing_overlay_recreate(&path)), Vec::new()),
-                    ObservedStorageState::Broken {
-                        reason:
-                            BrokenStorageReason::MissingOsDiskMetadata
-                            | BrokenStorageReason::DetachedOsDisk { .. },
-                    } => (None, Vec::new()),
-                    ObservedStorageState::DanglingSnapshot { snapshots } => {
-                        let alerts: Vec<DanglingSnapshotAlert> = snapshots
-                            .into_iter()
-                            .map(|snapshot| DanglingSnapshotAlert {
-                                instance_name: instance_name.to_string(),
-                                target_device: snapshot.target_device,
-                                snapshot_path: snapshot.snapshot_path,
+                            &dangling.current_xml,
+                            dangling.desired,
+                            &expected_base_filename,
+                            resolve_pool_name,
+                        )? {
+                            ReconciledInstanceState::Converged(state) => {
+                                InstancePlanAction::NoOp(state)
+                            }
+                            ReconciledInstanceState::XmlDrifted(state) => {
+                                InstancePlanAction::UpdateDomainXml(state)
+                            }
+                            ReconciledInstanceState::PoolDrifted(state) => {
+                                InstancePlanAction::RelocateStoragePool(state)
+                            }
+                            ReconciledInstanceState::BaseImageDrifted(state) => {
+                                InstancePlanAction::Recreate(state)
+                            }
+                            ReconciledInstanceState::Absent(state) => {
+                                InstancePlanAction::Create(state)
+                            }
+                            ReconciledInstanceState::BrokenStorage(_)
+                            | ReconciledInstanceState::DanglingSnapshot(_) => {
+                                InstancePlanAction::NoOp(ConvergedState {
+                                    instance_name: dangling.instance_name,
+                                })
+                            }
+                        },
+                        Err(StorageError::SourceFileNotFound { .. }) => {
+                            InstancePlanAction::Recreate(RecreateState {
+                                reason: format!(
+                                    "Primary overlay disk '{}' is missing on disk (forces replacement)",
+                                    active_disk_path.display()
+                                ),
+                                desired: dangling.desired,
                             })
-                            .collect();
-
-                        let action_from_primary = primary_disk_path
-                            .as_deref()
-                            .map(|active_disk_path| -> Result<Option<InstancePlanAction>, LifecycleError> {
-                                match self.storage.inspect_image(active_disk_path) {
-                                    Ok(inspection) => Ok(classify_clean_overlay(
-                                        active_disk_path,
-                                        inspection.backing_file.as_deref(),
-                                    )),
-                                    Err(StorageError::SourceFileNotFound { .. }) => {
-                                        Ok(Some(missing_overlay_recreate(active_disk_path)))
-                                    }
-                                    Err(storage_error) => Err(LifecycleError::from(storage_error)),
-                                }
+                        }
+                        Err(storage_error) => return Err(LifecycleError::from(storage_error)),
+                    },
+                    None => {
+                        let diff = DomainXmlDiffer::compare_domain_xmls(
+                            &dangling.desired.concrete_xml,
+                            &dangling.current_xml,
+                        )?;
+                        if diff.has_drift {
+                            InstancePlanAction::UpdateDomainXml(XmlDriftedState {
+                                instance_name: dangling.desired.instance_name,
+                                concrete_xml: dangling.desired.concrete_xml,
+                                diff_summary: diff.summary(),
                             })
-                            .transpose()?
-                            .flatten();
-
-                        (action_from_primary, alerts)
+                        } else {
+                            InstancePlanAction::NoOp(ConvergedState {
+                                instance_name: dangling.desired.instance_name,
+                            })
+                        }
                     }
                 };
-
-                let action = match storage_reconciliation_action {
-                    Some(reconciliation_action) => reconciliation_action,
-                    None if domain_diff_result.has_drift => InstancePlanAction::UpdateDomainXml {
-                        instance_name: instance_name.to_string(),
-                        concrete_xml,
-                        diff_summary: domain_diff_result.summary(),
-                    },
-                    None => InstancePlanAction::NoOp {
-                        instance_name: instance_name.to_string(),
-                    },
-                };
-
-                Ok::<(InstancePlanAction, Vec<DanglingSnapshotAlert>), LifecycleError>((
-                    action,
-                    dangling_snapshot_alerts,
-                ))
+                (action, alerts)
             }
-        }?;
+        };
 
         let prerequisite_build = action
             .required_golden_master_path()

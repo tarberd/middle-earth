@@ -15,6 +15,7 @@ pub mod applier;
 pub mod destroyer;
 pub mod planner;
 pub mod state;
+pub mod transitions;
 
 pub use applier::DomainLifecycleApplier;
 pub use destroyer::{DestroyOptions, DomainLifecycleDestroyer};
@@ -23,9 +24,13 @@ pub use planner::{
     PrerequisiteImageBuildAction, TemplateResolver,
 };
 pub use state::{
-    BrokenStorageReason, DanglingSnapshotInfo, ObservedDomain, ObservedInstanceState,
-    ObservedStorageState, backup_snapshot_filename, is_dangling_snapshot_path, observe_instance,
+    AbsentState, BrokenStorageReason, BrokenStorageState, ConvergedState, DanglingSnapshotInfo,
+    DanglingSnapshotState, DesiredInstance, ObservedDomain, ObservedInstanceState,
+    ObservedStorageState, OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState,
+    RemovedState, XmlDriftedState, backup_snapshot_filename, classify_instance,
+    is_dangling_snapshot_path, observe_instance,
 };
+pub use transitions::QuiescentHypervisor;
 
 /// Enumerates errors that can occur during domain lifecycle planning, application, or destruction.
 #[derive(Debug, Error)]

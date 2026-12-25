@@ -1,6 +1,8 @@
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::domain::diff::DomainXmlDiffer;
 use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{BlockDeviceInfo, DomainInfo, Hypervisor, HypervisorError};
 use crate::lifecycle::{LifecycleError, find_primary_disk_path};
@@ -82,6 +84,224 @@ pub enum ObservedInstanceState {
     Absent,
     /// Domain is defined in libvirt with observed execution state, XML, and storage chain.
     Defined(Box<ObservedDomain>),
+}
+
+/// Resolved manifest-desired specification for a declared instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesiredInstance {
+    pub instance_name: String,
+    pub concrete_xml: String,
+    pub target_pool: String,
+    pub overlay_path: PathBuf,
+    pub base_cache_path: PathBuf,
+    pub golden_master_path: PathBuf,
+    pub nvram_path: PathBuf,
+    pub nvram_template_path: PathBuf,
+}
+
+/// Source state: declared instance is absent from libvirt (`Absent -> Converged` via `create`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbsentState {
+    #[serde(flatten)]
+    pub desired: DesiredInstance,
+}
+
+/// Source state: clean overlay in target pool with drifted domain XML (`XmlDrifted -> Converged`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XmlDriftedState {
+    pub instance_name: String,
+    pub concrete_xml: String,
+    pub diff_summary: String,
+}
+
+/// Source state: clean overlay on matching base image in a different storage pool (`PoolDrifted -> Converged`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolDriftedState {
+    pub instance_name: String,
+    pub source_pool: String,
+    pub target_pool: String,
+    pub source_overlay_path: PathBuf,
+    pub target_overlay_path: PathBuf,
+    pub target_base_cache_path: PathBuf,
+    pub golden_master_path: PathBuf,
+    pub concrete_xml: String,
+}
+
+/// Source state: base image drifted or overlay must be replaced (`BaseImageDrifted | BrokenStorage -> Converged`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecreateState {
+    pub reason: String,
+    #[serde(flatten)]
+    pub desired: DesiredInstance,
+}
+
+/// Source state: declared instance has broken OS disk metadata, attachment, or missing overlay file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenStorageState {
+    pub reason: BrokenStorageReason,
+    pub desired: DesiredInstance,
+    pub current_xml: String,
+}
+
+/// Source state: declared instance has dangling `.snap` backup overlay(s) attached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DanglingSnapshotState {
+    pub instance_name: String,
+    pub snapshots: Vec<DanglingSnapshotInfo>,
+    pub desired: DesiredInstance,
+    pub current_xml: String,
+    pub primary_disk_path: Option<PathBuf>,
+}
+
+/// Source state: managed libvirt domain removed from manifest (`Orphan -> Removed` via `delete`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrphanState {
+    pub instance_name: String,
+    pub target_pool: Option<String>,
+    pub overlay_path: Option<PathBuf>,
+}
+
+/// Target / steady state: instance matches declared configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvergedState {
+    pub instance_name: String,
+}
+
+/// Target state: orphan instance has been removed from libvirt and storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedState {
+    pub instance_name: String,
+}
+
+/// Manifest-relative canonical state of a declared instance before mapping to a plan action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconciledInstanceState {
+    Absent(AbsentState),
+    Converged(ConvergedState),
+    XmlDrifted(XmlDriftedState),
+    PoolDrifted(PoolDriftedState),
+    BaseImageDrifted(RecreateState),
+    BrokenStorage(Box<BrokenStorageState>),
+    DanglingSnapshot(Box<DanglingSnapshotState>),
+}
+
+/// Pure manifest-relative classifier: compares `ObservedInstanceState` against `DesiredInstance`.
+pub fn classify_instance<F>(
+    observed: ObservedInstanceState,
+    desired: DesiredInstance,
+    expected_base_filename: &str,
+    resolve_pool_name: F,
+) -> Result<ReconciledInstanceState, LifecycleError>
+where
+    F: Fn(&Path) -> Option<String>,
+{
+    match observed {
+        ObservedInstanceState::Absent => {
+            Ok(ReconciledInstanceState::Absent(AbsentState { desired }))
+        }
+        ObservedInstanceState::Defined(domain) => {
+            let primary_disk_path = domain.primary_disk_path();
+            match domain.storage {
+                ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
+                    ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
+                        instance_name: desired.instance_name.clone(),
+                        snapshots,
+                        desired,
+                        current_xml: domain.current_xml,
+                        primary_disk_path,
+                    })),
+                ),
+                ObservedStorageState::Broken { reason } => Ok(
+                    ReconciledInstanceState::BrokenStorage(Box::new(BrokenStorageState {
+                        reason,
+                        desired,
+                        current_xml: domain.current_xml,
+                    })),
+                ),
+                ObservedStorageState::CleanOverlay {
+                    overlay_path: active_disk_path,
+                    inspection,
+                    ..
+                } => classify_clean_overlay_state(
+                    &active_disk_path,
+                    inspection.backing_file.as_deref(),
+                    &domain.current_xml,
+                    desired,
+                    expected_base_filename,
+                    resolve_pool_name,
+                ),
+            }
+        }
+    }
+}
+
+/// Pure classifier for a verified `CleanOverlay` chain against `DesiredInstance`.
+pub fn classify_clean_overlay_state<F>(
+    active_disk_path: &Path,
+    backing_file: Option<&Path>,
+    current_xml: &str,
+    desired: DesiredInstance,
+    expected_base_filename: &str,
+    resolve_pool_name: F,
+) -> Result<ReconciledInstanceState, LifecycleError>
+where
+    F: Fn(&Path) -> Option<String>,
+{
+    let backing_matches_base = backing_file.is_some_and(|backing_file_path| {
+        backing_file_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == expected_base_filename)
+            || backing_file_path == desired.base_cache_path.as_path()
+            || backing_file_path == desired.golden_master_path.as_path()
+    });
+
+    if !backing_matches_base {
+        return Ok(ReconciledInstanceState::BaseImageDrifted(RecreateState {
+            reason: format!(
+                "Base image changed to '{expected_base_filename}' (forces replacement)"
+            ),
+            desired,
+        }));
+    }
+
+    let active_disk_directory = active_disk_path.parent();
+    let target_overlay_directory = desired.overlay_path.parent();
+
+    if active_disk_directory != target_overlay_directory {
+        let source_pool = active_disk_directory
+            .and_then(&resolve_pool_name)
+            .or_else(|| {
+                active_disk_directory
+                    .map(|directory_path| directory_path.to_string_lossy().to_string())
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
+        return Ok(ReconciledInstanceState::PoolDrifted(PoolDriftedState {
+            instance_name: desired.instance_name,
+            source_pool,
+            target_pool: desired.target_pool,
+            source_overlay_path: active_disk_path.to_path_buf(),
+            target_overlay_path: desired.overlay_path,
+            target_base_cache_path: desired.base_cache_path,
+            golden_master_path: desired.golden_master_path,
+            concrete_xml: desired.concrete_xml,
+        }));
+    }
+
+    let domain_diff_result =
+        DomainXmlDiffer::compare_domain_xmls(&desired.concrete_xml, current_xml)?;
+    if domain_diff_result.has_drift {
+        Ok(ReconciledInstanceState::XmlDrifted(XmlDriftedState {
+            instance_name: desired.instance_name,
+            concrete_xml: desired.concrete_xml,
+            diff_summary: domain_diff_result.summary(),
+        }))
+    } else {
+        Ok(ReconciledInstanceState::Converged(ConvergedState {
+            instance_name: desired.instance_name,
+        }))
+    }
 }
 
 /// Single authoritative state classifier observing hypervisor domain and host storage state.

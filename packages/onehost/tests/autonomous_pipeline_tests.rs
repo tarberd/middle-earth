@@ -435,6 +435,6 @@ fn test_end_to_end_apply_from_clean_depot_fetches_isos_builds_masters_and_provis
         followup_plan
             .actions
             .iter()
-            .all(|action| matches!(action, InstancePlanAction::NoOp { .. }))
+            .all(|action| matches!(action, InstancePlanAction::NoOp(_)))
     );
 }

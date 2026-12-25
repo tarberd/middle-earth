@@ -222,19 +222,16 @@ fn test_plan_and_apply_discover_and_purge_orphan_domain_with_nvram_and_overlay()
     let delete_action = plan.actions.iter().find(|action| {
         matches!(
             action,
-            InstancePlanAction::Delete { instance_name, .. } if instance_name == "win11-beruthiel"
+            InstancePlanAction::Delete(state) if state.instance_name == "win11-beruthiel"
         )
     });
     assert!(
         matches!(
             delete_action,
-            Some(InstancePlanAction::Delete {
-                instance_name,
-                target_pool,
-                overlay_path,
-            }) if instance_name == "win11-beruthiel"
-                && target_pool.as_deref() == Some("default")
-                && overlay_path.as_ref() == Some(&orphan_overlay_path)
+            Some(InstancePlanAction::Delete(state))
+                if state.instance_name == "win11-beruthiel"
+                    && state.target_pool.as_deref() == Some("default")
+                    && state.overlay_path.as_ref() == Some(&orphan_overlay_path)
         ),
         "expected orphan Delete action, got: {:?}",
         plan.actions

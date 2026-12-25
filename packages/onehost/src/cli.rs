@@ -388,44 +388,40 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
     });
 
     let action_lines = plan.actions.iter().map(|action| match action {
-        InstancePlanAction::Create {
-            instance_name,
-            target_pool,
-            golden_master_path,
-            ..
-        } => {
+        InstancePlanAction::Create(state) => {
             format!(
-                "  + create instance '{instance_name}' in pool '{target_pool}' (base: {})",
-                golden_master_path.display()
+                "  + create instance '{}' in pool '{}' (base: {})",
+                state.desired.instance_name,
+                state.desired.target_pool,
+                state.desired.golden_master_path.display()
             )
         }
-        InstancePlanAction::UpdateDomainXml {
-            instance_name,
-            diff_summary,
-            ..
-        } => {
-            format!("  ~ update instance '{instance_name}' domain XML\n{diff_summary}")
+        InstancePlanAction::UpdateDomainXml(state) => {
+            format!(
+                "  ~ update instance '{}' domain XML\n{}",
+                state.instance_name, state.diff_summary
+            )
         }
-        InstancePlanAction::Recreate {
-            instance_name,
-            reason,
-            ..
-        } => {
-            format!("  ! recreate instance '{instance_name}': {reason}")
+        InstancePlanAction::Recreate(state) => {
+            format!(
+                "  ! recreate instance '{}': {}",
+                state.desired.instance_name, state.reason
+            )
         }
-        InstancePlanAction::RelocateStoragePool {
-            instance_name,
-            source_pool,
-            target_pool,
-            ..
-        } => {
-            format!("  > relocate instance '{instance_name}' storage from '{source_pool}' -> '{target_pool}'")
+        InstancePlanAction::RelocateStoragePool(state) => {
+            format!(
+                "  > relocate instance '{}' storage from '{}' -> '{}'",
+                state.instance_name, state.source_pool, state.target_pool
+            )
         }
-        InstancePlanAction::Delete { instance_name, .. } => {
-            format!("  - destroy instance '{instance_name}'")
+        InstancePlanAction::Delete(state) => {
+            format!("  - destroy instance '{}'", state.instance_name)
         }
-        InstancePlanAction::NoOp { instance_name } => {
-            format!("  <= no-op instance '{instance_name}' (matches declared state)")
+        InstancePlanAction::NoOp(state) => {
+            format!(
+                "  <= no-op instance '{}' (matches declared state)",
+                state.instance_name
+            )
         }
     });
 
@@ -448,7 +444,7 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
     let count_creates = plan
         .actions
         .iter()
-        .filter(|action| matches!(action, InstancePlanAction::Create { .. }))
+        .filter(|action| matches!(action, InstancePlanAction::Create(_)))
         .count();
     let count_updates = plan
         .actions
@@ -456,20 +452,19 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
         .filter(|action| {
             matches!(
                 action,
-                InstancePlanAction::UpdateDomainXml { .. }
-                    | InstancePlanAction::RelocateStoragePool { .. }
+                InstancePlanAction::UpdateDomainXml(_) | InstancePlanAction::RelocateStoragePool(_)
             )
         })
         .count();
     let count_recreates = plan
         .actions
         .iter()
-        .filter(|action| matches!(action, InstancePlanAction::Recreate { .. }))
+        .filter(|action| matches!(action, InstancePlanAction::Recreate(_)))
         .count();
     let count_destroys = plan
         .actions
         .iter()
-        .filter(|action| matches!(action, InstancePlanAction::Delete { .. }))
+        .filter(|action| matches!(action, InstancePlanAction::Delete(_)))
         .count();
 
     let build_prefix = if count_builds > 0 {
@@ -884,7 +879,7 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                 || plan
                     .actions
                     .iter()
-                    .any(|action| !matches!(action, InstancePlanAction::NoOp { .. }));
+                    .any(|action| !matches!(action, InstancePlanAction::NoOp(_)));
 
             if !args.auto_approve && has_mutations {
                 let formatted_plan = format_plan_human_readable(&plan);

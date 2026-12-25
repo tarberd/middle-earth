@@ -150,43 +150,42 @@ fn test_plan_creates_new_domain_when_unregistered_in_hypervisor() {
     assert!(plan.dangling_snapshots.is_empty());
 
     match &plan.actions[0] {
-        InstancePlanAction::Create {
-            instance_name,
-            concrete_xml,
-            target_pool,
-            overlay_path,
-            base_cache_path,
-            golden_master_path,
-            nvram_path,
-            nvram_template_path,
-        } => {
-            assert_eq!(instance_name, "win11-gollum");
-            assert_eq!(target_pool, "default");
+        InstancePlanAction::Create(state) => {
+            let desired = &state.desired;
+            assert_eq!(desired.instance_name, "win11-gollum");
+            assert_eq!(desired.target_pool, "default");
             assert_eq!(
-                overlay_path,
-                &fixture.pool_directory.join("win11-gollum.qcow2")
+                desired.overlay_path,
+                fixture.pool_directory.join("win11-gollum.qcow2")
             );
             assert_eq!(
-                base_cache_path,
-                &fixture
+                desired.base_cache_path,
+                fixture
                     .pool_directory
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
-                golden_master_path,
-                &fixture
+                desired.golden_master_path,
+                fixture
                     .depot_store_dir
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
-            assert_eq!(nvram_path, &fixture.nvram_dir.join("win11-gollum_VARS.fd"));
             assert_eq!(
-                nvram_template_path,
-                &fixture.manifest.storage.nvram_template
+                desired.nvram_path,
+                fixture.nvram_dir.join("win11-gollum_VARS.fd")
             );
-            assert!(concrete_xml.contains("<name>win11-gollum</name>"));
-            assert!(concrete_xml.contains("<uuid>e5a7d620-8931-4bf6-98ec-7e44a30e8c45</uuid>"));
+            assert_eq!(
+                desired.nvram_template_path,
+                fixture.manifest.storage.nvram_template
+            );
+            assert!(desired.concrete_xml.contains("<name>win11-gollum</name>"));
             assert!(
-                concrete_xml.contains(
+                desired
+                    .concrete_xml
+                    .contains("<uuid>e5a7d620-8931-4bf6-98ec-7e44a30e8c45</uuid>")
+            );
+            assert!(
+                desired.concrete_xml.contains(
                     &fixture
                         .pool_directory
                         .join("win11-gollum.qcow2")
@@ -211,7 +210,7 @@ fn test_plan_emits_noop_when_live_state_matches_declared_state() {
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -256,9 +255,9 @@ fn test_plan_emits_noop_when_live_state_matches_declared_state() {
     assert_eq!(plan.actions.len(), 1);
     assert_eq!(
         plan.actions[0],
-        InstancePlanAction::NoOp {
+        InstancePlanAction::NoOp(onehost::lifecycle::ConvergedState {
             instance_name: "win11-gollum".to_string()
-        }
+        })
     );
     assert!(plan.dangling_snapshots.is_empty());
 }
@@ -273,7 +272,7 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -319,14 +318,14 @@ fn test_plan_emits_update_domain_xml_when_xml_drift_detected() {
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
-        InstancePlanAction::UpdateDomainXml {
-            instance_name,
-            concrete_xml,
-            diff_summary,
-        } => {
-            assert_eq!(instance_name, "win11-gollum");
-            assert!(concrete_xml.contains("<memory unit=\"KiB\">16777216</memory>"));
-            assert!(diff_summary.contains("Value mismatch"));
+        InstancePlanAction::UpdateDomainXml(state) => {
+            assert_eq!(state.instance_name, "win11-gollum");
+            assert!(
+                state
+                    .concrete_xml
+                    .contains("<memory unit=\"KiB\">16777216</memory>")
+            );
+            assert!(state.diff_summary.contains("Value mismatch"));
         }
         other_action => {
             unreachable!("expected UpdateDomainXml action, but got: {other_action:?}");
@@ -344,7 +343,7 @@ fn test_plan_emits_recreate_when_base_image_revision_changes() {
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -388,20 +387,15 @@ fn test_plan_emits_recreate_when_base_image_revision_changes() {
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
-        InstancePlanAction::Recreate {
-            instance_name,
-            reason,
-            target_pool,
-            ..
-        } => {
-            assert_eq!(instance_name, "win11-gollum");
-            assert_eq!(target_pool, "default");
+        InstancePlanAction::Recreate(state) => {
+            assert_eq!(state.desired.instance_name, "win11-gollum");
+            assert_eq!(state.desired.target_pool, "default");
             assert!(
-                reason.contains(
+                state.reason.contains(
                     "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2"
                 )
             );
-            assert!(reason.contains("forces replacement"));
+            assert!(state.reason.contains("forces replacement"));
         }
         other_action => {
             unreachable!("expected Recreate action, but got: {other_action:?}");
@@ -431,7 +425,7 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes() {
 
     let initial_plan = planner.plan(&manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -473,17 +467,13 @@ fn test_plan_emits_recreate_when_base_image_release_tuple_changes() {
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
-        InstancePlanAction::Recreate {
-            instance_name,
-            reason,
-            target_pool,
-            ..
-        } => {
-            assert_eq!(instance_name, "win11-gollum");
-            assert_eq!(target_pool, "default");
+        InstancePlanAction::Recreate(state) => {
+            assert_eq!(state.desired.instance_name, "win11-gollum");
+            assert_eq!(state.desired.target_pool, "default");
             assert!(
-                reason.contains("enterprise"),
-                "reason did not mention expected new base image: {reason}"
+                state.reason.contains("enterprise"),
+                "reason did not mention expected new base image: {}",
+                state.reason
             );
         }
         other_action => {
@@ -509,7 +499,7 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
 
     let initial_plan = planner.plan(&manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -551,33 +541,24 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
 
     assert_eq!(plan.actions.len(), 1);
     match &plan.actions[0] {
-        InstancePlanAction::RelocateStoragePool {
-            instance_name,
-            source_pool,
-            target_pool,
-            source_overlay_path,
-            target_overlay_path,
-            target_base_cache_path,
-            golden_master_path,
-            ..
-        } => {
-            assert_eq!(instance_name, "win11-gollum");
-            assert_eq!(source_pool, "default");
-            assert_eq!(target_pool, "bulk-data");
-            assert_eq!(source_overlay_path, &overlay_path);
+        InstancePlanAction::RelocateStoragePool(state) => {
+            assert_eq!(state.instance_name, "win11-gollum");
+            assert_eq!(state.source_pool, "default");
+            assert_eq!(state.target_pool, "bulk-data");
+            assert_eq!(state.source_overlay_path, overlay_path);
             assert_eq!(
-                target_overlay_path,
-                &fixture.bulk_pool_directory.join("win11-gollum.qcow2")
+                state.target_overlay_path,
+                fixture.bulk_pool_directory.join("win11-gollum.qcow2")
             );
             assert_eq!(
-                target_base_cache_path,
-                &fixture
+                state.target_base_cache_path,
+                fixture
                     .bulk_pool_directory
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
-                golden_master_path,
-                &fixture
+                state.golden_master_path,
+                fixture
                     .depot_store_dir
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
@@ -598,7 +579,7 @@ fn test_plan_detects_dangling_snapshot_from_interrupted_backup() {
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         _ => unreachable!(),
     };
 
@@ -740,7 +721,7 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         other => unreachable!("expected Create, got {other:?}"),
     };
 
@@ -782,7 +763,7 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
     assert!(iso_bumped_plan.prerequisite_image_builds.is_empty());
     assert!(matches!(
         iso_bumped_plan.actions.as_slice(),
-        [InstancePlanAction::NoOp { .. }]
+        [InstancePlanAction::NoOp(_)]
     ));
 
     // 2. Bump Stage 2 image revision r1 -> r2:
@@ -813,7 +794,7 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
     );
     assert!(matches!(
         image_bumped_plan.actions.as_slice(),
-        [InstancePlanAction::Recreate { .. }]
+        [InstancePlanAction::Recreate(_)]
     ));
 }
 
@@ -826,7 +807,7 @@ fn test_plan_missing_primary_overlay_schedules_recreate_not_noop() {
 
     let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
     let expected_concrete_xml = match &initial_plan.actions[0] {
-        InstancePlanAction::Create { concrete_xml, .. } => concrete_xml.clone(),
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.clone(),
         other => unreachable!("expected Create, got {other:?}"),
     };
 
@@ -863,7 +844,7 @@ fn test_plan_missing_primary_overlay_schedules_recreate_not_noop() {
     assert!(
         matches!(
             plan.actions.as_slice(),
-            [InstancePlanAction::Recreate { instance_name, .. }] if instance_name == "win11-gollum"
+            [InstancePlanAction::Recreate(state)] if state.desired.instance_name == "win11-gollum"
         ),
         "missing primary overlay file must schedule Recreate, not NoOp"
     );

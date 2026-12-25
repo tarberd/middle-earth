@@ -204,7 +204,7 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
 
     assert!(matches!(
         &initial_plan.actions[0],
-        InstancePlanAction::Create { instance_name, .. } if instance_name == "win11-gollum"
+        InstancePlanAction::Create(state) if state.desired.instance_name == "win11-gollum"
     ));
 
     // 3. Execute apply
@@ -265,7 +265,7 @@ fn test_end_to_end_fresh_provisioning_and_idempotent_noop() {
 
     assert!(matches!(
         &idempotent_plan.actions[0],
-        InstancePlanAction::NoOp { instance_name } if instance_name == "win11-gollum"
+        InstancePlanAction::NoOp(state) if state.instance_name == "win11-gollum"
     ));
 }
 
@@ -298,11 +298,8 @@ fn test_end_to_end_template_drift_reconciliation_pipeline() {
 
     assert!(matches!(
         &drift_plan.actions[0],
-        InstancePlanAction::UpdateDomainXml {
-            instance_name,
-            diff_summary,
-            ..
-        } if instance_name == "win11-gollum" && diff_summary.contains("vcpu")
+        InstancePlanAction::UpdateDomainXml(state)
+            if state.instance_name == "win11-gollum" && state.diff_summary.contains("vcpu")
     ));
 
     // 3. Apply reconciliation without recreating overlay
@@ -316,7 +313,7 @@ fn test_end_to_end_template_drift_reconciliation_pipeline() {
     let final_plan = planner.plan(&manifest).expect("final plan");
     assert!(matches!(
         &final_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -356,12 +353,10 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
 
     assert!(matches!(
         &relocation_plan.actions[0],
-        InstancePlanAction::RelocateStoragePool {
-            instance_name,
-            source_pool,
-            target_pool,
-            ..
-        } if instance_name == "win11-gollum" && source_pool == "default" && target_pool == "fast-nvme"
+        InstancePlanAction::RelocateStoragePool(state)
+            if state.instance_name == "win11-gollum"
+                && state.source_pool == "default"
+                && state.target_pool == "fast-nvme"
     ));
 
     // 4. Apply relocation
@@ -403,7 +398,7 @@ fn test_end_to_end_storage_pool_relocation_pipeline() {
         .expect("post relocation plan");
     assert!(matches!(
         &post_relocation_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -434,7 +429,7 @@ fn test_end_to_end_recreate_pipeline() {
         .expect("plan after oemdrv edit at same revision");
     assert!(matches!(
         &unchanged_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 
     // 2. Explicitly bumping Stage 2 revision r1 -> r2 emits Recreate
@@ -456,7 +451,7 @@ fn test_end_to_end_recreate_pipeline() {
     let recreate_plan = planner.plan(&drifted_manifest).expect("plan recreate");
     assert!(matches!(
         &recreate_plan.actions[0],
-        InstancePlanAction::Recreate { .. }
+        InstancePlanAction::Recreate(_)
     ));
 
     // 4. Apply recreate succeeds
@@ -488,7 +483,7 @@ fn test_end_to_end_recreate_pipeline() {
     let final_plan = planner.plan(&drifted_manifest).expect("final plan");
     assert!(matches!(
         &final_plan.actions[0],
-        InstancePlanAction::NoOp { .. }
+        InstancePlanAction::NoOp(_)
     ));
 }
 
@@ -553,6 +548,6 @@ fn test_end_to_end_destroyer_lifecycle_pipeline() {
     let post_destroy_plan = planner.plan(&manifest).expect("post destroy plan");
     assert!(matches!(
         &post_destroy_plan.actions[0],
-        InstancePlanAction::Create { .. }
+        InstancePlanAction::Create(_)
     ));
 }
