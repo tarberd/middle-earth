@@ -10,7 +10,16 @@ let
   pkgs = nixpkgs.legacyPackages.${system};
 
   upstreamVersion = flake.packages.${system}.looking-glass.version;
-  chocoVersion = "0.8.0-rc1";
+  versionMatch = builtins.match "B([0-9]+)(-.*)?" upstreamVersion;
+  chocoVersion =
+    if versionMatch == null then
+      throw "Unsupported Looking Glass upstreamVersion '${upstreamVersion}' for Chocolatey SemVer mapping"
+    else
+      let
+        major = builtins.elemAt versionMatch 0;
+        suffix = builtins.elemAt versionMatch 1;
+      in
+      "0.${major}.0${if suffix == null then "" else suffix}";
 
   iddZip = pkgs.fetchurl {
     name = "looking-glass-idd-${upstreamVersion}.zip";
