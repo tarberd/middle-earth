@@ -453,6 +453,14 @@ fn test_pure_uup_metadata_parser_and_winpe_script_generator() {
     assert!(script.contains("mode COM1: baud=115200 parity=n data=8 stop=1"));
     assert!(script.contains("W:\\upd\\Windows11.0-KB5143899-x64.msu"));
     assert!(!script.contains("(WinRE)"));
+    let pos_winre_capture = script
+        .find("dism /Capture-Image /ImageFile:W:\\winre.new.wim")
+        .expect("winre capture stages into winre.new.wim");
+    let pos_winre_replace = script
+        .find("move /y W:\\winre.new.wim W:\\os\\Windows\\System32\\Recovery\\winre.wim")
+        .expect("winre replaces original only after capture");
+    assert!(pos_winre_capture < pos_winre_replace);
+    assert!(script.contains("DISM Capture-Image for winre.wim failed"));
     assert!(script.contains("attrib -s -h -r W:\\os\\Windows\\System32\\Recovery\\winre.wim"));
     assert!(script.contains("/StartComponentCleanup /ResetBase"));
     assert!(script.contains("W:\\slipstream.ok"));
