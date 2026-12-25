@@ -319,18 +319,24 @@ let
       $ErrorActionPreference = "Continue"
 
       $script:ComPort = $null
-      try {
-          $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
-          $script:ComPort.Open()
-      } catch {}
+
+      function Ensure-ComPort {
+          try {
+              if (-not $script:ComPort) {
+                  $script:ComPort = New-Object System.IO.Ports.SerialPort "COM1", 115200, "None", 8, "One"
+              }
+              if (-not $script:ComPort.IsOpen) {
+                  $script:ComPort.Open()
+              }
+          } catch {}
+      }
 
       function Log($msg) {
           Write-Host $msg
           try {
+              Ensure-ComPort
               if ($script:ComPort -and $script:ComPort.IsOpen) {
                   $script:ComPort.WriteLine($msg)
-              } else {
-                  cmd /c "echo $msg > COM1" 2>$null
               }
           } catch {}
       }
@@ -453,11 +459,8 @@ let
       Close-ComPort
       Start-Sleep -Seconds 5
       $sysprepProc = Start-Process -FilePath "$env:SystemRoot\System32\Sysprep\sysprep.exe" -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet" -Wait -PassThru
-      # If Sysprep returned instead of shutting down the VM, report failure and force poweroff.
-      cmd /c "echo ONEHOST_BUILD_FAILED: sysprep exited with code $($sysprepProc.ExitCode) > COM1" 2>$null
-      Start-Sleep -Seconds 2
-      Start-Process -FilePath "$env:SystemRoot\System32\shutdown.exe" -ArgumentList "/s", "/t", "0", "/f" -Wait
-      exit 1
+      # If Sysprep returned instead of shutting down the VM, reopen COM1 via Fail-Build and force poweroff.
+      Fail-Build "sysprep exited with code $($sysprepProc.ExitCode)"
     '';
 in
 mkFlakeModule { } {
