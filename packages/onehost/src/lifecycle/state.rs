@@ -94,7 +94,7 @@ pub struct DesiredInstance {
     pub target_pool: String,
     pub overlay_path: PathBuf,
     pub base_cache_path: PathBuf,
-    pub golden_master_path: PathBuf,
+    pub base_image_path: PathBuf,
     pub nvram_path: PathBuf,
     pub nvram_template_path: PathBuf,
 }
@@ -123,7 +123,7 @@ pub struct PoolDriftedState {
     pub source_overlay_path: PathBuf,
     pub target_overlay_path: PathBuf,
     pub target_base_cache_path: PathBuf,
-    pub golden_master_path: PathBuf,
+    pub base_image_path: PathBuf,
     pub concrete_xml: String,
 }
 
@@ -267,7 +267,7 @@ pub fn backing_matches_desired_base(
             .and_then(|name| name.to_str())
             .is_some_and(|name| name == expected_base_filename)
             || backing_file_path == desired.base_cache_path.as_path()
-            || backing_file_path == desired.golden_master_path.as_path()
+            || backing_file_path == desired.base_image_path.as_path()
     })
 }
 
@@ -319,7 +319,7 @@ where
             source_overlay_path: active_disk_path.to_path_buf(),
             target_overlay_path: desired.overlay_path,
             target_base_cache_path: desired.base_cache_path,
-            golden_master_path: desired.golden_master_path,
+            base_image_path: desired.base_image_path,
             concrete_xml: desired.concrete_xml,
         }))
     } else {

@@ -300,13 +300,13 @@ exec sleep 60
             .with_base_iso_builder(base_iso_builder)
     }
 
-    fn en_golden_master_path(&self) -> PathBuf {
+    fn en_base_image_path(&self) -> PathBuf {
         self.depot_store_dir.join(
             "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-en-us-looking-glass-en-r1.qcow2",
         )
     }
 
-    fn jp_golden_master_path(&self) -> PathBuf {
+    fn jp_base_image_path(&self) -> PathBuf {
         self.depot_store_dir.join(
             "ba6eafb7-6fd3-4fb9-8462-3d86b81835b3-professional-ja-jp-looking-glass-jp-r1.qcow2",
         )
@@ -335,10 +335,10 @@ fn test_plan_deduplicates_shared_prerequisite_base_image_builds() {
     let planned_master_paths: Vec<PathBuf> = plan
         .prerequisite_image_builds
         .iter()
-        .map(|prereq| prereq.golden_master_path.clone())
+        .map(|prereq| prereq.base_image_path.clone())
         .collect();
-    assert!(planned_master_paths.contains(&workspace.en_golden_master_path()));
-    assert!(planned_master_paths.contains(&workspace.jp_golden_master_path()));
+    assert!(planned_master_paths.contains(&workspace.en_base_image_path()));
+    assert!(planned_master_paths.contains(&workspace.jp_base_image_path()));
 }
 
 #[test]
@@ -375,8 +375,8 @@ fn test_end_to_end_apply_from_clean_depot_fetches_isos_builds_masters_and_provis
 
     // 2. Both golden masters built in depot store with strict 0444 permissions
     let masters = [
-        workspace.en_golden_master_path(),
-        workspace.jp_golden_master_path(),
+        workspace.en_base_image_path(),
+        workspace.jp_base_image_path(),
     ];
     let verified_masters: Vec<()> = masters
         .iter()

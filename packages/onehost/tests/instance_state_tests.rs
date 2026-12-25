@@ -219,7 +219,7 @@ fn sample_desired(root: &Path, name: &str, pool: &str, base_filename: &str) -> D
         target_pool: pool.to_string(),
         overlay_path,
         base_cache_path: pool_dir.join(base_filename),
-        golden_master_path: root.join("store").join(base_filename),
+        base_image_path: root.join("store").join(base_filename),
         nvram_path: root.join("nvram").join(format!("{name}_VARS.fd")),
         nvram_template_path: root.join("OVMF_VARS.fd"),
     }
@@ -436,7 +436,7 @@ fn test_quiescent_witness_and_typed_state_transitions() {
         source_overlay_path: desired_a.overlay_path.clone(),
         target_overlay_path: desired_b.overlay_path.clone(),
         target_base_cache_path: desired_b.base_cache_path.clone(),
-        golden_master_path: desired_b.golden_master_path.clone(),
+        base_image_path: desired_b.base_image_path.clone(),
         concrete_xml: desired_b.concrete_xml.clone(),
     }
     .relocate_storage_pool(&quiescent, &storage)

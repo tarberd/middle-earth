@@ -382,7 +382,7 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
         format!(
             "  * build base image '{}' -> {}{}",
             prereq.image_tag,
-            prereq.golden_master_path.display(),
+            prereq.base_image_path.display(),
             fetch_suffix
         )
     });
@@ -393,7 +393,7 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
                 "  + create instance '{}' in pool '{}' (base: {})",
                 state.desired.instance_name,
                 state.desired.target_pool,
-                state.desired.golden_master_path.display()
+                state.desired.base_image_path.display()
             )
         }
         InstancePlanAction::UpdateDomainXml(state) => {
@@ -1057,22 +1057,22 @@ pub fn dispatch_with_io<H: Hypervisor, R: BufRead, W: Write>(
                 let outcome = builder.build_image(&manifest, &image_tag, &build_options)?;
 
                 match outcome {
-                    ImageBuildOutcome::AlreadyExists { golden_master_path } => {
+                    ImageBuildOutcome::AlreadyExists { base_image_path } => {
                         writeln!(
                             output,
-                            "Golden master already exists at: {}",
-                            golden_master_path.display()
+                            "Base image already exists at: {}",
+                            base_image_path.display()
                         )?;
                     }
                     ImageBuildOutcome::Built {
-                        golden_master_path,
+                        base_image_path,
                         virtual_size_bytes,
                         archive_size_bytes,
                     } => {
                         writeln!(
                             output,
-                            "Golden master successfully created!\nPath: {}\nVirtual Size: {} GiB\nArchive Size: {} MiB",
-                            golden_master_path.display(),
+                            "Base image successfully created!\nPath: {}\nVirtual Size: {} GiB\nArchive Size: {} MiB",
+                            base_image_path.display(),
                             virtual_size_bytes / 1024 / 1024 / 1024,
                             archive_size_bytes / 1024 / 1024
                         )?;

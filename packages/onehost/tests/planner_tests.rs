@@ -165,7 +165,7 @@ fn test_plan_creates_new_domain_when_unregistered_in_hypervisor() {
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
-                desired.golden_master_path,
+                desired.base_image_path,
                 fixture
                     .depot_store_dir
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
@@ -557,7 +557,7 @@ fn test_plan_emits_relocate_storage_pool_when_pool_differs_with_unchanged_hash()
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
             );
             assert_eq!(
-                state.golden_master_path,
+                state.base_image_path,
                 fixture
                     .depot_store_dir
                     .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
@@ -864,7 +864,7 @@ fn test_plan_iso_revision_bump_does_not_force_stage2_rebuild_until_image_revisio
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-r2.iso")
     );
     assert_eq!(
-        image_bumped_plan.prerequisite_image_builds[0].golden_master_path,
+        image_bumped_plan.prerequisite_image_builds[0].base_image_path,
         fixture
             .depot_store_dir
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2")

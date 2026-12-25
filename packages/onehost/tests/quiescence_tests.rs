@@ -79,10 +79,10 @@ impl QuiescenceFixture {
 
         let storage = QemuImgStorage::new();
 
-        let golden_master_path = depot_store_dir
+        let base_image_path = depot_store_dir
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
-            .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
+            .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
             .expect("create golden master");
 
         let storage_config = StorageDirectoriesConfiguration::new(
@@ -297,7 +297,7 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
     let base_cache_path = fixture
         .pool_directory
         .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
-    let golden_master_path = fixture
+    let base_image_path = fixture
         .depot_store_dir
         .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
     let nvram_path = fixture.nvram_dir.join("win11-gollum_VARS.fd");
@@ -311,7 +311,7 @@ fn test_apply_halts_without_mutations_when_managed_domain_is_running() {
                 target_pool: "default".to_string(),
                 overlay_path: overlay_path.clone(),
                 base_cache_path: base_cache_path.clone(),
-                golden_master_path,
+                base_image_path,
                 nvram_path: nvram_path.clone(),
                 nvram_template_path: fixture.manifest.storage.nvram_template.clone(),
             },

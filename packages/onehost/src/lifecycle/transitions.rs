@@ -50,15 +50,12 @@ impl AbsentState {
         tracing::info!(
             instance = %desired.instance_name,
             pool = %desired.target_pool,
-            base = %desired.golden_master_path.display(),
+            base = %desired.base_image_path.display(),
             "Creating instance"
         );
 
-        let cached_base = ensure_pool_base_cached(
-            storage,
-            &desired.golden_master_path,
-            &desired.base_cache_path,
-        )?;
+        let cached_base =
+            ensure_pool_base_cached(storage, &desired.base_image_path, &desired.base_cache_path)?;
 
         tracing::info!(
             overlay = %desired.overlay_path.display(),
@@ -109,7 +106,7 @@ impl RecreateState {
         tracing::info!(
             instance = %desired.instance_name,
             pool = %desired.target_pool,
-            base = %desired.golden_master_path.display(),
+            base = %desired.base_image_path.display(),
             "Recreating instance overlay and domain"
         );
 
@@ -119,11 +116,8 @@ impl RecreateState {
         }
         delete_image_idempotent(storage, &desired.overlay_path)?;
 
-        let cached_base = ensure_pool_base_cached(
-            storage,
-            &desired.golden_master_path,
-            &desired.base_cache_path,
-        )?;
+        let cached_base =
+            ensure_pool_base_cached(storage, &desired.base_image_path, &desired.base_cache_path)?;
 
         storage.create_cow_overlay(&cached_base.pool_cache_path, &desired.overlay_path)?;
         storage.initialize_nvram(&desired.nvram_template_path, &desired.nvram_path)?;
@@ -160,11 +154,8 @@ impl PoolDriftedState {
             "Relocating instance storage pool"
         );
 
-        let cached_target_base = ensure_pool_base_cached(
-            storage,
-            &self.golden_master_path,
-            &self.target_base_cache_path,
-        )?;
+        let cached_target_base =
+            ensure_pool_base_cached(storage, &self.base_image_path, &self.target_base_cache_path)?;
 
         // Copy overlay to target pool first, rebase and redefine domain, and unlink source LAST (Invariant I-G4)
         storage.copy_overlay_image(&self.source_overlay_path, &self.target_overlay_path)?;

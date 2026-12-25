@@ -122,11 +122,11 @@ impl CliTestFixture {
         let manifest_content = serde_json::to_string_pretty(&manifest).expect("serialize manifest");
         std::fs::write(&manifest_path, manifest_content).expect("write manifest");
 
-        let golden_master_path = depot_store_directory
+        let base_image_path = depot_store_directory
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         let storage = QemuImgStorage::new();
         storage
-            .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
+            .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
             .expect("create golden master");
 
         Self {
@@ -139,7 +139,7 @@ impl CliTestFixture {
         }
     }
 
-    fn golden_master_path(&self) -> PathBuf {
+    fn base_image_path(&self) -> PathBuf {
         self.depot_store_directory
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
     }
@@ -408,7 +408,7 @@ fn test_cli_restore_restores_from_staged_directory() {
     let backup_stage_directory = temporary_path.join("staged-backup-2026-09-27");
 
     let storage = QemuImgStorage::new();
-    let golden_master = fixture.golden_master_path();
+    let golden_master = fixture.base_image_path();
     let golden_master_sha256 = storage
         .compute_file_sha256(&golden_master)
         .expect("hash golden master");
@@ -581,7 +581,7 @@ fn test_cli_image_build_when_master_exists() {
     assert_eq!(exit_code, 0);
 
     let output_text = String::from_utf8(output_buffer).expect("valid utf8 output");
-    assert!(output_text.contains("Golden master already exists at:"));
+    assert!(output_text.contains("Base image already exists at:"));
 }
 
 #[test]

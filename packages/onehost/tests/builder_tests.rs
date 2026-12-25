@@ -148,7 +148,7 @@ exec sleep 60
             .with_qemu_binary(&self.qemu_script_path)
     }
 
-    fn golden_master_path(&self) -> PathBuf {
+    fn base_image_path(&self) -> PathBuf {
         self.depot_store_directory
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2")
     }
@@ -166,14 +166,14 @@ exec sleep 60
 #[test]
 fn test_builder_already_existing_master_returns_early_without_modifying_storage() {
     let fixture = BuilderTestFixture::new();
-    let golden_master_path = fixture.golden_master_path();
+    let base_image_path = fixture.base_image_path();
 
     let storage = QemuImgStorage::new();
     storage
-        .create_empty_disk(&golden_master_path, 1024 * 1024)
+        .create_empty_disk(&base_image_path, 1024 * 1024)
         .expect("create golden master disk");
 
-    let initial_metadata = std::fs::metadata(&golden_master_path).expect("read metadata");
+    let initial_metadata = std::fs::metadata(&base_image_path).expect("read metadata");
     let initial_modified = initial_metadata.modified().expect("read modified time");
 
     let builder = fixture.builder(&storage);
@@ -186,13 +186,13 @@ fn test_builder_already_existing_master_returns_early_without_modifying_storage(
     assert_eq!(
         outcome,
         ImageBuildOutcome::AlreadyExists {
-            golden_master_path: golden_master_path.clone(),
+            base_image_path: base_image_path.clone(),
         }
     );
 
     // Verify existing master is retained and unmodified
-    assert!(golden_master_path.exists());
-    let current_metadata = std::fs::metadata(&golden_master_path).expect("read current metadata");
+    assert!(base_image_path.exists());
+    let current_metadata = std::fs::metadata(&base_image_path).expect("read current metadata");
     assert_eq!(
         initial_modified,
         current_metadata
@@ -209,7 +209,7 @@ fn test_builder_already_existing_master_returns_early_without_modifying_storage(
         .expect("read depot store directory")
         .map(|entry| entry.expect("read dir entry").path())
         .collect();
-    assert_eq!(depot_store_entries, vec![golden_master_path]);
+    assert_eq!(depot_store_entries, vec![base_image_path]);
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn test_builder_missing_iso_fails_fast_with_typed_error() {
     ));
 
     // Verify no build artifacts or temporary files were created
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     assert!(!fixture.temporary_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
 
@@ -276,7 +276,7 @@ fn test_builder_unregistered_flavor_fails_fast() {
     ));
 
     // Verify no build artifacts or temporary files were created
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     assert!(!fixture.temporary_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
 
@@ -310,7 +310,7 @@ fn test_builder_missing_oemdrv_fails_fast() {
     ));
 
     // Verify no build artifacts or temporary files were created
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     assert!(!fixture.temporary_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
 
@@ -338,15 +338,15 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
         .build_image(&fixture.manifest, &fixture.image_tag, &options)
         .expect("build succeeds");
 
-    let expected_master_path = fixture.golden_master_path();
+    let expected_master_path = fixture.base_image_path();
 
     assert!(matches!(
         outcome,
         ImageBuildOutcome::Built {
-            ref golden_master_path,
+            ref base_image_path,
             virtual_size_bytes,
             archive_size_bytes,
-        } if *golden_master_path == expected_master_path
+        } if *base_image_path == expected_master_path
             && virtual_size_bytes == 64 * 1024 * 1024 * 1024
             && archive_size_bytes > 0
     ));
@@ -393,7 +393,7 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
 #[test]
 fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_revision() {
     let fixture = BuilderTestFixture::new();
-    let r1_master_path = fixture.golden_master_path();
+    let r1_master_path = fixture.base_image_path();
 
     let storage = QemuImgStorage::new();
     storage
@@ -415,7 +415,7 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
     assert_eq!(
         r1_outcome,
         ImageBuildOutcome::AlreadyExists {
-            golden_master_path: r1_master_path.clone(),
+            base_image_path: r1_master_path.clone(),
         }
     );
 
@@ -435,7 +435,7 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
     assert!(matches!(
         r2_outcome,
         ImageBuildOutcome::Built {
-            golden_master_path: ref outcome_path,
+            base_image_path: ref outcome_path,
             virtual_size_bytes,
             archive_size_bytes,
         } if *outcome_path == expected_r2_path
@@ -532,7 +532,7 @@ exec "{qemu_img_bin}" "$@"
     ));
 
     // Assert that the final golden master was NEVER created
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     // Staging temporary master must be unlinked
     assert!(!temporary_master_path.exists());
     // Scratch disk must be cleaned up
@@ -578,7 +578,7 @@ fn test_builder_qemu_process_failure_aborts_and_cleans_up() {
 
     // Verify observable filesystem state on failure:
     // 1. Final golden master was NEVER created
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
 
     // 2. Temporary staged master was NEVER created / does not exist
     assert!(!fixture.temporary_master_path().exists());
@@ -619,7 +619,7 @@ fn test_builder_swtpm_process_failure_aborts_and_cleans_up() {
     ));
 
     // Verify filesystem state:
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     assert!(!fixture.temporary_master_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
 }
@@ -831,7 +831,7 @@ fn test_builder_premature_swtpm_exit_aborts_before_qemu_and_cleans_up() {
             if details.contains("exited prematurely")
                 && details.contains("swtpm: socket path too long")
     ));
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
     assert!(!fixture.scratch_disk_path().exists());
 }
 
@@ -926,7 +926,7 @@ fn test_builder_rejects_promotion_when_success_sentinel_missing_or_failed() {
         missing_err,
         ImageBuilderError::ProvisioningFailed { .. }
     ));
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
 
     // 2. Sysprep fails after ONEHOST_BUILD_SUCCESS and emits ONEHOST_BUILD_FAILED
     let failed_qemu = fixture.scratch_directory.join("failed-sysprep-qemu.sh");
@@ -949,5 +949,5 @@ fn test_builder_rejects_promotion_when_success_sentinel_missing_or_failed() {
         ImageBuilderError::ProvisioningFailed { ref details }
             if details == "sysprep exited 1"
     ));
-    assert!(!fixture.golden_master_path().exists());
+    assert!(!fixture.base_image_path().exists());
 }

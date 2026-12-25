@@ -23,7 +23,7 @@ use crate::storage::{QemuImgStorage, StorageError};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrerequisiteImageBuildAction {
     pub image_tag: ImageTagSpecification,
-    pub golden_master_path: PathBuf,
+    pub base_image_path: PathBuf,
     pub depot_iso_path: PathBuf,
     pub iso_fetch_required: bool,
 }
@@ -61,11 +61,11 @@ impl InstancePlanAction {
         }
     }
 
-    pub fn required_golden_master_path(&self) -> Option<&Path> {
+    pub fn required_base_image_path(&self) -> Option<&Path> {
         match self {
-            Self::Create(state) => Some(state.desired.golden_master_path.as_path()),
-            Self::Recreate(state) => Some(state.desired.golden_master_path.as_path()),
-            Self::RelocateStoragePool(state) => Some(state.golden_master_path.as_path()),
+            Self::Create(state) => Some(state.desired.base_image_path.as_path()),
+            Self::Recreate(state) => Some(state.desired.base_image_path.as_path()),
+            Self::RelocateStoragePool(state) => Some(state.base_image_path.as_path()),
             Self::UpdateDomainXml(_)
             | Self::RecoverDanglingSnapshot(_)
             | Self::Delete(_)
@@ -94,13 +94,13 @@ impl OnehostPlan {
 
         let required_masters: Vec<PathBuf> = filtered_actions
             .iter()
-            .filter_map(|action| action.required_golden_master_path().map(Path::to_path_buf))
+            .filter_map(|action| action.required_base_image_path().map(Path::to_path_buf))
             .collect();
 
         let filtered_prerequisites: Vec<PrerequisiteImageBuildAction> = self
             .prerequisite_image_builds
             .into_iter()
-            .filter(|prereq| required_masters.contains(&prereq.golden_master_path))
+            .filter(|prereq| required_masters.contains(&prereq.base_image_path))
             .collect();
 
         let filtered_dangling_snapshots: Vec<DanglingSnapshotAlert> = self
@@ -176,7 +176,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                  (maybe_prereq, action, alerts)| {
                     if let Some(prereq) = maybe_prereq {
                         prereqs
-                            .entry(prereq.golden_master_path.clone())
+                            .entry(prereq.base_image_path.clone())
                             .or_insert(prereq);
                     }
                     accumulated_actions.push(action);
@@ -253,7 +253,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                 available_flavors: manifest.flavors.keys().cloned().collect(),
             })?;
 
-        let golden_master_path = ImagePathResolver::resolve_depot_master_path(
+        let base_image_path = ImagePathResolver::resolve_depot_master_path(
             &manifest.storage.depot_store_dir,
             &instance_configuration.image,
         );
@@ -298,7 +298,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             target_pool: effective_pool.to_string(),
             overlay_path,
             base_cache_path,
-            golden_master_path,
+            base_image_path,
             nvram_path,
             nvram_template_path: manifest.storage.nvram_template.clone(),
         };
@@ -417,7 +417,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
         };
 
         let prerequisite_build = action
-            .required_golden_master_path()
+            .required_base_image_path()
             .and_then(|required_master| {
                 match observe_base_image_in_store(self.storage, required_master) {
                     BaseImageStoreState::InStore(_) => None,
@@ -454,7 +454,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
 
                 Ok::<PrerequisiteImageBuildAction, LifecycleError>(PrerequisiteImageBuildAction {
                     image_tag: instance_configuration.image.clone(),
-                    golden_master_path: required_master,
+                    base_image_path: required_master,
                     depot_iso_path,
                     iso_fetch_required,
                 })

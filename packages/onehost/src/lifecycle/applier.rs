@@ -76,7 +76,7 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
             .try_fold((), |(), prerequisite| {
                 tracing::info!(
                     tag = %prerequisite.image_tag,
-                    destination = %prerequisite.golden_master_path.display(),
+                    destination = %prerequisite.base_image_path.display(),
                     iso_fetch_required = prerequisite.iso_fetch_required,
                     "Building prerequisite base image"
                 );

@@ -47,10 +47,10 @@ impl Default for ImageBuildOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageBuildOutcome {
     AlreadyExists {
-        golden_master_path: PathBuf,
+        base_image_path: PathBuf,
     },
     Built {
-        golden_master_path: PathBuf,
+        base_image_path: PathBuf,
         virtual_size_bytes: u64,
         archive_size_bytes: u64,
     },
@@ -429,7 +429,7 @@ impl<'a> ImageBuilder<'a> {
                     "Golden master already exists in depot store; skipping build"
                 );
                 Ok(ImageBuildOutcome::AlreadyExists {
-                    golden_master_path: in_store.store_path,
+                    base_image_path: in_store.store_path,
                 })
             }
             BaseImageStoreState::Absent(absent) => {
@@ -633,7 +633,7 @@ impl<'a> ImageBuilder<'a> {
                 );
 
                 Ok(ImageBuildOutcome::Built {
-                    golden_master_path: destination_master_path,
+                    base_image_path: destination_master_path,
                     virtual_size_bytes: final_inspection.virtual_size_bytes,
                     archive_size_bytes: final_inspection.actual_size_bytes,
                 })

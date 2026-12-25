@@ -70,9 +70,9 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
 
     let storage = QemuImgStorage::new();
 
-    let golden_master_path = depot_directory.join("win11-base.qcow2");
+    let base_image_path = depot_directory.join("win11-base.qcow2");
     storage
-        .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
+        .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
         .expect("create golden master");
 
     let nvram_template_path = temporary_directory.path().join("edk2-vars.fd");
@@ -98,7 +98,7 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
                 target_pool: "default".to_string(),
                 overlay_path: overlay_path.clone(),
                 base_cache_path: base_cache_path.clone(),
-                golden_master_path,
+                base_image_path,
                 nvram_path: nvram_path.clone(),
                 nvram_template_path,
             },
@@ -258,7 +258,7 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
                 target_pool: "default".to_string(),
                 overlay_path: old_overlay_path.clone(),
                 base_cache_path: new_base_cache_path.clone(),
-                golden_master_path: new_golden_master,
+                base_image_path: new_golden_master,
                 nvram_path: nvram_path.clone(),
                 nvram_template_path,
             },
@@ -323,14 +323,14 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
 
     let storage = QemuImgStorage::new();
 
-    let golden_master_path = depot_directory.join("master.qcow2");
+    let base_image_path = depot_directory.join("master.qcow2");
     storage
-        .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
+        .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
         .expect("create master");
 
     let source_overlay_path = default_pool_directory.join("win11-gollum.qcow2");
     storage
-        .create_cow_overlay(&golden_master_path, &source_overlay_path)
+        .create_cow_overlay(&base_image_path, &source_overlay_path)
         .expect("create source overlay");
 
     let target_base_cache_path = bulk_pool_directory.join("base.qcow2");
@@ -372,7 +372,7 @@ fn test_apply_relocate_storage_pool_moves_overlay_and_rebases() {
             source_overlay_path: source_overlay_path.clone(),
             target_overlay_path: target_overlay_path.clone(),
             target_base_cache_path: target_base_cache_path.clone(),
-            golden_master_path,
+            base_image_path,
             concrete_xml: concrete_xml.clone(),
         })],
         dangling_snapshots: Vec::new(),
@@ -1044,7 +1044,7 @@ fn test_apply_relocate_storage_pool_preserves_source_overlay_if_define_fails() {
             source_overlay_path: source_overlay.clone(),
             target_overlay_path: target_overlay.clone(),
             target_base_cache_path: target_base_cache,
-            golden_master_path: master_path,
+            base_image_path: master_path,
             concrete_xml: "<domain><broken".to_string(),
         })],
         dangling_snapshots: Vec::new(),
@@ -1150,7 +1150,7 @@ fn test_apply_recreate_unlinks_previous_pool_overlay_on_simultaneous_image_and_p
                 target_pool: "pool-new".to_string(),
                 overlay_path: new_overlay.clone(),
                 base_cache_path: new_base_cache.clone(),
-                golden_master_path: new_master,
+                base_image_path: new_master,
                 nvram_path,
                 nvram_template_path: nvram_template,
             },
