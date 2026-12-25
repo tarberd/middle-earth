@@ -13,7 +13,6 @@ mkFlakeModule { } {
     ip6 = net.hosts.palworld-arnh.ipv6;
     cpu = 4;
     memory = "16GiB";
-    autostart = true;
     storagePool = "servers";
     subnet = "dmz";
     savesPath = "/data";

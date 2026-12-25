@@ -33,7 +33,8 @@ mkFlakeModule { } (
         running = true;
 
         config = {
-          "boot.autostart" = toString cfg.autostart;
+          # Host systemd gameserver-<hostname>.service owns boot/shutdown orchestration (ADR-0023).
+          "boot.autostart" = "false";
           "user.network-config" = ''
             version: 2
             ethernets:

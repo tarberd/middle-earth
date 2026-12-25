@@ -187,7 +187,10 @@ mkFlakeModule.withNixosModule { } (
       systemd.services = {
         data-state-setup = lib.mkIf (storageCfg.stateTmpfiles != [ ]) {
           description = "Provision Service State subvolumes and directories when mounted";
-          wantedBy = [ "multi-user.target" ];
+          wantedBy = [
+            "multi-user.target"
+            "data-state.mount"
+          ];
           unitConfig = {
             RequiresMountsFor = [ storage.state ];
             ConditionPathIsMountPoint = storage.state;
@@ -201,7 +204,10 @@ mkFlakeModule.withNixosModule { } (
 
         data-archive-setup = lib.mkIf (storageCfg.archiveTmpfiles != [ ]) {
           description = "Provision Archive directories when mounted";
-          wantedBy = [ "multi-user.target" ];
+          wantedBy = [
+            "multi-user.target"
+            "data-archive.mount"
+          ];
           unitConfig = {
             RequiresMountsFor = [ storage.archive ];
             ConditionPathIsMountPoint = storage.archive;

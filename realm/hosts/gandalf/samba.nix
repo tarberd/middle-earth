@@ -113,6 +113,7 @@ mkFlakeModule.withNixosModule { } (
 
     systemd.services.samba-smbd = {
       after = [ "data-state-setup.service" ];
+      wants = [ "data-state-setup.service" ];
       unitConfig = {
         RequiresMountsFor = [ storage.state ];
         ConditionPathIsMountPoint = storage.state;

@@ -40,6 +40,7 @@ mkFlakeModule.withNixosModule { } (
         ];
         extraBackupArgs = [ "--ignore-inode" ];
         backupPrepareCommand = ''
+          ${pkgs.coreutils}/bin/install -m 0600 "${config.artifacts.store.rclone-backup.files.config.path}" "/run/restic-backups-${name}/rclone.conf"
           if [ -e "${snapDir}" ]; then
             ${pkgs.btrfs-progs}/bin/btrfs subvolume delete "${snapDir}"
           fi
@@ -253,24 +254,32 @@ mkFlakeModule.withNixosModule { } (
 
     systemd.services =
       let
-        mkSnapshotResticUnit = extraAfter: {
-          after = [ "data-state-setup.service" ] ++ extraAfter;
-          path = [
-            pkgs.rclone
-            pkgs.btrfs-progs
-          ];
-          unitConfig = {
-            RequiresMountsFor = [
-              storage.state
-              storage.snapshots
+        mkSnapshotResticUnit =
+          {
+            name,
+            extraAfter,
+          }:
+          {
+            after = [ "data-state-setup.service" ] ++ extraAfter;
+            wants = [ "data-state-setup.service" ];
+            environment.RCLONE_CONFIG = lib.mkForce "/run/restic-backups-${name}/rclone.conf";
+            path = [
+              pkgs.rclone
+              pkgs.btrfs-progs
             ];
-            ConditionPathIsMountPoint = [
-              storage.state
-              storage.snapshots
-            ];
+            unitConfig = {
+              RequiresMountsFor = [
+                storage.state
+                storage.snapshots
+              ];
+              ConditionPathIsMountPoint = [
+                storage.state
+                storage.snapshots
+              ];
+            };
           };
-        };
 
+        onehostBackupUnits = map (name: "onehost-backup-${name}.service") onehostInstances;
         onehostResticUnits = map (name: "restic-backups-onehost-${name}.service") onehostInstances;
       in
       builtins.listToAttrs (
@@ -278,6 +287,7 @@ mkFlakeModule.withNixosModule { } (
           name:
           lib.nameValuePair "onehost-backup-${name}" {
             after = [ "data-state-setup.service" ];
+            wants = [ "data-state-setup.service" ];
             onSuccess = [ "restic-backups-onehost-${name}.service" ];
             unitConfig = {
               RequiresMountsFor = [ storage.state ];
@@ -292,7 +302,10 @@ mkFlakeModule.withNixosModule { } (
               lib.optional (idx > 0)
                 "restic-backups-onehost-${builtins.elemAt onehostInstances (idx - 1)}.service";
           in
-          lib.nameValuePair "restic-backups-onehost-${name}" (mkSnapshotResticUnit prevRestic)
+          lib.nameValuePair "restic-backups-onehost-${name}" (mkSnapshotResticUnit {
+            name = "onehost-${name}";
+            extraAfter = prevRestic;
+          })
         ) onehostInstances
         ++ lib.imap0 (
           idx: name:
@@ -301,17 +314,30 @@ mkFlakeModule.withNixosModule { } (
               lib.optional (idx > 0)
                 "restic-backups-gameservers-${builtins.elemAt gameserverInstances (idx - 1)}.service";
           in
-          lib.nameValuePair "restic-backups-gameservers-${name}" (mkSnapshotResticUnit prevRestic)
+          lib.nameValuePair "restic-backups-gameservers-${name}" (mkSnapshotResticUnit {
+            name = "gameservers-${name}";
+            extraAfter = prevRestic;
+          })
         ) gameserverInstances
       )
       // {
-        restic-backups-onehost-store = mkSnapshotResticUnit onehostResticUnits;
-        restic-backups-samba = mkSnapshotResticUnit [ ];
-        restic-backups-tofu = mkSnapshotResticUnit [ ];
+        restic-backups-onehost-store = mkSnapshotResticUnit {
+          name = "onehost-store";
+          extraAfter = onehostBackupUnits ++ onehostResticUnits;
+        };
+        restic-backups-samba = mkSnapshotResticUnit {
+          name = "samba";
+          extraAfter = [ ];
+        };
+        restic-backups-tofu = mkSnapshotResticUnit {
+          name = "tofu";
+          extraAfter = [ ];
+        };
 
         rclone-archive-sync = {
           description = "Encrypted rclone sync of ${storage.archive} to Google Drive with 30-day trash";
           after = [ "data-archive-setup.service" ];
+          wants = [ "data-archive-setup.service" ];
           unitConfig = {
             RequiresMountsFor = [ storage.archive ];
             ConditionPathIsMountPoint = storage.archive;

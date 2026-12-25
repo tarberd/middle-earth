@@ -31,7 +31,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         }
     }
 
-    /// Backs up a declared instance to the target backup directory.
+    /// Backs up a declared instance atomically into the target backup directory.
+    ///
+    /// All artifacts (`*.qcow2`, `domain.xml`, `nvram.fd`, `manifest.json`) are staged in a sibling
+    /// `.{dir_name}.tmp.{pid}` directory and atomically renamed into `target_backup_directory` only
+    /// after commit succeeds. Any failure removes the staging directory cleanly so partial backups
+    /// are never exposed to local pruning or off-site Restic uploads.
     pub fn backup_instance(
         &self,
         instance_name: &str,
@@ -53,19 +58,56 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                 instance_name: instance_name.to_string(),
             })?;
 
-        let (consistency_level, disk_entries) = match domain_info.state {
-            DomainState::Running => self.perform_online_backup(
-                instance_name,
-                &disk_devices,
-                target_backup_directory,
-                options,
-            ),
-            DomainState::Shutoff => self.perform_offline_backup(
-                instance_name,
-                &disk_devices,
-                target_backup_directory,
-                options,
-            ),
+        let staging_directory = backup_staging_directory(target_backup_directory)?;
+        if let Some(parent_directory) = target_backup_directory.parent() {
+            std::fs::create_dir_all(parent_directory)?;
+        }
+        std::fs::create_dir_all(&staging_directory)?;
+
+        let backup_result = self.stage_backup_artifacts(
+            instance_name,
+            domain_info.state,
+            &disk_devices,
+            &staging_directory,
+            options,
+            manifest_config,
+        );
+
+        match backup_result {
+            Ok(manifest) => {
+                if let Err(rename_error) =
+                    std::fs::rename(&staging_directory, target_backup_directory)
+                {
+                    drop(std::fs::remove_dir_all(&staging_directory));
+                    return Err(BackupError::StorageError(StorageError::IoError {
+                        source: rename_error,
+                    }));
+                }
+                Ok(manifest)
+            }
+            Err(error) => {
+                drop(std::fs::remove_dir_all(&staging_directory));
+                Err(error)
+            }
+        }
+    }
+
+    fn stage_backup_artifacts(
+        &self,
+        instance_name: &str,
+        domain_state: DomainState,
+        disk_devices: &[BlockDeviceInfo],
+        staging_directory: &Path,
+        options: &BackupOptions,
+        manifest_config: Option<&OnehostManifest>,
+    ) -> Result<BackupManifest, BackupError> {
+        let (consistency_level, disk_entries) = match domain_state {
+            DomainState::Running => {
+                self.perform_online_backup(instance_name, disk_devices, staging_directory, options)
+            }
+            DomainState::Shutoff => {
+                self.perform_offline_backup(instance_name, disk_devices, staging_directory, options)
+            }
             unsupported_state => Err(BackupError::UnsupportedDomainState {
                 instance_name: instance_name.to_string(),
                 state: unsupported_state,
@@ -74,7 +116,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
 
         let raw_domain_xml = self.hypervisor.dump_xml(instance_name)?;
         self.storage
-            .write_file(&target_backup_directory.join("domain.xml"), &raw_domain_xml)?;
+            .write_file(&staging_directory.join("domain.xml"), &raw_domain_xml)?;
 
         let parsed_domain = DomainXmlElement::parse(&raw_domain_xml)?;
 
@@ -93,10 +135,8 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
                 instance_name: instance_name.to_string(),
             })?;
 
-        self.storage.initialize_nvram(
-            &nvram_source_path,
-            &target_backup_directory.join("nvram.fd"),
-        )?;
+        self.storage
+            .initialize_nvram(&nvram_source_path, &staging_directory.join("nvram.fd"))?;
 
         let instance_declaration =
             manifest_config.and_then(|config| config.instances.get(instance_name));
@@ -160,7 +200,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         };
 
         let committed = BackupAbsent {
-            backup_dir: target_backup_directory.to_path_buf(),
+            backup_dir: staging_directory.to_path_buf(),
         }
         .commit_manifest(self.storage, manifest)?;
 
@@ -448,6 +488,19 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
 
         Ok((BackupConsistencyLevel::Offline, disk_entries))
     }
+}
+
+fn backup_staging_directory(target_backup_directory: &Path) -> Result<PathBuf, BackupError> {
+    let parent_directory = target_backup_directory.parent().ok_or_else(|| {
+        BackupError::StorageError(StorageError::DestinationDirectoryNotFound {
+            path: target_backup_directory.to_path_buf(),
+        })
+    })?;
+    let dir_name = target_backup_directory
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or("backup");
+    Ok(parent_directory.join(format!(".{dir_name}.tmp.{}", std::process::id())))
 }
 
 fn is_backup_snapshot_path(instance_name: &str, target_device: &str, path: &Path) -> bool {

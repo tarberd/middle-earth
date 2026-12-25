@@ -5,6 +5,7 @@
 }:
 mkFlakeModule.withNixosModule { } (
   {
+    lib,
     pkgs,
     ...
   }:
@@ -14,6 +15,58 @@ mkFlakeModule.withNixosModule { } (
     gameserversState = storage.stateDir "gameservers";
     gameserversArchive = storage.archiveDir "gameservers";
     gameserverInstances = builtins.sort builtins.lessThan flake.realm.gameservers.instanceNames;
+
+    mkGameserverService =
+      name:
+      let
+        startRunner = pkgs.writeShellApplication {
+          name = "start-gameserver-${name}";
+          runtimeInputs = [ pkgs.incus ];
+          text = ''
+            STATE="$(incus list --format=csv --columns=s "^${name}$")"
+            if [ -z "$STATE" ]; then
+              echo "[ERROR] Incus container '${name}' is not provisioned. Run 'nix run .#gameservers-apply' first." >&2
+              exit 1
+            fi
+            if [ "$STATE" != "RUNNING" ]; then
+              incus start "${name}"
+            fi
+          '';
+        };
+        stopRunner = pkgs.writeShellApplication {
+          name = "stop-gameserver-${name}";
+          runtimeInputs = [ pkgs.incus ];
+          text = ''
+            STATE="$(incus list --format=csv --columns=s "^${name}$" || true)"
+            if [ "$STATE" = "RUNNING" ]; then
+              incus stop "${name}"
+            fi
+          '';
+        };
+      in
+      lib.nameValuePair "gameserver-${name}" {
+        description = "Incus gameserver container ${name}";
+        after = [
+          "incus.service"
+          "data-state-setup.service"
+        ];
+        requires = [ "incus.service" ];
+        wants = [ "data-state-setup.service" ];
+        wantedBy = [
+          "multi-user.target"
+          "data-state.mount"
+        ];
+        unitConfig = {
+          RequiresMountsFor = [ storage.state ];
+          ConditionPathIsMountPoint = storage.state;
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${startRunner}/bin/start-gameserver-${name}";
+          ExecStop = "${stopRunner}/bin/stop-gameserver-${name}";
+        };
+      };
   in
   {
     middle-earth.storage.stateTmpfiles = [
@@ -27,10 +80,19 @@ mkFlakeModule.withNixosModule { } (
       "d ${gameserversArchive}/images 0755 tarberd users -"
     ];
 
-    systemd.services.incus.after = [
-      "data-state-setup.service"
-      "data-archive-setup.service"
-    ];
+    systemd.services = {
+      incus = {
+        after = [
+          "data-state-setup.service"
+          "data-archive-setup.service"
+        ];
+        wants = [
+          "data-state-setup.service"
+          "data-archive-setup.service"
+        ];
+      };
+    }
+    // builtins.listToAttrs (map mkGameserverService gameserverInstances);
 
     virtualisation.incus = {
       enable = true;

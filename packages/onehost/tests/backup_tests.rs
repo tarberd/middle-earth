@@ -1861,3 +1861,65 @@ fn test_restore_engine_rewrites_domain_xml_disk_and_nvram_paths_on_relocation() 
     assert!(!defined_xml.contains("/old-pool"));
     assert!(!defined_xml.contains("/old-nvram"));
 }
+
+#[test]
+fn test_failed_backup_cleans_up_staging_directory_without_leaking_partial_artifacts() {
+    let instance_name = "win11-partial-fail";
+    let instance_uuid_literal = "67890123-abcd-4ef0-1234-56789abcdef0";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let pool_directory = temporary_directory.path().join("pool");
+    let backups_root = temporary_directory.path().join("backups");
+    let target_backup_directory = backups_root.join("2026-12-25T14-00-00Z");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&backups_root).expect("create backups root");
+
+    let storage = QemuImgStorage::new();
+    let overlay_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    storage
+        .create_empty_disk(&overlay_path, 20 * 1024 * 1024)
+        .expect("create overlay");
+
+    // NVRAM file is intentionally missing so backup fails AFTER disk conversion succeeds
+    let missing_nvram_path = temporary_directory.path().join("missing_VARS.fd");
+    let domain_xml = create_sample_domain_xml(
+        instance_name,
+        instance_uuid_literal,
+        &overlay_path,
+        &missing_nvram_path,
+    );
+    let hypervisor = FakeHypervisor::new().with_domain(
+        DomainInfo {
+            name: instance_name.to_string(),
+            state: DomainState::Shutoff,
+            vcpu_count: Some(4),
+            memory_kib: Some(8_388_608),
+            autostart: false,
+        },
+        &domain_xml,
+    );
+
+    let engine = BackupEngine::new(&hypervisor, &storage);
+    let result = engine.backup_instance(
+        instance_name,
+        &target_backup_directory,
+        &BackupOptions::default(),
+        None,
+    );
+
+    assert!(
+        result.is_err(),
+        "backup must fail when NVRAM file is missing"
+    );
+    assert!(
+        !target_backup_directory.exists(),
+        "failed backup must not create partial target backup directory"
+    );
+    let remaining_entries: Vec<_> = std::fs::read_dir(&backups_root)
+        .expect("read backups root")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect entries");
+    assert!(
+        remaining_entries.is_empty(),
+        "failed backup must clean up temporary staging directory, found: {remaining_entries:?}"
+    );
+}
