@@ -266,6 +266,15 @@ impl QemuImgStorage {
         copy_file_atomically(source_depot_path, destination_pool_path, 0o444)
     }
 
+    /// Copies a writable (`0644`) overlay disk atomically without modifying or removing the source.
+    pub fn copy_overlay_image(
+        &self,
+        source_overlay_path: &Path,
+        destination_overlay_path: &Path,
+    ) -> Result<(), StorageError> {
+        copy_file_atomically(source_overlay_path, destination_overlay_path, 0o644)
+    }
+
     /// Converts and compresses a frozen overlay disk to a standalone or thin backup archive.
     pub fn convert_thin_backup(
         &self,

@@ -163,13 +163,28 @@ impl PoolDriftedState {
             &self.target_base_cache_path,
         )?;
 
-        storage.move_file_safely(&self.source_overlay_path, &self.target_overlay_path)?;
-        storage.rebase_overlay(
-            &self.target_overlay_path,
-            &cached_target_base.pool_cache_path,
-            true,
-        )?;
-        hypervisor.define_domain(&self.concrete_xml)?;
+        // Copy overlay to target pool first, rebase and redefine domain, and unlink source LAST (Invariant I-G4)
+        storage.copy_overlay_image(&self.source_overlay_path, &self.target_overlay_path)?;
+
+        let commit_result = storage
+            .rebase_overlay(
+                &self.target_overlay_path,
+                &cached_target_base.pool_cache_path,
+                true,
+            )
+            .map_err(LifecycleError::from)
+            .and_then(|()| {
+                hypervisor
+                    .define_domain(&self.concrete_xml)
+                    .map_err(LifecycleError::from)
+            });
+
+        if let Err(error) = commit_result {
+            drop(storage.delete_image(&self.target_overlay_path));
+            return Err(error);
+        }
+
+        storage.delete_image(&self.source_overlay_path)?;
         hypervisor.pool_refresh(&self.source_pool)?;
         hypervisor.pool_refresh(&self.target_pool)?;
 

@@ -967,3 +967,102 @@ fn test_apply_recover_dangling_snapshot_fails_safely_on_missing_backing_file() {
         Some(snap_xml.as_str())
     );
 }
+
+#[test]
+fn test_apply_relocate_storage_pool_preserves_source_overlay_if_define_fails() {
+    let temp = tempdir().expect("create tempdir");
+    let depot_dir = temp.path().join("depot");
+    let source_pool_dir = temp.path().join("pool-src");
+    let target_pool_dir = temp.path().join("pool-dst");
+    std::fs::create_dir_all(&depot_dir).expect("create depot");
+    std::fs::create_dir_all(&source_pool_dir).expect("create src pool");
+    std::fs::create_dir_all(&target_pool_dir).expect("create dst pool");
+
+    let storage = QemuImgStorage::new();
+    let master_path = depot_dir.join("base-r1.qcow2");
+    storage
+        .create_empty_disk(&master_path, 20 * 1024 * 1024)
+        .expect("create master");
+
+    let source_overlay = source_pool_dir.join("win11-gollum.qcow2");
+    storage
+        .create_cow_overlay(&master_path, &source_overlay)
+        .expect("create source overlay");
+    let original_sha = storage
+        .compute_file_sha256(&source_overlay)
+        .expect("hash source overlay");
+
+    let target_base_cache = target_pool_dir.join("base-r1.qcow2");
+    let target_overlay = target_pool_dir.join("win11-gollum.qcow2");
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml(
+            "default",
+            format!(
+                "<pool type='dir'><name>default</name><target><path>{}</path></target></pool>",
+                source_pool_dir.display()
+            ),
+        )
+        .with_pool_xml(
+            "fast-nvme",
+            format!(
+                "<pool type='dir'><name>fast-nvme</name><target><path>{}</path></target></pool>",
+                target_pool_dir.display()
+            ),
+        )
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            CONCRETE_XML,
+        );
+
+    // Malformed XML forces define_domain to fail AFTER copy + rebase
+    let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
+        actions: vec![InstancePlanAction::RelocateStoragePool(PoolDriftedState {
+            instance_name: "win11-gollum".to_string(),
+            source_pool: "default".to_string(),
+            target_pool: "fast-nvme".to_string(),
+            source_overlay_path: source_overlay.clone(),
+            target_overlay_path: target_overlay.clone(),
+            target_base_cache_path: target_base_cache,
+            golden_master_path: master_path,
+            concrete_xml: "<domain><broken".to_string(),
+        })],
+        dangling_snapshots: Vec::new(),
+    };
+
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    assert!(
+        applier.apply(&plan).is_err(),
+        "relocation must fail when define_domain rejects XML"
+    );
+
+    assert!(
+        source_overlay.exists(),
+        "source overlay must remain intact when define_domain fails"
+    );
+    assert_eq!(
+        storage
+            .compute_file_sha256(&source_overlay)
+            .expect("rehash source overlay"),
+        original_sha
+    );
+    assert!(
+        !target_overlay.exists(),
+        "partial target overlay must be cleaned up on relocation failure"
+    );
+    assert_eq!(
+        hypervisor
+            .snapshot()
+            .domains
+            .get("win11-gollum")
+            .map(|d| d.xml.as_str()),
+        Some(CONCRETE_XML)
+    );
+}
