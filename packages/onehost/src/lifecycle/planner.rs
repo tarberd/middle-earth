@@ -15,9 +15,9 @@ use crate::lifecycle::LifecycleError;
 use crate::lifecycle::state::{
     AbsentState, BrokenStorageReason, ConvergedState, DanglingSnapshotState, DesiredInstance,
     ObservedInstanceState, OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState,
-    XmlDriftedState, classify_instance, observe_instance,
+    XmlDriftedState, backing_matches_desired_base, classify_instance, observe_instance,
 };
-use crate::storage::QemuImgStorage;
+use crate::storage::{QemuImgStorage, StorageError};
 
 /// Prerequisite action to build an unbuilt Base Image in the depot store before instance reconciliation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,22 +347,47 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                             desired: broken.desired,
                         })
                     }
-                    BrokenStorageReason::MissingOsDiskMetadata
-                    | BrokenStorageReason::DetachedOsDisk { .. } => {
-                        let diff = DomainXmlDiffer::compare_domain_xmls(
-                            &broken.desired.concrete_xml,
-                            &broken.current_xml,
-                        )?;
-                        if diff.has_drift {
-                            InstancePlanAction::UpdateDomainXml(XmlDriftedState {
-                                instance_name: broken.desired.instance_name,
-                                concrete_xml: broken.desired.concrete_xml,
-                                diff_summary: diff.summary(),
-                            })
-                        } else {
-                            InstancePlanAction::NoOp(ConvergedState {
-                                instance_name: broken.desired.instance_name,
-                            })
+                    BrokenStorageReason::MissingOsDiskMetadata => {
+                        return Err(LifecycleError::MissingOsDiskMetadata {
+                            instance_name: broken.desired.instance_name,
+                        });
+                    }
+                    BrokenStorageReason::DetachedOsDisk { target_device } => {
+                        match self.storage.inspect_image(&broken.desired.overlay_path) {
+                            Ok(inspection)
+                                if backing_matches_desired_base(
+                                    inspection.backing_file.as_deref(),
+                                    &broken.desired,
+                                    &expected_base_filename,
+                                ) =>
+                            {
+                                let diff = DomainXmlDiffer::compare_domain_xmls(
+                                    &broken.desired.concrete_xml,
+                                    &broken.current_xml,
+                                )?;
+                                InstancePlanAction::UpdateDomainXml(XmlDriftedState {
+                                    instance_name: broken.desired.instance_name,
+                                    concrete_xml: broken.desired.concrete_xml,
+                                    diff_summary: diff.summary(),
+                                })
+                            }
+                            Ok(_) => InstancePlanAction::Recreate(RecreateState {
+                                reason: format!(
+                                    "OS disk '{target_device}' is detached and overlay '{}' does not match base image '{expected_base_filename}' (forces replacement)",
+                                    broken.desired.overlay_path.display()
+                                ),
+                                desired: broken.desired,
+                            }),
+                            Err(StorageError::SourceFileNotFound { .. }) => {
+                                InstancePlanAction::Recreate(RecreateState {
+                                    reason: format!(
+                                        "OS disk '{target_device}' is detached and target overlay '{}' is missing on disk (forces replacement)",
+                                        broken.desired.overlay_path.display()
+                                    ),
+                                    desired: broken.desired,
+                                })
+                            }
+                            Err(storage_error) => return Err(LifecycleError::from(storage_error)),
                         }
                     }
                 };

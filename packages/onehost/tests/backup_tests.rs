@@ -28,7 +28,7 @@ fn create_sample_domain_xml(
            <name>{instance_name}</name>\
            <uuid>{instance_uuid}</uuid>\
            <metadata>\
-             <onehost:instance managed='true' os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+             <onehost:instance os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
            </metadata>\
            <os>\
              <type arch='x86_64' machine='q35'>hvm</type>\
@@ -59,7 +59,7 @@ fn create_sample_multi_disk_domain_xml(
            <name>{instance_name}</name>\
            <uuid>{instance_uuid}</uuid>\
            <metadata>\
-             <onehost:instance managed='true' os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+             <onehost:instance os-disk='sda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
            </metadata>\
            <os>\
              <type arch='x86_64' machine='q35'>hvm</type>\
@@ -1947,7 +1947,7 @@ fn test_restore_engine_ejects_missing_cdrom_media_while_preserving_existing_cdro
            <name>{instance_name}</name>\
            <uuid>{instance_uuid_literal}</uuid>\
            <metadata>\
-             <onehost:instance managed='true' os-disk='vda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+             <onehost:instance os-disk='vda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
            </metadata>\
            <os>\
              <type arch='x86_64' machine='q35'>hvm</type>\

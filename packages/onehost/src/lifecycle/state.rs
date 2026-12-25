@@ -205,35 +205,64 @@ where
         ObservedInstanceState::Absent => {
             Ok(ReconciledInstanceState::Absent(AbsentState { desired }))
         }
-        ObservedInstanceState::Defined(domain) => match domain.storage {
-            ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
-                ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
+        ObservedInstanceState::Defined(domain) => {
+            if !domain.is_managed {
+                return Err(LifecycleError::UnmanagedDomainConflict {
                     instance_name: desired.instance_name,
-                    snapshots,
-                    current_xml: domain.current_xml,
-                })),
-            ),
-            ObservedStorageState::Broken { reason } => Ok(ReconciledInstanceState::BrokenStorage(
-                Box::new(BrokenStorageState {
-                    reason,
-                    desired,
-                    current_xml: domain.current_xml,
+                });
+            }
+
+            match domain.storage {
+                ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
+                    ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
+                        instance_name: desired.instance_name,
+                        snapshots,
+                        current_xml: domain.current_xml,
+                    })),
+                ),
+                ObservedStorageState::Broken {
+                    reason: BrokenStorageReason::MissingOsDiskMetadata,
+                } => Err(LifecycleError::MissingOsDiskMetadata {
+                    instance_name: desired.instance_name,
                 }),
-            )),
-            ObservedStorageState::CleanOverlay {
-                overlay_path: active_disk_path,
-                inspection,
-                ..
-            } => classify_clean_overlay_state(
-                &active_disk_path,
-                inspection.backing_file.as_deref(),
-                &domain.current_xml,
-                desired,
-                expected_base_filename,
-                resolve_pool_name,
-            ),
-        },
+                ObservedStorageState::Broken { reason } => Ok(
+                    ReconciledInstanceState::BrokenStorage(Box::new(BrokenStorageState {
+                        reason,
+                        desired,
+                        current_xml: domain.current_xml,
+                    })),
+                ),
+                ObservedStorageState::CleanOverlay {
+                    overlay_path: active_disk_path,
+                    inspection,
+                    ..
+                } => classify_clean_overlay_state(
+                    &active_disk_path,
+                    inspection.backing_file.as_deref(),
+                    &domain.current_xml,
+                    desired,
+                    expected_base_filename,
+                    resolve_pool_name,
+                ),
+            }
+        }
     }
+}
+
+/// Returns true when an overlay's backing file matches the declared Base Image.
+pub fn backing_matches_desired_base(
+    backing_file: Option<&Path>,
+    desired: &DesiredInstance,
+    expected_base_filename: &str,
+) -> bool {
+    backing_file.is_some_and(|backing_file_path| {
+        backing_file_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == expected_base_filename)
+            || backing_file_path == desired.base_cache_path.as_path()
+            || backing_file_path == desired.golden_master_path.as_path()
+    })
 }
 
 /// Pure classifier for a verified `CleanOverlay` chain against `DesiredInstance`.
@@ -248,16 +277,7 @@ fn classify_clean_overlay_state<F>(
 where
     F: Fn(&Path) -> Option<String>,
 {
-    let backing_matches_base = backing_file.is_some_and(|backing_file_path| {
-        backing_file_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == expected_base_filename)
-            || backing_file_path == desired.base_cache_path.as_path()
-            || backing_file_path == desired.golden_master_path.as_path()
-    });
-
-    if !backing_matches_base {
+    if !backing_matches_desired_base(backing_file, &desired, expected_base_filename) {
         return Ok(ReconciledInstanceState::BaseImageDrifted(RecreateState {
             reason: format!(
                 "Base image changed to '{expected_base_filename}' (forces replacement)"

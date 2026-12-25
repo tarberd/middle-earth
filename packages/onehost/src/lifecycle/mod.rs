@@ -28,7 +28,8 @@ pub use state::{
     DanglingSnapshotInfo, DanglingSnapshotState, DesiredInstance, ObservedDomain,
     ObservedInstanceState, ObservedStorageState, OrphanState, PoolDriftedState,
     ReconciledInstanceState, RecreateState, RemovedState, XmlDriftedState,
-    backup_snapshot_filename, classify_instance, is_dangling_snapshot_path, observe_instance,
+    backing_matches_desired_base, backup_snapshot_filename, classify_instance,
+    is_dangling_snapshot_path, observe_instance,
 };
 pub use transitions::QuiescentHypervisor;
 
@@ -123,6 +124,16 @@ pub enum LifecycleError {
         snapshot_path: PathBuf,
         reason: String,
     },
+
+    #[error(
+        "Domain '{instance_name}' already exists in libvirt without <onehost:instance/> metadata; refusing to modify an unmanaged domain"
+    )]
+    UnmanagedDomainConflict { instance_name: String },
+
+    #[error(
+        "Managed domain '{instance_name}' is missing required 'os-disk' attribute in <onehost:instance/> metadata"
+    )]
+    MissingOsDiskMetadata { instance_name: String },
 }
 
 /// Finds the primary OS disk source path from a domain's attached block devices matching `os_disk_target`.

@@ -8,7 +8,7 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm' xmlns:qemu='http://libvi
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <memory unit='KiB'>16777216</memory>
   <currentMemory unit='KiB'>16777216</currentMemory>
@@ -93,7 +93,7 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
     assert!(synthesized_xml.contains("<metadata>"));
     assert!(synthesized_xml.contains("onehost:instance"));
     assert!(synthesized_xml.contains("https://middle-earth.internal/onehost"));
-    assert!(synthesized_xml.contains("managed=\"true\""));
+    assert!(synthesized_xml.contains("os-disk=\"sda\""));
     assert!(
         DomainTemplateEngine::is_onehost_managed_domain(&synthesized_xml)
             .expect("parse synthesized xml")
@@ -111,7 +111,7 @@ fn test_synthesize_domain_xml_with_single_os_disk() {
 #[test]
 fn test_fails_when_onehost_metadata_is_missing() {
     let xml_without_metadata = SAMPLE_TEMPLATE_XML.replace(
-        "<onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>",
+        "<onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>",
         "",
     );
     let parameters = DomainTemplateInjectionParameters {
@@ -262,7 +262,7 @@ fn test_synthesize_preserves_existing_metadata_and_validates_with_virt_xml_valid
     <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
       <libosinfo:os id="http://microsoft.com/win/11"/>
     </libosinfo:libosinfo>
-    <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true" os-disk="sda"/>
+    <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" os-disk="sda"/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
@@ -329,7 +329,7 @@ fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>

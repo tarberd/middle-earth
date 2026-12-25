@@ -15,7 +15,7 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <vcpu placement='static'>4</vcpu>
   <memory unit='KiB'>8388608</memory>
@@ -34,7 +34,7 @@ const MODIFIED_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <vcpu placement='static'>8</vcpu>
   <memory unit='KiB'>16777216</memory>

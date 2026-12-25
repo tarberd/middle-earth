@@ -667,7 +667,7 @@ fn test_destroyer_rejects_paused_domain_without_force_and_destroys_with_force() 
     let domain_xml = format!(
         "<domain type='kvm'>\
            <name>win11-gollum</name>\
-           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/></metadata>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/></metadata>\
            <devices><disk type='file' device='disk'><source file='{}'/><target dev='sda' bus='sata'/></disk></devices>\
          </domain>",
         overlay_path.display()
@@ -770,7 +770,7 @@ fn test_destroyer_unlinks_relocated_live_attached_overlay() {
     let domain_xml = format!(
         "<domain type='kvm'>\
            <name>win11-gollum</name>\
-           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/></metadata>\
            <devices><disk type='file' device='disk'><source file='{}'/><target dev='vda' bus='virtio'/></disk></devices>\
          </domain>",
         relocated_overlay.display()
@@ -827,7 +827,7 @@ fn test_apply_recover_dangling_snapshot_commits_unlinks_and_updates_xml() {
     let snap_domain_xml = format!(
         "<domain type='kvm'>\
            <name>win11-gollum</name>\
-           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/></metadata>\
            <devices>\
              <disk type='file' device='disk'>\
                <driver name='qemu' type='qcow2'/>\
@@ -913,7 +913,7 @@ fn test_apply_recover_dangling_snapshot_fails_safely_on_missing_backing_file() {
     let snap_xml = format!(
         "<domain type='kvm'>\
            <name>win11-gollum</name>\
-           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/></metadata>\
            <devices><disk type='file' device='disk'><source file='{}'/><target dev='vda' bus='virtio'/></disk></devices>\
          </domain>",
         orphan_snap.display()

@@ -28,7 +28,7 @@ pub enum DomainTemplateSynthesisError {
     MissingUuidElement,
 
     #[error(
-        "Template XML is missing <metadata><onehost:instance xmlns:onehost='{ONEHOST_METADATA_NAMESPACE}' managed='true' os-disk='...'/>"
+        "Template XML is missing <metadata><onehost:instance xmlns:onehost='{ONEHOST_METADATA_NAMESPACE}' os-disk='...'/>"
     )]
     MissingOnehostMetadata,
 
@@ -136,14 +136,13 @@ impl DomainTemplateEngine {
         Ok(transformed_domain.to_xml_string(0))
     }
 
-    /// Inspects domain XML and returns `true` when it carries the Onehost managed metadata marker.
+    /// Inspects domain XML and returns `true` when it carries the `<onehost:instance/>` metadata marker.
     pub fn is_onehost_managed_domain(domain_xml: &str) -> Result<bool, DomainXmlParseError> {
         let root = DomainXmlElement::parse(domain_xml)?;
         let is_managed = root.find_child_by_tag("metadata").is_some_and(|metadata| {
             metadata.children.iter().any(|child| {
                 child.tag_name == "onehost:instance"
                     && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
-                    && child.has_attribute_value("managed", "true")
             })
         });
         Ok(is_managed)
@@ -159,8 +158,7 @@ impl DomainTemplateEngine {
         root.find_child_by_tag("metadata").and_then(|metadata| {
             metadata.children.iter().find_map(|child| {
                 (child.tag_name == "onehost:instance"
-                    && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE)
-                    && child.has_attribute_value("managed", "true"))
+                    && child.has_attribute_value("xmlns:onehost", ONEHOST_METADATA_NAMESPACE))
                 .then(|| {
                     child
                         .get_attribute("os-disk")

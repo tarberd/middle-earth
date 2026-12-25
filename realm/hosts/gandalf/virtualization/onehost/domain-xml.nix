@@ -48,7 +48,7 @@ let
           <libosinfo:libosinfo xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0">
             <libosinfo:os id="http://microsoft.com/win/11"/>
           </libosinfo:libosinfo>
-          <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" managed="true" os-disk="${esc osDiskDev}"/>
+          <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost" os-disk="${esc osDiskDev}"/>
         </metadata>
         <memory unit='KiB'>${toString memory}</memory>
         <currentMemory unit='KiB'>${toString memory}</currentMemory>

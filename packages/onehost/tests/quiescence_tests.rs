@@ -16,7 +16,7 @@ const TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
@@ -35,7 +35,7 @@ const MANAGED_DOMAIN_XML: &str = r#"<domain type='kvm'>
   <name>orphan-win11</name>
   <uuid>11111111-1111-1111-1111-111111111111</uuid>
   <metadata>
-    <onehost:instance managed="true" xmlns:onehost="https://middle-earth.internal/onehost"/>
+    <onehost:instance xmlns:onehost="https://middle-earth.internal/onehost"/>
   </metadata>
 </domain>"#;
 
@@ -186,7 +186,7 @@ fn test_plan_allows_active_declared_instance_while_apply_halts() {
                         memory_kib: Some(8_388_608),
                         autostart: false,
                     },
-                    "<domain type='kvm'><name>win11-gollum</name></domain>",
+                    "<domain type='kvm'><name>win11-gollum</name><metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/></metadata></domain>",
                 );
             let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
                 .with_template_resolver(|_| Ok(TEMPLATE_XML.to_string()));

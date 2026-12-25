@@ -28,7 +28,7 @@ fn managed_xml(name: &str, os_disk: &str, disk_path: &Path) -> String {
         "<domain type='kvm'>\
            <name>{name}</name>\
            <metadata>\
-             <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='{os_disk}'/>\
+             <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='{os_disk}'/>\
            </metadata>\
            <devices>\
              <disk type='file' device='disk'>\
@@ -170,7 +170,7 @@ fn test_observe_instance_classifies_all_broken_storage_reasons() {
     // 2. Detached os-disk
     let detached_xml = "<domain type='kvm'>\
         <name>detached</name>\
-        <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+        <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/></metadata>\
         <devices/>\
       </domain>";
     let hv_detached = FakeHypervisor::new().with_domain(shutoff_info("detached"), detached_xml);
@@ -474,4 +474,46 @@ fn test_quiescent_witness_and_typed_state_transitions() {
     assert!(json.contains("\"instance_name\":\"gollum\""));
     let parsed: InstancePlanAction = serde_json::from_str(&json).expect("deserialize action");
     assert_eq!(parsed, action);
+}
+
+#[test]
+fn test_classify_instance_rejects_unmanaged_conflict_and_missing_os_disk_metadata() {
+    let temp = tempdir().expect("create tempdir");
+    let storage = QemuImgStorage::new();
+    let desired = sample_desired(temp.path(), "gollum", "pool-a", "base-r1.qcow2");
+    let resolve_pool = |_dir: &Path| Some("pool-a".to_string());
+
+    // 1. Unmanaged domain (no <onehost:instance/>) -> UnmanagedDomainConflict
+    let unmanaged_xml = "<domain type='kvm'><name>gollum</name></domain>";
+    let hv_unmanaged = FakeHypervisor::new().with_domain(shutoff_info("gollum"), unmanaged_xml);
+    let observed_unmanaged =
+        observe_instance(&hv_unmanaged, &storage, "gollum").expect("observe unmanaged");
+    let unmanaged_err = classify_instance(
+        observed_unmanaged,
+        desired.clone(),
+        "base-r1.qcow2",
+        resolve_pool,
+    )
+    .expect_err("unmanaged domain with declared name must be rejected");
+    assert!(matches!(
+        unmanaged_err,
+        LifecycleError::UnmanagedDomainConflict { ref instance_name } if instance_name == "gollum"
+    ));
+
+    // 2. Managed domain (<onehost:instance/>) missing os-disk attribute -> MissingOsDiskMetadata
+    let missing_os_disk_xml = "<domain type='kvm'>\
+        <name>gollum</name>\
+        <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost'/></metadata>\
+      </domain>";
+    let hv_missing_os =
+        FakeHypervisor::new().with_domain(shutoff_info("gollum"), missing_os_disk_xml);
+    let observed_missing_os =
+        observe_instance(&hv_missing_os, &storage, "gollum").expect("observe missing os-disk");
+    let missing_os_err =
+        classify_instance(observed_missing_os, desired, "base-r1.qcow2", resolve_pool)
+            .expect_err("managed domain missing os-disk must be rejected");
+    assert!(matches!(
+        missing_os_err,
+        LifecycleError::MissingOsDiskMetadata { ref instance_name } if instance_name == "gollum"
+    ));
 }

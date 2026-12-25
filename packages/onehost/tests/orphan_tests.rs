@@ -17,7 +17,7 @@ const TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
@@ -169,7 +169,7 @@ fn test_plan_and_apply_discover_and_purge_orphan_domain_with_nvram_and_overlay()
   <name>win11-beruthiel</name>
   <uuid>b2c81f24-4b38-4c7f-a0c7-cae44c33b063</uuid>
   <metadata>
-    <onehost:instance managed="true" os-disk="sda" xmlns:onehost="https://middle-earth.internal/onehost"/>
+    <onehost:instance os-disk="sda" xmlns:onehost="https://middle-earth.internal/onehost"/>
   </metadata>
   <os>
     <type arch='x86_64' machine='pc-q35-8.2'>hvm</type>

@@ -16,7 +16,7 @@ const SAMPLE_TEMPLATE_XML: &str = r#"<domain type='kvm'>
   <name>TEMPLATE-PLACEHOLDER</name>
   <uuid>00000000-0000-0000-0000-000000000000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <memory unit='KiB'>16777216</memory>
   <vcpu placement='static'>16</vcpu>
@@ -949,4 +949,147 @@ fn test_plan_filter_for_instance_filters_dangling_snapshots() {
     let filtered = plan.filter_for_instance("win11-gollum");
     assert_eq!(filtered.dangling_snapshots.len(), 1);
     assert_eq!(filtered.dangling_snapshots[0].instance_name, "win11-gollum");
+}
+
+#[test]
+fn test_plan_rejects_unmanaged_domain_name_collision_and_missing_os_disk_metadata() {
+    let fixture = PlannerTestFixture::new();
+
+    // 1. Unmanaged domain colliding with declared instance name
+    let hv_unmanaged = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(4),
+                memory_kib: Some(4_194_304),
+                autostart: false,
+            },
+            "<domain type='kvm'><name>win11-gollum</name></domain>",
+        );
+    let planner_unmanaged = DomainLifecyclePlanner::new(&hv_unmanaged, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+    let unmanaged_err = planner_unmanaged
+        .plan(&fixture.manifest)
+        .expect_err("plan must reject colliding unmanaged domain");
+    assert!(matches!(
+        unmanaged_err,
+        LifecycleError::UnmanagedDomainConflict { ref instance_name }
+            if instance_name == "win11-gollum"
+    ));
+
+    // 2. Managed domain missing os-disk attribute
+    let hv_missing_os = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(4),
+                memory_kib: Some(4_194_304),
+                autostart: false,
+            },
+            "<domain type='kvm'><name>win11-gollum</name><metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost'/></metadata></domain>",
+        );
+    let planner_missing_os = DomainLifecyclePlanner::new(&hv_missing_os, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+    let missing_os_err = planner_missing_os
+        .plan(&fixture.manifest)
+        .expect_err("plan must reject managed domain missing os-disk attribute");
+    assert!(matches!(
+        missing_os_err,
+        LifecycleError::MissingOsDiskMetadata { ref instance_name }
+            if instance_name == "win11-gollum"
+    ));
+}
+
+#[test]
+fn test_plan_detached_os_disk_inspects_target_overlay_for_reattach_or_recreate() {
+    let fixture = PlannerTestFixture::new();
+    let detached_xml = "<domain type='kvm'>\
+        <name>win11-gollum</name>\
+        <uuid>e5a7d620-8931-4bf6-98ec-7e44a30e8c45</uuid>\
+        <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/></metadata>\
+        <devices/>\
+      </domain>";
+    let domain_info = DomainInfo {
+        name: "win11-gollum".to_string(),
+        state: DomainState::Shutoff,
+        vcpu_count: Some(16),
+        memory_kib: Some(16_777_216),
+        autostart: false,
+    };
+
+    let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
+    let matching_base = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
+    let wrong_base = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r0.qcow2");
+
+    // 1. Detached OS disk + missing overlay file on disk -> Recreate
+    let hv = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(domain_info.clone(), detached_xml);
+    let planner = DomainLifecyclePlanner::new(&hv, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+    let missing_plan = planner
+        .plan(&fixture.manifest)
+        .expect("plan detached with missing overlay");
+    assert!(
+        matches!(
+            missing_plan.actions.as_slice(),
+            [InstancePlanAction::Recreate(state)] if state.reason.contains("detached")
+        ),
+        "detached disk with missing overlay must Recreate, got: {:?}",
+        missing_plan.actions
+    );
+
+    // 2. Detached OS disk + existing overlay backed by wrong base -> Recreate
+    fixture
+        .storage
+        .create_empty_disk(&wrong_base, 20 * 1024 * 1024)
+        .expect("create wrong base");
+    fixture
+        .storage
+        .create_cow_overlay(&wrong_base, &overlay_path)
+        .expect("create wrong-base overlay");
+    let wrong_base_plan = planner
+        .plan(&fixture.manifest)
+        .expect("plan detached with wrong base overlay");
+    assert!(
+        matches!(
+            wrong_base_plan.actions.as_slice(),
+            [InstancePlanAction::Recreate(state)] if state.reason.contains("detached")
+        ),
+        "detached disk with wrong base overlay must Recreate, got: {:?}",
+        wrong_base_plan.actions
+    );
+
+    // 3. Detached OS disk + intact overlay matching declared base -> UpdateDomainXml (safe re-attach)
+    fixture
+        .storage
+        .delete_image(&overlay_path)
+        .expect("remove wrong overlay");
+    fixture
+        .storage
+        .create_empty_disk(&matching_base, 20 * 1024 * 1024)
+        .expect("create matching base");
+    fixture
+        .storage
+        .create_cow_overlay(&matching_base, &overlay_path)
+        .expect("create matching overlay");
+    let intact_plan = planner
+        .plan(&fixture.manifest)
+        .expect("plan detached with intact matching overlay");
+    assert!(
+        matches!(
+            intact_plan.actions.as_slice(),
+            [InstancePlanAction::UpdateDomainXml(state)] if state.instance_name == "win11-gollum"
+        ),
+        "detached disk with intact matching overlay must UpdateDomainXml to re-attach safely, got: {:?}",
+        intact_plan.actions
+    );
 }

@@ -50,7 +50,7 @@ impl LockCliFixture {
   <name>win-lock-test</name>
   <uuid>550e8400-e29b-41d4-a716-446655440000</uuid>
   <metadata>
-    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='sda'/>
+    <onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/>
   </metadata>
   <memory unit='KiB'>8388608</memory>
   <vcpu placement='static'>4</vcpu>
