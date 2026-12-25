@@ -94,7 +94,7 @@ mkFlakeModule.withNixosModule { } (
       description = "Provision declarative Samba user password from artifacts store";
       after = [ "local-fs.target" ];
       before = [ "samba-smbd.service" ];
-      wantedBy = [ "samba-smbd.service" ];
+      requiredBy = [ "samba-smbd.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
