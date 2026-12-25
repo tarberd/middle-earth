@@ -615,8 +615,85 @@ fn test_plan_detects_dangling_snapshot_from_interrupted_backup() {
         DanglingSnapshotAlert {
             instance_name: "win11-gollum".to_string(),
             target_device: "sda".to_string(),
-            snapshot_path: snap_path,
+            snapshot_path: snap_path.clone(),
         }
+    );
+    assert!(
+        matches!(
+            plan.actions.as_slice(),
+            [InstancePlanAction::RecoverDanglingSnapshot(state)]
+                if state.instance_name == "win11-gollum"
+                    && state.snapshots.len() == 1
+                    && state.snapshots[0].snapshot_path == snap_path
+        ),
+        "dangling snapshot must plan RecoverDanglingSnapshot, never Recreate or NoOp; got: {:?}",
+        plan.actions
+    );
+}
+
+#[test]
+fn test_plan_dangling_snapshot_with_real_overlay_emits_recover_not_recreate() {
+    let fixture = PlannerTestFixture::new();
+    let hypervisor = FakeHypervisor::new().with_pool_xml("default", fixture.default_pool_xml());
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+
+    let base_path = fixture
+        .pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
+    let overlay_path = fixture.pool_directory.join("win11-gollum.qcow2");
+    let snap_path = fixture.pool_directory.join("win11-gollum.sda.snap");
+    fixture
+        .storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base");
+    fixture
+        .storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+    fixture
+        .storage
+        .create_cow_overlay(&overlay_path, &snap_path)
+        .expect("create dangling snap");
+
+    let initial_plan = planner.plan(&fixture.manifest).expect("initial plan");
+    let snap_xml = match &initial_plan.actions[0] {
+        InstancePlanAction::Create(state) => state.desired.concrete_xml.replace(
+            &overlay_path.display().to_string(),
+            &snap_path.display().to_string(),
+        ),
+        other => unreachable!("expected Create, got {other:?}"),
+    };
+
+    let live_hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", fixture.default_pool_xml())
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(16),
+                memory_kib: Some(16777216),
+                autostart: false,
+            },
+            snap_xml,
+        );
+    let live_planner = DomainLifecyclePlanner::new(&live_hypervisor, &fixture.storage)
+        .with_template_resolver(|_| Ok(SAMPLE_TEMPLATE_XML.to_string()));
+
+    let plan = live_planner
+        .plan(&fixture.manifest)
+        .expect("plan with real dangling snap succeeds");
+
+    assert!(
+        matches!(
+            plan.actions.as_slice(),
+            [InstancePlanAction::RecoverDanglingSnapshot(state)]
+                if state.instance_name == "win11-gollum"
+                    && state.snapshots[0].snapshot_path == snap_path
+                    && state.snapshots[0].backing_file == Some(overlay_path)
+        ),
+        "real dangling .snap backed by overlay must schedule RecoverDanglingSnapshot, never Recreate; got: {:?}",
+        plan.actions
     );
 }
 

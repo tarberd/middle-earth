@@ -1006,3 +1006,86 @@ fn test_disaster_recovery_roundtrip_with_virtio_vda_primary_disk() {
         [InstancePlanAction::NoOp(_)]
     ));
 }
+
+#[test]
+fn test_end_to_end_cross_pool_disaster_recovery_after_source_pool_wiped() {
+    let workspace = DisasterRecoveryWorkspace::new(false);
+    let new_pool_directory = workspace.workspace_directory.path().join("pool-nvme-new");
+    let new_nvram_directory = workspace.workspace_directory.path().join("nvram-new");
+    std::fs::create_dir_all(&new_pool_directory).expect("create new pool dir");
+    std::fs::create_dir_all(&new_nvram_directory).expect("create new nvram dir");
+
+    let new_pool_xml = format!(
+        "<pool type='dir'><name>nvme-new</name><target><path>{}</path></target></pool>",
+        new_pool_directory.display()
+    );
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", workspace.default_pool_xml())
+        .with_pool_xml("nvme-new", new_pool_xml);
+    let storage = QemuImgStorage::new();
+
+    let manifest = ManifestLoader::load_from_path(&workspace.manifest_path).expect("load manifest");
+    let planner = DomainLifecyclePlanner::new(&hypervisor, &storage)
+        .with_template_resolver(file_template_resolver);
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
+    let backup_engine = BackupEngine::new(&hypervisor, &storage);
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+
+    // 1. Provision & back up in original 'default' pool
+    let initial_plan = planner.plan(&manifest).expect("initial plan");
+    applier.apply(&initial_plan).expect("initial apply");
+
+    let backup_directory = workspace
+        .depot_backup_directory
+        .join("win11-gollum")
+        .join("cross-pool-snapshot");
+    backup_engine
+        .backup_instance(
+            "win11-gollum",
+            &backup_directory,
+            &BackupOptions::default(),
+            Some(&manifest),
+        )
+        .expect("backup succeeds");
+
+    // 2. Total destruction of original pool directory (simulating new host / relocated pool)
+    destroyer
+        .destroy("win11-gollum", &manifest, &DestroyOptions::default())
+        .expect("destroy instance");
+    std::fs::remove_dir_all(&workspace.default_pool_directory).expect("wipe original pool dir");
+    assert!(!workspace.default_pool_directory.exists());
+
+    // 3. Restore directly into brand-new 'nvme-new' pool (original pool path does not exist!)
+    let restore_options = RestoreOptions {
+        target_pool: Some("nvme-new".to_string()),
+        depot_store_dir: Some(manifest.storage.depot_store_dir.clone()),
+        nvram_dir: Some(new_nvram_directory.clone()),
+        allow_overwrite: false,
+    };
+    restore_engine
+        .restore_instance(&backup_directory, &restore_options, Some(&manifest))
+        .expect("cross-pool disaster recovery must succeed after source pool is gone");
+
+    let restored_overlay = new_pool_directory.join("win11-gollum.qcow2");
+    let restored_base = new_pool_directory
+        .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
+    let restored_nvram = new_nvram_directory.join("win11-gollum_VARS.fd");
+
+    assert!(restored_overlay.exists());
+    assert!(restored_base.exists());
+    assert!(restored_nvram.exists());
+
+    let inspection = storage
+        .inspect_image(&restored_overlay)
+        .expect("inspect restored cross-pool overlay");
+    assert_eq!(inspection.backing_file, Some(restored_base));
+    assert!(storage.check_image(&restored_overlay).is_ok());
+
+    let defined_xml = hypervisor
+        .dump_xml("win11-gollum")
+        .expect("restored domain must be defined");
+    assert!(defined_xml.contains(&restored_overlay.display().to_string()));
+    assert!(defined_xml.contains(&restored_nvram.display().to_string()));
+}

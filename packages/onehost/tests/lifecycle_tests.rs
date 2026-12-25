@@ -8,7 +8,8 @@ use onehost::lifecycle::applier::DomainLifecycleApplier;
 use onehost::lifecycle::destroyer::{DestroyOptions, DomainLifecycleDestroyer};
 use onehost::lifecycle::planner::{InstancePlanAction, OnehostPlan};
 use onehost::lifecycle::state::{
-    AbsentState, DesiredInstance, OrphanState, PoolDriftedState, RecreateState, XmlDriftedState,
+    AbsentState, DanglingSnapshotInfo, DanglingSnapshotState, DesiredInstance, OrphanState,
+    PoolDriftedState, RecreateState, XmlDriftedState,
 };
 use onehost::storage::qemu_img::QemuImgStorage;
 use onehost_test_support::FakeHypervisor;
@@ -797,4 +798,172 @@ fn test_destroyer_unlinks_relocated_live_attached_overlay() {
         "destroyer must unlink the live attached OS disk even if relocated out of manifest pool"
     );
     assert!(!hypervisor.snapshot().domains.contains_key("win11-gollum"));
+}
+
+#[test]
+fn test_apply_recover_dangling_snapshot_commits_unlinks_and_updates_xml() {
+    let temp = tempdir().expect("create tempdir");
+    let pool_dir = temp.path().join("pool");
+    std::fs::create_dir_all(&pool_dir).expect("create pool dir");
+
+    let base_path = pool_dir.join("base-r1.qcow2");
+    let overlay_path = pool_dir.join("win11-gollum.qcow2");
+    let snap_path = pool_dir.join("win11-gollum.vda.snap");
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&base_path, 20 * 1024 * 1024)
+        .expect("create base");
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+    storage
+        .create_cow_overlay(&overlay_path, &snap_path)
+        .expect("create dangling snap");
+
+    let pool_xml = format!(
+        "<pool type='dir'><name>default</name><target><path>{}</path></target></pool>",
+        pool_dir.display()
+    );
+    let snap_domain_xml = format!(
+        "<domain type='kvm'>\
+           <name>win11-gollum</name>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <devices>\
+             <disk type='file' device='disk'>\
+               <driver name='qemu' type='qcow2'/>\
+               <source file='{}'/>\
+               <target dev='vda' bus='virtio'/>\
+             </disk>\
+           </devices>\
+         </domain>",
+        snap_path.display()
+    );
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml("default", pool_xml)
+        .with_domain(
+            DomainInfo {
+                name: "win11-gollum".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &snap_domain_xml,
+        );
+
+    let recovery_plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
+        actions: vec![InstancePlanAction::RecoverDanglingSnapshot(
+            DanglingSnapshotState {
+                instance_name: "win11-gollum".to_string(),
+                snapshots: vec![DanglingSnapshotInfo {
+                    target_device: "vda".to_string(),
+                    snapshot_path: snap_path.clone(),
+                    backing_file: Some(overlay_path.clone()),
+                }],
+                current_xml: snap_domain_xml,
+            },
+        )],
+        dangling_snapshots: Vec::new(),
+    };
+
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    applier
+        .apply(&recovery_plan)
+        .expect("offline recovery must commit .snap, update XML, and unlink .snap");
+
+    assert!(
+        !snap_path.exists(),
+        "dangling .snap file must be unlinked after commit and XML update"
+    );
+    assert!(overlay_path.exists(), "real overlay disk must be preserved");
+    assert!(storage.check_image(&overlay_path).is_ok());
+
+    let snapshot = hypervisor.snapshot();
+    let updated_entry = snapshot
+        .domains
+        .get("win11-gollum")
+        .expect("domain must remain defined");
+    assert!(
+        updated_entry
+            .xml
+            .contains(&overlay_path.display().to_string())
+    );
+    assert!(!updated_entry.xml.contains(".snap"));
+    assert_eq!(
+        updated_entry.block_devices[0].source_file,
+        Some(overlay_path)
+    );
+}
+
+#[test]
+fn test_apply_recover_dangling_snapshot_fails_safely_on_missing_backing_file() {
+    let temp = tempdir().expect("create tempdir");
+    let pool_dir = temp.path().join("pool");
+    std::fs::create_dir_all(&pool_dir).expect("create pool dir");
+
+    // Standalone .snap with NO backing file recorded
+    let orphan_snap = pool_dir.join("win11-gollum.vda.snap");
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&orphan_snap, 20 * 1024 * 1024)
+        .expect("create unbacked snap");
+
+    let snap_xml = format!(
+        "<domain type='kvm'>\
+           <name>win11-gollum</name>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' managed='true' os-disk='vda'/></metadata>\
+           <devices><disk type='file' device='disk'><source file='{}'/><target dev='vda' bus='virtio'/></disk></devices>\
+         </domain>",
+        orphan_snap.display()
+    );
+    let hypervisor = FakeHypervisor::new().with_domain(
+        DomainInfo {
+            name: "win11-gollum".to_string(),
+            state: DomainState::Shutoff,
+            vcpu_count: Some(8),
+            memory_kib: Some(8_388_608),
+            autostart: false,
+        },
+        &snap_xml,
+    );
+
+    let plan = OnehostPlan {
+        prerequisite_image_builds: Vec::new(),
+        actions: vec![InstancePlanAction::RecoverDanglingSnapshot(
+            DanglingSnapshotState {
+                instance_name: "win11-gollum".to_string(),
+                snapshots: vec![DanglingSnapshotInfo {
+                    target_device: "vda".to_string(),
+                    snapshot_path: orphan_snap.clone(),
+                    backing_file: None,
+                }],
+                current_xml: snap_xml.clone(),
+            },
+        )],
+        dangling_snapshots: Vec::new(),
+    };
+
+    let applier = DomainLifecycleApplier::new(&hypervisor, &storage);
+    let error = applier
+        .apply(&plan)
+        .expect_err("recovery must fail safely when .snap has no backing overlay");
+    assert!(matches!(
+        error,
+        LifecycleError::DanglingSnapshotRecoveryFailed { ref instance_name, .. }
+            if instance_name == "win11-gollum"
+    ));
+    assert!(
+        orphan_snap.exists(),
+        "failed recovery must not delete .snap"
+    );
+    assert_eq!(
+        hypervisor
+            .snapshot()
+            .domains
+            .get("win11-gollum")
+            .map(|d| d.xml.as_str()),
+        Some(snap_xml.as_str())
+    );
 }

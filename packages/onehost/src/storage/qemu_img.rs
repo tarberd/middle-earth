@@ -257,32 +257,13 @@ impl QemuImgStorage {
             })
     }
 
-    /// Copies a golden master image from depot to storage pool with `0444` read-only permissions.
+    /// Copies a golden master image from depot to storage pool atomically with `0444` read-only permissions.
     pub fn copy_base_image(
         &self,
         source_depot_path: &Path,
         destination_pool_path: &Path,
     ) -> Result<(), StorageError> {
-        source_depot_path.exists().then_some(()).ok_or_else(|| {
-            StorageError::SourceFileNotFound {
-                path: source_depot_path.to_path_buf(),
-            }
-        })?;
-
-        if let Some(destination_parent) = destination_pool_path.parent() {
-            fs::create_dir_all(destination_parent)?;
-        }
-
-        fs::copy(source_depot_path, destination_pool_path)?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let read_only_permissions = fs::Permissions::from_mode(0o444);
-            fs::set_permissions(destination_pool_path, read_only_permissions)?;
-        }
-
-        Ok(())
+        copy_file_atomically(source_depot_path, destination_pool_path, 0o444)
     }
 
     /// Converts and compresses a frozen overlay disk to a standalone or thin backup archive.
@@ -330,7 +311,12 @@ impl QemuImgStorage {
         Ok(())
     }
 
-    /// Restores a thin backup archive to a destination overlay disk backed by the designated base image.
+    /// Restores a thin backup archive atomically to a destination overlay disk backed by the designated base image.
+    ///
+    /// When `backing_file_path` is provided, passes a `json:` blockdev input spec overriding the
+    /// archive's embedded backing path with `backing_file_path` so cross-pool and cross-host
+    /// restores work even when the original source pool path no longer exists and without mutating
+    /// the backup archive.
     pub fn restore_thin_backup(
         &self,
         archive_path: &Path,
@@ -355,21 +341,88 @@ impl QemuImgStorage {
                     details: "Archive path contains invalid UTF-8".to_string(),
                 })?;
 
-        let rendered_destination_path = destination_overlay_path.to_str().ok_or_else(|| {
-            StorageError::InspectionParseError {
-                details: "Destination overlay path contains invalid UTF-8".to_string(),
-            }
-        })?;
+        let staging_path = sibling_staging_path(destination_overlay_path, "restore")?;
+        let rendered_staging_path =
+            staging_path
+                .to_str()
+                .ok_or_else(|| StorageError::InspectionParseError {
+                    details: "Staging overlay path contains invalid UTF-8".to_string(),
+                })?;
 
         let backing_flag_arguments = resolve_backing_flag_arguments(backing_file_path)?;
+        let json_input_spec = match backing_file_path {
+            Some(backing_path) => {
+                let rendered_backing_path =
+                    backing_path
+                        .to_str()
+                        .ok_or_else(|| StorageError::InspectionParseError {
+                            details: "Backing file path contains invalid UTF-8".to_string(),
+                        })?;
+                Some(format!(
+                    "json:{}",
+                    serde_json::json!({
+                        "driver": "qcow2",
+                        "file": {
+                            "driver": "file",
+                            "filename": rendered_archive_path
+                        },
+                        "backing": {
+                            "driver": "qcow2",
+                            "file": {
+                                "driver": "file",
+                                "filename": rendered_backing_path
+                            }
+                        }
+                    })
+                ))
+            }
+            None => None,
+        };
+        let (input_format_flags, input_source): (Option<[&str; 2]>, &str) = match &json_input_spec {
+            Some(spec) => (None, spec.as_str()),
+            None => (Some(["-f", "qcow2"]), rendered_archive_path),
+        };
 
-        let arguments: Vec<&str> = ["convert", "-O", "qcow2"]
+        let arguments: Vec<&str> = ["convert"]
             .into_iter()
+            .chain(input_format_flags.into_iter().flatten())
+            .chain(["-O", "qcow2"])
             .chain(backing_flag_arguments.into_iter().flatten())
-            .chain([rendered_archive_path, rendered_destination_path])
+            .chain([input_source, rendered_staging_path])
             .collect();
 
-        self.execute_command(&arguments)?;
+        if let Err(convert_error) = self.execute_command(&arguments) {
+            drop(fs::remove_file(&staging_path));
+            return Err(convert_error);
+        }
+
+        if let Err(rename_error) = fs::rename(&staging_path, destination_overlay_path) {
+            drop(fs::remove_file(&staging_path));
+            return Err(StorageError::IoError {
+                source: rename_error,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Commits a dangling external `.snap` QCOW2 overlay down into its immediate backing file while offline.
+    pub fn commit_snapshot(&self, snapshot_path: &Path) -> Result<(), StorageError> {
+        snapshot_path
+            .exists()
+            .then_some(())
+            .ok_or_else(|| StorageError::SourceFileNotFound {
+                path: snapshot_path.to_path_buf(),
+            })?;
+
+        let rendered_snapshot_path =
+            snapshot_path
+                .to_str()
+                .ok_or_else(|| StorageError::InspectionParseError {
+                    details: "Snapshot path contains invalid UTF-8".to_string(),
+                })?;
+
+        self.execute_command(&["commit", rendered_snapshot_path])?;
         Ok(())
     }
 
@@ -455,36 +508,13 @@ impl QemuImgStorage {
         }
     }
 
-    /// Initializes a fresh writable (`0644`) NVRAM vars file by copying from the template.
+    /// Initializes a fresh writable (`0644`) NVRAM vars file atomically by copying from the template.
     pub fn initialize_nvram(
         &self,
         template_path: &Path,
         destination_nvram_path: &Path,
     ) -> Result<(), StorageError> {
-        template_path
-            .exists()
-            .then_some(())
-            .ok_or_else(|| StorageError::SourceFileNotFound {
-                path: template_path.to_path_buf(),
-            })?;
-
-        if let Some(destination_parent) = destination_nvram_path.parent() {
-            fs::create_dir_all(destination_parent)?;
-        }
-
-        if destination_nvram_path.exists() {
-            fs::remove_file(destination_nvram_path)?;
-        }
-
-        fs::copy(template_path, destination_nvram_path)?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(destination_nvram_path, fs::Permissions::from_mode(0o644))?;
-        }
-
-        Ok(())
+        copy_file_atomically(template_path, destination_nvram_path, 0o644)
     }
 
     /// Deletes an image file from storage if it exists.
@@ -592,4 +622,60 @@ fn stream_file_to_hasher(
     let mut file = File::open(path)?;
     io::copy(&mut file, &mut hasher)?;
     Ok(hasher)
+}
+
+fn sibling_staging_path(destination: &Path, tag: &str) -> Result<PathBuf, StorageError> {
+    let parent =
+        destination
+            .parent()
+            .ok_or_else(|| StorageError::DestinationDirectoryNotFound {
+                path: destination.to_path_buf(),
+            })?;
+    let file_name = destination
+        .file_name()
+        .and_then(|raw| raw.to_str())
+        .unwrap_or("file");
+    Ok(parent.join(format!(".{file_name}.{tag}.{}", std::process::id())))
+}
+
+fn copy_file_atomically(
+    source_path: &Path,
+    destination_path: &Path,
+    mode: u32,
+) -> Result<(), StorageError> {
+    source_path
+        .exists()
+        .then_some(())
+        .ok_or_else(|| StorageError::SourceFileNotFound {
+            path: source_path.to_path_buf(),
+        })?;
+
+    if let Some(destination_parent) = destination_path.parent() {
+        fs::create_dir_all(destination_parent)?;
+    }
+
+    let staging_path = sibling_staging_path(destination_path, "stage")?;
+    let stage_result = (|| -> Result<(), StorageError> {
+        let mut source_file = File::open(source_path)?;
+        let mut staging_file = File::create(&staging_path)?;
+        io::copy(&mut source_file, &mut staging_file)?;
+        staging_file.sync_all()?;
+        drop(staging_file);
+        drop(source_file);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staging_path, fs::Permissions::from_mode(mode))?;
+        }
+
+        fs::rename(&staging_path, destination_path)?;
+        Ok(())
+    })();
+
+    if stage_result.is_err() {
+        drop(fs::remove_file(&staging_path));
+    }
+
+    stage_result
 }

@@ -414,6 +414,18 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
                 state.instance_name, state.source_pool, state.target_pool
             )
         }
+        InstancePlanAction::RecoverDanglingSnapshot(state) => {
+            let devices = state
+                .snapshots
+                .iter()
+                .map(|snap| format!("{} ({})", snap.target_device, snap.snapshot_path.display()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "  ~ recover instance '{}' from dangling backup snapshot(s): {devices}",
+                state.instance_name
+            )
+        }
         InstancePlanAction::Delete(state) => {
             format!("  - destroy instance '{}'", state.instance_name)
         }
@@ -452,7 +464,9 @@ pub fn format_plan_human_readable(plan: &OnehostPlan) -> String {
         .filter(|action| {
             matches!(
                 action,
-                InstancePlanAction::UpdateDomainXml(_) | InstancePlanAction::RelocateStoragePool(_)
+                InstancePlanAction::UpdateDomainXml(_)
+                    | InstancePlanAction::RelocateStoragePool(_)
+                    | InstancePlanAction::RecoverDanglingSnapshot(_)
             )
         })
         .count();

@@ -13,11 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::lifecycle::LifecycleError;
 use crate::lifecycle::state::{
-    AbsentState, BrokenStorageReason, ConvergedState, DesiredInstance, ObservedInstanceState,
-    OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState, XmlDriftedState,
-    classify_clean_overlay_state, classify_instance, observe_instance,
+    AbsentState, BrokenStorageReason, ConvergedState, DanglingSnapshotState, DesiredInstance,
+    ObservedInstanceState, OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState,
+    XmlDriftedState, classify_instance, observe_instance,
 };
-use crate::storage::{QemuImgStorage, StorageError};
+use crate::storage::QemuImgStorage;
 
 /// Prerequisite action to build an unbuilt Base Image in the depot store before instance reconciliation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,7 @@ pub enum InstancePlanAction {
     UpdateDomainXml(XmlDriftedState),
     Recreate(RecreateState),
     RelocateStoragePool(PoolDriftedState),
+    RecoverDanglingSnapshot(DanglingSnapshotState),
     Delete(OrphanState),
     NoOp(ConvergedState),
 }
@@ -54,6 +55,7 @@ impl InstancePlanAction {
             Self::UpdateDomainXml(state) => &state.instance_name,
             Self::Recreate(state) => &state.desired.instance_name,
             Self::RelocateStoragePool(state) => &state.instance_name,
+            Self::RecoverDanglingSnapshot(state) => &state.instance_name,
             Self::Delete(state) => &state.instance_name,
             Self::NoOp(state) => &state.instance_name,
         }
@@ -64,7 +66,10 @@ impl InstancePlanAction {
             Self::Create(state) => Some(state.desired.golden_master_path.as_path()),
             Self::Recreate(state) => Some(state.desired.golden_master_path.as_path()),
             Self::RelocateStoragePool(state) => Some(state.golden_master_path.as_path()),
-            Self::UpdateDomainXml(_) | Self::Delete(_) | Self::NoOp(_) => None,
+            Self::UpdateDomainXml(_)
+            | Self::RecoverDanglingSnapshot(_)
+            | Self::Delete(_)
+            | Self::NoOp(_) => None,
         }
     }
 }
@@ -366,76 +371,17 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             ReconciledInstanceState::DanglingSnapshot(dangling) => {
                 let alerts: Vec<DanglingSnapshotAlert> = dangling
                     .snapshots
-                    .into_iter()
+                    .iter()
                     .map(|snapshot| DanglingSnapshotAlert {
                         instance_name: dangling.instance_name.clone(),
-                        target_device: snapshot.target_device,
-                        snapshot_path: snapshot.snapshot_path,
+                        target_device: snapshot.target_device.clone(),
+                        snapshot_path: snapshot.snapshot_path.clone(),
                     })
                     .collect();
-
-                let action = match dangling.primary_disk_path.as_deref() {
-                    Some(active_disk_path) => match self.storage.inspect_image(active_disk_path) {
-                        Ok(inspection) => match classify_clean_overlay_state(
-                            active_disk_path,
-                            inspection.backing_file.as_deref(),
-                            &dangling.current_xml,
-                            dangling.desired,
-                            &expected_base_filename,
-                            resolve_pool_name,
-                        )? {
-                            ReconciledInstanceState::Converged(state) => {
-                                InstancePlanAction::NoOp(state)
-                            }
-                            ReconciledInstanceState::XmlDrifted(state) => {
-                                InstancePlanAction::UpdateDomainXml(state)
-                            }
-                            ReconciledInstanceState::PoolDrifted(state) => {
-                                InstancePlanAction::RelocateStoragePool(state)
-                            }
-                            ReconciledInstanceState::BaseImageDrifted(state) => {
-                                InstancePlanAction::Recreate(state)
-                            }
-                            ReconciledInstanceState::Absent(state) => {
-                                InstancePlanAction::Create(state)
-                            }
-                            ReconciledInstanceState::BrokenStorage(_)
-                            | ReconciledInstanceState::DanglingSnapshot(_) => {
-                                InstancePlanAction::NoOp(ConvergedState {
-                                    instance_name: dangling.instance_name,
-                                })
-                            }
-                        },
-                        Err(StorageError::SourceFileNotFound { .. }) => {
-                            InstancePlanAction::Recreate(RecreateState {
-                                reason: format!(
-                                    "Primary overlay disk '{}' is missing on disk (forces replacement)",
-                                    active_disk_path.display()
-                                ),
-                                desired: dangling.desired,
-                            })
-                        }
-                        Err(storage_error) => return Err(LifecycleError::from(storage_error)),
-                    },
-                    None => {
-                        let diff = DomainXmlDiffer::compare_domain_xmls(
-                            &dangling.desired.concrete_xml,
-                            &dangling.current_xml,
-                        )?;
-                        if diff.has_drift {
-                            InstancePlanAction::UpdateDomainXml(XmlDriftedState {
-                                instance_name: dangling.desired.instance_name,
-                                concrete_xml: dangling.desired.concrete_xml,
-                                diff_summary: diff.summary(),
-                            })
-                        } else {
-                            InstancePlanAction::NoOp(ConvergedState {
-                                instance_name: dangling.desired.instance_name,
-                            })
-                        }
-                    }
-                };
-                (action, alerts)
+                (
+                    InstancePlanAction::RecoverDanglingSnapshot(*dangling),
+                    alerts,
+                )
             }
         };
 

@@ -24,11 +24,11 @@ pub use planner::{
     PrerequisiteImageBuildAction, TemplateResolver,
 };
 pub use state::{
-    AbsentState, BrokenStorageReason, BrokenStorageState, ConvergedState, DanglingSnapshotInfo,
-    DanglingSnapshotState, DesiredInstance, ObservedDomain, ObservedInstanceState,
-    ObservedStorageState, OrphanState, PoolDriftedState, ReconciledInstanceState, RecreateState,
-    RemovedState, XmlDriftedState, backup_snapshot_filename, classify_instance,
-    is_dangling_snapshot_path, observe_instance,
+    AbsentState, BrokenStorageReason, BrokenStorageState, CleanOverlayState, ConvergedState,
+    DanglingSnapshotInfo, DanglingSnapshotState, DesiredInstance, ObservedDomain,
+    ObservedInstanceState, ObservedStorageState, OrphanState, PoolDriftedState,
+    ReconciledInstanceState, RecreateState, RemovedState, XmlDriftedState,
+    backup_snapshot_filename, classify_instance, is_dangling_snapshot_path, observe_instance,
 };
 pub use transitions::QuiescentHypervisor;
 
@@ -111,6 +111,16 @@ pub enum LifecycleError {
     #[error("Failed to shut down domain '{instance_name}': {reason}")]
     DomainShutdownFailed {
         instance_name: String,
+        reason: String,
+    },
+
+    #[error(
+        "Failed to recover dangling backup snapshot '{snapshot_path}' for instance '{instance_name}' ({target_device}): {reason}"
+    )]
+    DanglingSnapshotRecoveryFailed {
+        instance_name: String,
+        target_device: String,
+        snapshot_path: PathBuf,
         reason: String,
     },
 }

@@ -1,8 +1,12 @@
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use crate::domain::element::DomainXmlElement;
 use crate::hypervisor::traits::{Hypervisor, HypervisorError};
 use crate::image::artifact::ensure_pool_base_cached;
 use crate::lifecycle::state::{
-    AbsentState, ConvergedState, OrphanState, PoolDriftedState, RecreateState, RemovedState,
-    XmlDriftedState,
+    AbsentState, CleanOverlayState, ConvergedState, DanglingSnapshotState, OrphanState,
+    PoolDriftedState, RecreateState, RemovedState, XmlDriftedState,
 };
 use crate::lifecycle::{LifecycleError, ensure_hypervisor_quiescent};
 use crate::storage::{QemuImgStorage, StorageError};
@@ -206,4 +210,170 @@ impl OrphanState {
             instance_name: self.instance_name,
         })
     }
+}
+
+impl DanglingSnapshotState {
+    /// Transition: `DanglingSnapshot (Shutoff) -> CleanOverlay`.
+    ///
+    /// Validates every dangling `.snap` image and its backing overlay before mutating anything,
+    /// commits each `.snap` down into its backing file via `qemu-img commit`, rewrites `<source file>`
+    /// in the domain XML back to the backing overlay, unlinks the `.snap` files, and refreshes
+    /// affected storage pools.
+    pub fn recover_offline<H: Hypervisor>(
+        self,
+        hv: &QuiescentHypervisor<'_, H>,
+        storage: &QemuImgStorage,
+    ) -> Result<CleanOverlayState, LifecycleError> {
+        let hypervisor = hv.inner();
+
+        // 1. Validate every snapshot and backing overlay before performing any mutation (Invariant I-G4)
+        let validated_snapshots: Vec<(String, PathBuf, PathBuf)> = self
+            .snapshots
+            .iter()
+            .map(|snapshot| {
+                if !snapshot.snapshot_path.exists() {
+                    return Err(LifecycleError::DanglingSnapshotRecoveryFailed {
+                        instance_name: self.instance_name.clone(),
+                        target_device: snapshot.target_device.clone(),
+                        snapshot_path: snapshot.snapshot_path.clone(),
+                        reason: "Snapshot file does not exist on disk".to_string(),
+                    });
+                }
+
+                storage
+                    .check_image(&snapshot.snapshot_path)
+                    .map_err(|err| LifecycleError::DanglingSnapshotRecoveryFailed {
+                        instance_name: self.instance_name.clone(),
+                        target_device: snapshot.target_device.clone(),
+                        snapshot_path: snapshot.snapshot_path.clone(),
+                        reason: format!("Snapshot failed integrity check: {err}"),
+                    })?;
+
+                let backing_file = match &snapshot.backing_file {
+                    Some(path) => path.clone(),
+                    None => storage
+                        .inspect_image(&snapshot.snapshot_path)?
+                        .backing_file
+                        .ok_or_else(|| LifecycleError::DanglingSnapshotRecoveryFailed {
+                            instance_name: self.instance_name.clone(),
+                            target_device: snapshot.target_device.clone(),
+                            snapshot_path: snapshot.snapshot_path.clone(),
+                            reason: "Snapshot has no backing overlay recorded in QCOW2 header"
+                                .to_string(),
+                        })?,
+                };
+
+                if !backing_file.exists() {
+                    return Err(LifecycleError::DanglingSnapshotRecoveryFailed {
+                        instance_name: self.instance_name.clone(),
+                        target_device: snapshot.target_device.clone(),
+                        snapshot_path: snapshot.snapshot_path.clone(),
+                        reason: format!(
+                            "Backing overlay '{}' does not exist on disk",
+                            backing_file.display()
+                        ),
+                    });
+                }
+
+                Ok((
+                    snapshot.target_device.clone(),
+                    snapshot.snapshot_path.clone(),
+                    backing_file,
+                ))
+            })
+            .collect::<Result<Vec<_>, LifecycleError>>()?;
+
+        let parsed_domain = DomainXmlElement::parse(&self.current_xml)?;
+
+        // 2. Commit each snapshot down into its backing overlay
+        validated_snapshots.iter().try_fold(
+            (),
+            |(), (target_device, snapshot_path, backing_file)| {
+                tracing::info!(
+                    instance = %self.instance_name,
+                    device = %target_device,
+                    snapshot = %snapshot_path.display(),
+                    backing = %backing_file.display(),
+                    "Committing dangling backup snapshot into backing overlay offline"
+                );
+                storage
+                    .commit_snapshot(snapshot_path)
+                    .map_err(LifecycleError::from)
+            },
+        )?;
+
+        // 3. Rewrite domain XML disk sources back to backing overlays and define in libvirt
+        let recovered_disk_paths: HashMap<String, PathBuf> = validated_snapshots
+            .iter()
+            .map(|(target_device, _, backing_file)| (target_device.clone(), backing_file.clone()))
+            .collect();
+        let rewritten_domain = rewrite_domain_disk_sources(parsed_domain, &recovered_disk_paths);
+        hypervisor.define_domain(&rewritten_domain.to_xml_string(0))?;
+
+        // 4. Unlink committed `.snap` files only after commit + define_domain succeed
+        validated_snapshots
+            .iter()
+            .try_fold((), |(), (_, snapshot_path, _)| {
+                storage
+                    .delete_image(snapshot_path)
+                    .map_err(LifecycleError::from)
+            })?;
+
+        // 5. Refresh affected storage pools
+        let affected_directories: BTreeSet<&Path> = validated_snapshots
+            .iter()
+            .filter_map(|(_, snapshot_path, _)| snapshot_path.parent())
+            .collect();
+        affected_directories.into_iter().try_fold((), |(), dir| {
+            if let Some(pool_name) = hypervisor.resolve_pool_name_by_path(dir)? {
+                hypervisor.pool_refresh(&pool_name)?;
+            }
+            Ok::<(), LifecycleError>(())
+        })?;
+
+        tracing::info!(
+            instance = %self.instance_name,
+            "Recovered instance from dangling backup snapshot(s)"
+        );
+        Ok(CleanOverlayState {
+            instance_name: self.instance_name,
+        })
+    }
+}
+
+fn rewrite_domain_disk_sources(
+    parsed_domain: DomainXmlElement,
+    recovered_disk_paths: &HashMap<String, PathBuf>,
+) -> DomainXmlElement {
+    parsed_domain.transform_children(|child| {
+        if child.tag_name == "devices" {
+            Some(child.transform_children(|device_child| {
+                if device_child.tag_name == "disk"
+                    && device_child.has_attribute_value("device", "disk")
+                {
+                    let target_override = device_child
+                        .child_attribute("target", "dev")
+                        .and_then(|target_dev| recovered_disk_paths.get(target_dev))
+                        .map(|path| path.to_string_lossy().into_owned());
+
+                    match target_override {
+                        Some(new_source_path) => {
+                            Some(device_child.transform_children(|disk_child| {
+                                if disk_child.tag_name == "source" {
+                                    Some(disk_child.with_attribute("file", &new_source_path))
+                                } else {
+                                    Some(disk_child)
+                                }
+                            }))
+                        }
+                        None => Some(device_child),
+                    }
+                } else {
+                    Some(device_child)
+                }
+            }))
+        } else {
+            Some(child)
+        }
+    })
 }

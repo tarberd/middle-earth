@@ -1041,6 +1041,15 @@ fn test_cli_plan_human_output_renders_dangling_snapshots() {
 
     let output_text = String::from_utf8(output_buffer).expect("valid utf8");
     assert!(
+        output_text
+            .contains("~ recover instance 'win-workstation' from dangling backup snapshot(s):"),
+        "human plan output must show recovery action, got:\n{output_text}"
+    );
+    assert!(
+        !output_text.contains("! recreate"),
+        "dangling snapshot must never trigger destructive recreate, got:\n{output_text}"
+    );
+    assert!(
         output_text.contains("! warning: dangling backup snapshot on 'win-workstation' (sda):"),
         "human plan output must warn about dangling snapshots, got:\n{output_text}"
     );

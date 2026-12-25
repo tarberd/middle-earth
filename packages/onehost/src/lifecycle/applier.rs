@@ -111,6 +111,9 @@ impl<'a, H: Hypervisor> DomainLifecycleApplier<'a, H> {
             InstancePlanAction::RelocateStoragePool(state) => state
                 .relocate_storage_pool(quiescent, self.storage)
                 .map(|_| ()),
+            InstancePlanAction::RecoverDanglingSnapshot(state) => {
+                state.recover_offline(quiescent, self.storage).map(|_| ())
+            }
             InstancePlanAction::Delete(state) => state.delete(quiescent, self.storage).map(|_| ()),
             InstancePlanAction::NoOp(_) => Ok(()),
         }

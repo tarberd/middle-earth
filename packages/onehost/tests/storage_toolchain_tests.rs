@@ -194,3 +194,135 @@ fn test_real_qemu_img_check_image_detects_corruption() {
         ),
     }
 }
+
+#[test]
+fn test_real_qemu_img_cross_pool_restore_when_source_pool_deleted() {
+    let temp = tempdir().expect("create tempdir");
+    let pool_a = temp.path().join("pool_a");
+    let pool_b = temp.path().join("pool_b");
+    let backup_dir = temp.path().join("backup");
+    std::fs::create_dir_all(&pool_a).expect("create pool_a");
+    std::fs::create_dir_all(&pool_b).expect("create pool_b");
+    std::fs::create_dir_all(&backup_dir).expect("create backup");
+
+    let base_a = pool_a.join("base-r1.qcow2");
+    let overlay_a = pool_a.join("gollum.qcow2");
+    let archive_path = backup_dir.join("vda.qcow2");
+    let base_b = pool_b.join("base-r1.qcow2");
+    let overlay_b = pool_b.join("gollum.qcow2");
+
+    create_real_qcow2_image(&base_a, 10);
+    let storage = QemuImgStorage::new();
+    storage
+        .copy_base_image(&base_a, &base_b)
+        .expect("copy base to pool_b");
+    storage
+        .create_cow_overlay(&base_a, &overlay_a)
+        .expect("create overlay in pool_a");
+    storage
+        .convert_thin_backup(&overlay_a, &archive_path, Some(&base_a), true)
+        .expect("create compressed thin backup");
+
+    // Simulate catastrophic loss of original pool_a (archive header still references pool_a/base-r1.qcow2)
+    std::fs::remove_dir_all(&pool_a).expect("delete pool_a");
+    assert!(!base_a.exists());
+
+    // Restore into pool_b must succeed without mutating the backup archive
+    storage
+        .restore_thin_backup(&archive_path, &overlay_b, Some(&base_b))
+        .expect("cross-pool restore must override stale archive backing path");
+
+    let restored_info = storage
+        .inspect_image(&overlay_b)
+        .expect("inspect restored overlay");
+    assert_eq!(restored_info.format, "qcow2");
+    assert_eq!(restored_info.backing_file, Some(base_b));
+    assert!(storage.check_image(&overlay_b).is_ok());
+
+    // Archive itself remains untouched
+    let archive_info = storage
+        .inspect_image(&archive_path)
+        .expect("inspect original archive");
+    assert_eq!(archive_info.backing_file, Some(base_a));
+}
+
+#[test]
+fn test_real_qemu_img_atomic_restore_copy_and_nvram_preserve_existing_on_failure() {
+    let temp = tempdir().expect("create tempdir");
+    let storage = QemuImgStorage::new();
+
+    // 1. Failed restore_thin_backup onto existing overlay preserves existing file untouched
+    let existing_overlay = temp.path().join("existing.qcow2");
+    create_real_qcow2_image(&existing_overlay, 10);
+    let original_sha = storage
+        .compute_file_sha256(&existing_overlay)
+        .expect("hash original overlay");
+
+    let corrupt_archive = temp.path().join("corrupt.qcow2");
+    std::fs::write(&corrupt_archive, b"NOT_A_QCOW2_IMAGE").expect("write corrupt archive");
+    let restore_err = storage
+        .restore_thin_backup(&corrupt_archive, &existing_overlay, None)
+        .expect_err("corrupt archive must fail restore");
+    assert!(matches!(
+        restore_err,
+        StorageError::CommandExecutionFailed { .. }
+    ));
+    assert_eq!(
+        storage
+            .compute_file_sha256(&existing_overlay)
+            .expect("rehash existing overlay"),
+        original_sha,
+        "failed restore must not overwrite or corrupt existing overlay"
+    );
+
+    // 2. Atomic copy_base_image can replace an existing 0444 read-only file cleanly
+    let src_base = temp.path().join("src_base.qcow2");
+    let dst_base = temp.path().join("dst_base.qcow2");
+    create_real_qcow2_image(&src_base, 12);
+    storage
+        .copy_base_image(&src_base, &dst_base)
+        .expect("first base copy");
+    storage
+        .copy_base_image(&src_base, &dst_base)
+        .expect("atomic second base copy must succeed even when destination is 0444");
+
+    // 3. Failed initialize_nvram preserves existing NVRAM untouched
+    let existing_nvram = temp.path().join("vm_VARS.fd");
+    std::fs::write(&existing_nvram, b"EXISTING_NVRAM").expect("write existing nvram");
+    let missing_template = temp.path().join("missing_template.fd");
+    assert!(
+        storage
+            .initialize_nvram(&missing_template, &existing_nvram)
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(&existing_nvram).expect("read existing nvram"),
+        b"EXISTING_NVRAM"
+    );
+}
+
+#[test]
+fn test_real_qemu_img_commit_snapshot_merges_delta_into_overlay() {
+    let temp = tempdir().expect("create tempdir");
+    let base_path = temp.path().join("base.qcow2");
+    let overlay_path = temp.path().join("vm.qcow2");
+    let snap_path = temp.path().join("vm.vda.snap");
+    let storage = QemuImgStorage::new();
+
+    create_real_qcow2_image(&base_path, 10);
+    storage
+        .create_cow_overlay(&base_path, &overlay_path)
+        .expect("create overlay");
+    storage
+        .create_cow_overlay(&overlay_path, &snap_path)
+        .expect("create dangling snap");
+
+    storage
+        .commit_snapshot(&snap_path)
+        .expect("offline qemu-img commit must succeed");
+    assert!(storage.check_image(&overlay_path).is_ok());
+    let overlay_info = storage
+        .inspect_image(&overlay_path)
+        .expect("inspect overlay");
+    assert_eq!(overlay_info.backing_file, Some(base_path));
+}

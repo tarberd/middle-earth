@@ -19,7 +19,7 @@ pub fn is_dangling_snapshot_path(path: &Path) -> bool {
 }
 
 /// Observed dangling external backup snapshot attached to a domain block device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanglingSnapshotInfo {
     pub target_device: String,
     pub snapshot_path: PathBuf,
@@ -143,14 +143,20 @@ pub struct BrokenStorageState {
     pub current_xml: String,
 }
 
-/// Source state: declared instance has dangling `.snap` backup overlay(s) attached.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Source state: declared instance has dangling `.snap` backup overlay(s) attached
+/// (`DanglingSnapshot (Shutoff) -> CleanOverlay` via `recover_offline`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DanglingSnapshotState {
     pub instance_name: String,
     pub snapshots: Vec<DanglingSnapshotInfo>,
-    pub desired: DesiredInstance,
     pub current_xml: String,
-    pub primary_disk_path: Option<PathBuf>,
+}
+
+/// Target state: dangling backup snapshot(s) have been committed into their backing overlay(s)
+/// and domain XML updated; re-run `plan` to evaluate drift against the clean overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanOverlayState {
+    pub instance_name: String,
 }
 
 /// Source state: managed libvirt domain removed from manifest (`Orphan -> Removed` via `delete`).
@@ -199,44 +205,39 @@ where
         ObservedInstanceState::Absent => {
             Ok(ReconciledInstanceState::Absent(AbsentState { desired }))
         }
-        ObservedInstanceState::Defined(domain) => {
-            let primary_disk_path = domain.primary_disk_path();
-            match domain.storage {
-                ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
-                    ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
-                        instance_name: desired.instance_name.clone(),
-                        snapshots,
-                        desired,
-                        current_xml: domain.current_xml,
-                        primary_disk_path,
-                    })),
-                ),
-                ObservedStorageState::Broken { reason } => Ok(
-                    ReconciledInstanceState::BrokenStorage(Box::new(BrokenStorageState {
-                        reason,
-                        desired,
-                        current_xml: domain.current_xml,
-                    })),
-                ),
-                ObservedStorageState::CleanOverlay {
-                    overlay_path: active_disk_path,
-                    inspection,
-                    ..
-                } => classify_clean_overlay_state(
-                    &active_disk_path,
-                    inspection.backing_file.as_deref(),
-                    &domain.current_xml,
+        ObservedInstanceState::Defined(domain) => match domain.storage {
+            ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
+                ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
+                    instance_name: desired.instance_name,
+                    snapshots,
+                    current_xml: domain.current_xml,
+                })),
+            ),
+            ObservedStorageState::Broken { reason } => Ok(ReconciledInstanceState::BrokenStorage(
+                Box::new(BrokenStorageState {
+                    reason,
                     desired,
-                    expected_base_filename,
-                    resolve_pool_name,
-                ),
-            }
-        }
+                    current_xml: domain.current_xml,
+                }),
+            )),
+            ObservedStorageState::CleanOverlay {
+                overlay_path: active_disk_path,
+                inspection,
+                ..
+            } => classify_clean_overlay_state(
+                &active_disk_path,
+                inspection.backing_file.as_deref(),
+                &domain.current_xml,
+                desired,
+                expected_base_filename,
+                resolve_pool_name,
+            ),
+        },
     }
 }
 
 /// Pure classifier for a verified `CleanOverlay` chain against `DesiredInstance`.
-pub fn classify_clean_overlay_state<F>(
+fn classify_clean_overlay_state<F>(
     active_disk_path: &Path,
     backing_file: Option<&Path>,
     current_xml: &str,
