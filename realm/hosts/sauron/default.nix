@@ -152,7 +152,7 @@ mkFlakeModule.withNixosModule { private = [ ./storage.nix ]; } (
 
       policies = {
         vpn-inbound = {
-          target = "CONTINUE";
+          target = "DROP";
           ingressZones = [ "public" ];
           egressZones = [ "trusted" ];
           protocols = [
