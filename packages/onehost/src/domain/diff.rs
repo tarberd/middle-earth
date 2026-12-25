@@ -320,10 +320,6 @@ impl DomainXmlNormalizer {
                     "hostdev[type={hostdev_type},domain={domain},bus={bus},slot={slot},function={function}]"
                 )
             }
-            "qemu:arg" => {
-                let argument_value = element.get_attribute("value").unwrap_or("");
-                format!("qemu:arg[val={}]", argument_value)
-            }
             _ => element.tag_name.clone(),
         }
     }
@@ -409,6 +405,12 @@ impl DomainXmlNormalizer {
                 })
                 .collect::<BTreeMap<_, _>>()
                 .into_values()
+                .collect()
+        } else if tag_name == "qemu:commandline" {
+            // QEMU CLI arguments are positional; preserve exact child order.
+            children
+                .into_iter()
+                .map(Self::sort_element_children_deterministically)
                 .collect()
         } else {
             children
@@ -552,69 +554,121 @@ impl DomainXmlDiffer {
             _ => None,
         };
 
-        // 3. Child differences using semantic identity keys (tracked by index to handle duplicate siblings)
-        let (matched_live_indices, child_differences) = synthesized.children.iter().fold(
-            (
-                std::collections::BTreeSet::<usize>::new(),
-                Vec::<DomainXmlDifference>::new(),
-            ),
-            |(matched_indices, accumulated_differences), synthesized_child| {
-                let key = DomainXmlNormalizer::compute_device_identity_key(synthesized_child);
-                let matching_live = live.children.iter().enumerate().find(|(idx, live_child)| {
-                    !matched_indices.contains(idx)
-                        && DomainXmlNormalizer::compute_device_identity_key(live_child) == key
-                });
+        // 3. Child differences: positional for order-sensitive <qemu:commandline>, identity-keyed otherwise
+        let all_child_differences: Vec<DomainXmlDifference> = if synthesized.tag_name
+            == "qemu:commandline"
+        {
+            let max_len = synthesized.children.len().max(live.children.len());
+            (0..max_len)
+                .flat_map(
+                    |idx| match (synthesized.children.get(idx), live.children.get(idx)) {
+                        (Some(expected_child), Some(actual_child))
+                            if expected_child.tag_name == actual_child.tag_name =>
+                        {
+                            Self::calculate_differences(expected_child, actual_child, &current_path)
+                        }
+                        (Some(expected_child), Some(actual_child)) => vec![
+                            DomainXmlDifference::MissingChildElement {
+                                parent_path: current_path.clone(),
+                                expected_child: expected_child.to_xml_string(0).trim().to_string(),
+                            },
+                            DomainXmlDifference::UnexpectedChildElement {
+                                parent_path: current_path.clone(),
+                                actual_child: actual_child.to_xml_string(0).trim().to_string(),
+                            },
+                        ],
+                        (Some(expected_child), None) => {
+                            vec![DomainXmlDifference::MissingChildElement {
+                                parent_path: current_path.clone(),
+                                expected_child: expected_child.to_xml_string(0).trim().to_string(),
+                            }]
+                        }
+                        (None, Some(actual_child)) => {
+                            vec![DomainXmlDifference::UnexpectedChildElement {
+                                parent_path: current_path.clone(),
+                                actual_child: actual_child.to_xml_string(0).trim().to_string(),
+                            }]
+                        }
+                        (None, None) => Vec::new(),
+                    },
+                )
+                .collect()
+        } else {
+            let (matched_live_indices, child_differences) = synthesized.children.iter().fold(
+                (
+                    std::collections::BTreeSet::<usize>::new(),
+                    Vec::<DomainXmlDifference>::new(),
+                ),
+                |(matched_indices, accumulated_differences), synthesized_child| {
+                    let key = DomainXmlNormalizer::compute_device_identity_key(synthesized_child);
+                    let matching_live =
+                        live.children.iter().enumerate().find(|(idx, live_child)| {
+                            !matched_indices.contains(idx)
+                                && DomainXmlNormalizer::compute_device_identity_key(live_child)
+                                    == key
+                        });
 
-                match matching_live {
-                    Some((live_idx, live_child)) => {
-                        let child_sub_differences = Self::calculate_differences(
-                            synthesized_child,
-                            live_child,
-                            &current_path,
-                        );
-                        let updated_matched: std::collections::BTreeSet<usize> = matched_indices
-                            .into_iter()
-                            .chain(std::iter::once(live_idx))
-                            .collect();
-                        let updated_differences: Vec<DomainXmlDifference> = accumulated_differences
-                            .into_iter()
-                            .chain(child_sub_differences)
-                            .collect();
-                        (updated_matched, updated_differences)
+                    match matching_live {
+                        Some((live_idx, live_child)) => {
+                            let child_sub_differences = Self::calculate_differences(
+                                synthesized_child,
+                                live_child,
+                                &current_path,
+                            );
+                            let updated_matched: std::collections::BTreeSet<usize> =
+                                matched_indices
+                                    .into_iter()
+                                    .chain(std::iter::once(live_idx))
+                                    .collect();
+                            let updated_differences: Vec<DomainXmlDifference> =
+                                accumulated_differences
+                                    .into_iter()
+                                    .chain(child_sub_differences)
+                                    .collect();
+                            (updated_matched, updated_differences)
+                        }
+                        None => {
+                            let missing_difference = DomainXmlDifference::MissingChildElement {
+                                parent_path: current_path.clone(),
+                                expected_child: synthesized_child
+                                    .to_xml_string(0)
+                                    .trim()
+                                    .to_string(),
+                            };
+                            let updated_differences: Vec<DomainXmlDifference> =
+                                accumulated_differences
+                                    .into_iter()
+                                    .chain(std::iter::once(missing_difference))
+                                    .collect();
+                            (matched_indices, updated_differences)
+                        }
                     }
-                    None => {
-                        let missing_difference = DomainXmlDifference::MissingChildElement {
-                            parent_path: current_path.clone(),
-                            expected_child: synthesized_child.to_xml_string(0).trim().to_string(),
-                        };
-                        let updated_differences: Vec<DomainXmlDifference> = accumulated_differences
-                            .into_iter()
-                            .chain(std::iter::once(missing_difference))
-                            .collect();
-                        (matched_indices, updated_differences)
-                    }
-                }
-            },
-        );
-
-        let unexpected_child_differences = live
-            .children
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| !matched_live_indices.contains(idx))
-            .map(
-                |(_, live_child)| DomainXmlDifference::UnexpectedChildElement {
-                    parent_path: current_path.clone(),
-                    actual_child: live_child.to_xml_string(0).trim().to_string(),
                 },
             );
+
+            let unexpected_child_differences = live
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| !matched_live_indices.contains(idx))
+                .map(
+                    |(_, live_child)| DomainXmlDifference::UnexpectedChildElement {
+                        parent_path: current_path.clone(),
+                        actual_child: live_child.to_xml_string(0).trim().to_string(),
+                    },
+                );
+
+            child_differences
+                .into_iter()
+                .chain(unexpected_child_differences)
+                .collect()
+        };
 
         // Combine all differences functionally
         missing_and_mismatched_attributes
             .chain(unexpected_attributes)
             .chain(text_difference)
-            .chain(child_differences)
-            .chain(unexpected_child_differences)
+            .chain(all_child_differences)
             .collect()
     }
 }

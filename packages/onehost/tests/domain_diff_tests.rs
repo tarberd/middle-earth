@@ -436,3 +436,28 @@ fn test_repeated_identical_sibling_elements_produce_zero_false_drift() {
         "dropping one of two identical sibling elements must be detected as drift"
     );
 }
+
+#[test]
+fn test_qemu_commandline_preserves_positional_arg_order_and_detects_swaps() {
+    let valid_order = BASE_SYNTHESIZED_XML.replace(
+        "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>",
+        "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>\n    <qemu:arg value='-object'/>\n    <qemu:arg value='memory-backend-file,id=looking-glass'/>",
+    );
+    let swapped_order = BASE_SYNTHESIZED_XML
+        .replace("<qemu:arg value='-device'/>", "<qemu:arg value='-object'/>")
+        .replace(
+            "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>",
+            "<qemu:arg value='ivshmem-plain,memdev=looking-glass'/>\n    <qemu:arg value='-device'/>\n    <qemu:arg value='memory-backend-file,id=looking-glass'/>",
+        );
+
+    let diff = DomainXmlDiffer::compare_domain_xmls(&valid_order, &swapped_order)
+        .expect("swapped qemu:arg comparison succeeds");
+    assert!(
+        diff.has_drift,
+        "swapping positional <qemu:arg> flags must be detected as drift"
+    );
+    assert!(
+        !diff.differences.is_empty(),
+        "swapped positional <qemu:arg> flags must produce structured differences"
+    );
+}
