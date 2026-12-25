@@ -30,10 +30,27 @@ let
     namePrefix = "gameservers";
     stateSubdir = "gameservers";
     inherit tofuWithPlugins terraformConfiguration;
-    extraRuntimeInputs = [ ];
+    extraRuntimeInputs = [
+      pkgs.btrfs-progs
+      pkgs.coreutils
+      pkgs.util-linux
+    ];
     preInitScript = "";
     preApplyScript = ''
-      mkdir -p ${lib.escapeShellArgs saveDirs}
+      if ! mountpoint -q "${storage.state}"; then
+        echo "[ERROR] ${storage.state} is not mounted; refusing to provision gameserver save subvolumes." >&2
+        exit 1
+      fi
+      mkdir -p "${storage.stateDir "gameservers"}/saves"
+      SAVE_DIRS=(${lib.escapeShellArgs saveDirs})
+      for save_dir in "''${SAVE_DIRS[@]}"; do
+        if [ ! -e "$save_dir" ]; then
+          btrfs subvolume create "$save_dir"
+        elif [ "$(stat -c '%i' "$save_dir")" != "256" ]; then
+          echo "[ERROR] $save_dir exists but is not a Btrfs subvolume (inode != 256); migrate it before applying." >&2
+          exit 1
+        fi
+      done
     '';
   };
 in

@@ -25,7 +25,11 @@ mkFlakeModule { } (
       op:
       pkgs.writeShellApplication {
         name = "${namePrefix}-${op}";
-        runtimeInputs = [ tofuWithPlugins ] ++ extraRuntimeInputs;
+        runtimeInputs = [
+          tofuWithPlugins
+          pkgs.util-linux
+        ]
+        ++ extraRuntimeInputs;
         text = ''
           ${preInitScript}
           TOFU_ROOT="${storage.stateDir "tofu"}"
@@ -33,6 +37,10 @@ mkFlakeModule { } (
             STATE_DIR="$TOFU_STATE_DIR"
             mkdir -p "$STATE_DIR"
           else
+            if ! mountpoint -q "${storage.state}"; then
+              echo "[ERROR] ${storage.state} is not mounted; refusing to read or write OpenTofu state on rootfs." >&2
+              exit 1
+            fi
             if [ ! -d "$TOFU_ROOT" ]; then
               echo "[ERROR] $TOFU_ROOT does not exist. Run 'nixos-rebuild switch' first so it is provisioned as a Btrfs subvolume." >&2
               exit 1

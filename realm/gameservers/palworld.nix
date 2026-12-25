@@ -180,11 +180,17 @@ let
     runtimeInputs = [
       pkgs.incus
       pkgs.coreutils
+      pkgs.util-linux
     ];
     text = ''
       TAG="''${1:-latest}"
       BUILDER="palworld-builder-$$"
       ARCHIVE_DIR="${storage.archiveDir "gameservers"}/images"
+
+      if ! mountpoint -q "${storage.archive}"; then
+        echo "[ERROR] ${storage.archive} is not mounted; refusing to archive golden image to rootfs." >&2
+        exit 1
+      fi
 
       cleanup() {
         if incus info "$BUILDER" >/dev/null 2>&1; then
