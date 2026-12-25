@@ -285,14 +285,6 @@ mkFlakeModule.withNixosModule { } (
       };
     };
 
-    services.onehost = {
-      enable = true;
-      backup = {
-        enable = true;
-        manifest = super.onehost.manifest;
-        instances = builtins.attrNames instances;
-        keepLast = 2;
-      };
-    };
+    services.onehost.enable = true;
   }
 )

@@ -1,5 +1,6 @@
 {
   mkFlakeModule,
+  super,
   flake,
   ...
 }:
@@ -53,8 +54,53 @@ mkFlakeModule.withNixosModule { } (
         '';
       };
 
-    onehostInstances = builtins.sort builtins.lessThan config.services.onehost.backup.instances;
+    onehostPkg = flake.packages.${pkgs.stdenv.hostPlatform.system}.onehost;
+    onehostManifest = super.virtualization.onehost.manifest;
+    onehostKeepLast = 2;
+    onehostInstances = builtins.sort builtins.lessThan (
+      builtins.attrNames super.virtualization.instances
+    );
     gameserverInstances = builtins.sort builtins.lessThan flake.realm.gameservers.instanceNames;
+
+    onehostBackupRunner = pkgs.writeShellApplication {
+      name = "onehost-backup-instance";
+      runtimeInputs = [
+        onehostPkg
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.jq
+      ];
+      text = ''
+        if [ "$#" -ne 1 ]; then
+          echo "Usage: onehost-backup-instance <instance>" >&2
+          exit 2
+        fi
+        INSTANCE="$1"
+        MANIFEST=${lib.escapeShellArg (toString onehostManifest)}
+        BACKUP_ROOT="$(jq -er '.storage.depot_backup_dir // empty' "$MANIFEST")"
+        if [ -z "$BACKUP_ROOT" ]; then
+          echo "[ERROR] Missing storage.depot_backup_dir in manifest: $MANIFEST" >&2
+          exit 1
+        fi
+
+        echo "==> Backing up onehost instance: $INSTANCE"
+        onehost backup "$INSTANCE" --manifest "$MANIFEST"
+
+        INSTANCE_DIR="$BACKUP_ROOT/$INSTANCE"
+        if [ -d "$INSTANCE_DIR" ]; then
+          BACKUPS=()
+          mapfile -t BACKUPS < <(
+            find "$INSTANCE_DIR" -mindepth 2 -maxdepth 2 -type f -name manifest.json -printf '%h\n' \
+              | LC_ALL=C sort -r
+          )
+          TOTAL="''${#BACKUPS[@]}"
+          for ((IDX = ${toString onehostKeepLast}; IDX < TOTAL; IDX++)); do
+            echo "--> Pruning old backup: ''${BACKUPS[$IDX]}"
+            rm -rf -- "''${BACKUPS[$IDX]}"
+          done
+        fi
+      '';
+    };
 
     archiveSyncRunner = pkgs.writeShellApplication {
       name = "rclone-archive-sync";
@@ -283,15 +329,33 @@ mkFlakeModule.withNixosModule { } (
         onehostResticUnits = map (name: "restic-backups-onehost-${name}.service") onehostInstances;
       in
       builtins.listToAttrs (
-        map (
-          name:
+        lib.imap0 (
+          idx: name:
+          let
+            prevService =
+              lib.optional (idx > 0)
+                "onehost-backup-${builtins.elemAt onehostInstances (idx - 1)}.service";
+          in
           lib.nameValuePair "onehost-backup-${name}" {
-            after = [ "data-state-setup.service" ];
-            wants = [ "data-state-setup.service" ];
+            description = "Scheduled thin backup for onehost instance ${name}";
+            after = [
+              "libvirtd.service"
+              "data-state-setup.service"
+            ]
+            ++ prevService;
+            wants = [
+              "libvirtd.service"
+              "data-state-setup.service"
+            ];
             onSuccess = [ "restic-backups-onehost-${name}.service" ];
             unitConfig = {
               RequiresMountsFor = [ storage.state ];
               ConditionPathIsMountPoint = storage.state;
+            };
+            serviceConfig = {
+              Type = "oneshot";
+              User = "root";
+              ExecStart = "${onehostBackupRunner}/bin/onehost-backup-instance ${lib.escapeShellArg name}";
             };
           }
         ) onehostInstances
@@ -352,13 +416,29 @@ mkFlakeModule.withNixosModule { } (
         };
       };
 
-    systemd.timers.rclone-archive-sync = {
-      description = "Daily encrypted off-site sync timer for ${storage.archive}";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "04:00";
-        Persistent = true;
+    systemd.timers =
+      builtins.listToAttrs (
+        map (
+          name:
+          lib.nameValuePair "onehost-backup-${name}" {
+            description = "Scheduled backup timer for onehost instance ${name}";
+            wantedBy = [ "timers.target" ];
+            timerConfig = {
+              OnCalendar = "01:00";
+              Persistent = true;
+            };
+          }
+        ) onehostInstances
+      )
+      // {
+        rclone-archive-sync = {
+          description = "Daily encrypted off-site sync timer for ${storage.archive}";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "04:00";
+            Persistent = true;
+          };
+        };
       };
-    };
   }
 )
