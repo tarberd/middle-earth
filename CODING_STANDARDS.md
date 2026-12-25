@@ -12,6 +12,10 @@ See [ADR-0021 (No Legacy Compatibility Fallbacks Without Explicit Approval)](doc
 ### No Speculative Branches (YAGNI)
 - Do not add nullable guards, optional modes, or abstractions for callers or variants that do not exist in the repository yet. Only branch on variation that actually exists today.
 
+### No Premature Optimization Branching
+See [ADR-0024 (No Premature Optimization That Forks Code Paths)](docs/adr/0024-no-premature-optimization-branching.md).
+- Do not introduce preemptive optimizations—especially fast-path / fallback splits that multiply runtime code paths or introduce differing aliasing or side-effect semantics—unless empirically justified and explicitly documented in an ADR.
+
 ## Rust (`packages/onehost`)
 
 See [ADR-0010 (Functional Rust Idioms and Pure Core Architecture)](docs/adr/0010-functional-rust-idioms.md).

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -256,8 +257,8 @@ impl<'a> UupPackageFetcher<'a> {
     }
 
     /// Fetches all UUP packages for `iso_tag` (reusing verified SHA-1 blobs from
-    /// `$XDG_CACHE_HOME/onehost/uup/sha1`), materializing a hermetic set of files inside `target_uups_dir`
-    /// via zero-copy hardlinks (with cross-device copy fallback).
+    /// `$XDG_CACHE_HOME/onehost/uup/sha1`), materializing a hermetic set of independent files
+    /// inside `target_uups_dir`.
     pub fn materialize_packages<W: Write + Send>(
         &self,
         iso_tag: &IsoTagSpecification,
@@ -381,8 +382,11 @@ impl<'a> UupPackageFetcher<'a> {
                 let staged_blob = staging_blobs_dir.join(sha1);
                 let aria2_sidecar = staging_blobs_dir.join(format!("{sha1}.aria2"));
                 if is_non_empty_file(&staged_blob) && !aria2_sidecar.exists() {
+                    let destination_blob = sha1_cache_dir.join(sha1);
                     self.storage
-                        .move_file_safely(&staged_blob, &sha1_cache_dir.join(sha1))
+                        .move_file_safely(&staged_blob, &destination_blob)
+                        .map_err(UupPackageFetchError::from)?;
+                    fs::set_permissions(&destination_blob, fs::Permissions::from_mode(0o444))
                         .map_err(UupPackageFetchError::from)
                 } else {
                     Ok(())
@@ -427,12 +431,14 @@ impl<'a> UupPackageFetcher<'a> {
             })?;
         }
 
-        // 4. Materialize hermetic target_uups_dir via zero-copy hardlinks (with EXDEV copy fallback)
+        // 4. Materialize hermetic target_uups_dir via independent file copies (isolating the SHA-1 cache)
         entries.iter().try_fold((), |(), entry| match entry.sha1 {
             Some(ref sha1) => {
                 let cached_blob = sha1_cache_dir.join(sha1);
                 let target_file = target_uups_dir.join(&entry.output_filename);
-                link_or_copy_file(&cached_blob, &target_file).map_err(UupPackageFetchError::from)
+                fs::copy(&cached_blob, &target_file)
+                    .map(|_| ())
+                    .map_err(UupPackageFetchError::from)
             }
             None => Ok(()),
         })?;
@@ -485,21 +491,5 @@ impl<'a> UupPackageFetcher<'a> {
 
         run_streaming_command(&mut aria2_command, "aria2c", "[uup]", progress_sink)
             .map_err(UupPackageFetchError::from)
-    }
-}
-
-/// Hardlinks `source` to `destination`, falling back to `fs::copy` only on cross-device (`EXDEV`).
-pub fn link_or_copy_file(source: &Path, destination: &Path) -> io::Result<()> {
-    match fs::hard_link(source, destination) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let is_cross_device =
-                error.kind() == io::ErrorKind::CrossesDevices || error.raw_os_error() == Some(18);
-            if is_cross_device {
-                fs::copy(source, destination).map(|_| ())
-            } else {
-                Err(error)
-            }
-        }
     }
 }

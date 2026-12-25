@@ -26,6 +26,6 @@ pub use tag::{
 };
 pub use uup::{
     Aria2ManifestEntry, UupMaterializedRelease, UupPackageFetchError, UupPackageFetcher,
-    build_uup_aria2_script_url, detect_uupdump_error, is_non_empty_file, link_or_copy_file,
+    build_uup_aria2_script_url, detect_uupdump_error, is_non_empty_file,
     parse_aria2_manifest_entries, rewrite_aria2_block_output_filename,
 };

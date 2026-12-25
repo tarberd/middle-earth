@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use onehost::config::model::{
@@ -497,6 +498,25 @@ fn test_uup_package_fetcher_full_sha1_cache_hit_skips_aria2c_and_isolates_releas
         b"CACHED_JA_JP_BLOB"
     );
     assert!(!target_uups.join("Professional_en-us.esd").exists());
+
+    // Materialized UUP files must be independent copies (distinct inodes) so scratch mutation never corrupts the cache
+    let cached_shared_path = sha1_dir.join(SHARED_SHA1);
+    let materialized_shared_path = target_uups.join("Shared-Base-Package.esd");
+    assert_ne!(
+        std::fs::metadata(&cached_shared_path)
+            .expect("cached metadata")
+            .ino(),
+        std::fs::metadata(&materialized_shared_path)
+            .expect("materialized metadata")
+            .ino(),
+        "materialized UUP file must not alias cached SHA-1 blob inode"
+    );
+    std::fs::write(&materialized_shared_path, b"MUTATED_SCRATCH_PAYLOAD")
+        .expect("mutate materialized scratch file");
+    assert_eq!(
+        std::fs::read(&cached_shared_path).expect("read cached blob after scratch mutation"),
+        b"CACHED_SHARED_BLOB"
+    );
 }
 
 #[test]
@@ -546,9 +566,19 @@ exit 3
     ));
 
     let sha1_dir = fixture.cache_dir.join("sha1");
+    let promoted_shared_path = sha1_dir.join(SHARED_SHA1);
     assert_eq!(
-        std::fs::read(sha1_dir.join(SHARED_SHA1)).expect("completed blob preserved"),
+        std::fs::read(&promoted_shared_path).expect("completed blob preserved"),
         b"verified-shared"
+    );
+    assert_eq!(
+        std::fs::metadata(&promoted_shared_path)
+            .expect("promoted blob metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o444,
+        "promoted SHA-1 cache blobs must be marked read-only"
     );
     assert!(!sha1_dir.join(JA_JP_SHA1).exists());
     assert!(!sha1_dir.join(format!("{JA_JP_SHA1}.aria2")).exists());

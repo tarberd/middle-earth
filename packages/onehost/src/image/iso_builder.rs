@@ -11,9 +11,7 @@ use crate::image::qemu::{
     QemuRunnerError, build_ahci_cdrom_arguments, execute_headless_qemu, run_streaming_command,
 };
 use crate::image::tag::{ImagePathResolver, IsoTagSpecification};
-use crate::image::uup::{
-    UupPackageFetchError, UupPackageFetcher, is_non_empty_file, link_or_copy_file,
-};
+use crate::image::uup::{UupPackageFetchError, UupPackageFetcher, is_non_empty_file};
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Outcome of ensuring a canonical Release Tuple Windows installation ISO exists in the depot cache.
@@ -737,7 +735,7 @@ impl<'a> BaseIsoBuilder<'a> {
             .try_fold((), |(), subdir_name| {
                 let source_subdir = isodir_path.join(subdir_name);
                 if source_subdir.is_dir() {
-                    hardlink_tree(&source_subdir, &winpe_boot_dir.join(subdir_name))
+                    copy_tree(&source_subdir, &winpe_boot_dir.join(subdir_name))
                 } else {
                     Ok(())
                 }
@@ -747,7 +745,7 @@ impl<'a> BaseIsoBuilder<'a> {
             .try_fold((), |(), boot_file| {
                 let source_file = isodir_path.join(boot_file);
                 if source_file.is_file() {
-                    link_or_copy_file(&source_file, &winpe_boot_dir.join(boot_file))
+                    fs::copy(&source_file, winpe_boot_dir.join(boot_file)).map(|_| ())
                 } else {
                     Ok(())
                 }
@@ -827,9 +825,9 @@ impl<'a> BaseIsoBuilder<'a> {
         fs::create_dir_all(&payload_updates)?;
 
         let seed_install_wim = isodir_path.join("sources").join("install.wim");
-        link_or_copy_file(&seed_install_wim, &payload_sources.join("install.wim"))?;
+        fs::copy(&seed_install_wim, payload_sources.join("install.wim"))?;
         winpe_updates.iter().try_fold((), |(), filename| {
-            link_or_copy_file(&uups_dir.join(filename), &payload_updates.join(filename))
+            fs::copy(uups_dir.join(filename), payload_updates.join(filename)).map(|_| ())
         })?;
 
         let payload_iso = scratch_path.join("payload.iso");
@@ -1081,16 +1079,16 @@ struct WinPeSlipstreamContext<'a> {
     winpe_updates: &'a [String],
 }
 
-fn hardlink_tree(source_dir: &Path, destination_dir: &Path) -> io::Result<()> {
+fn copy_tree(source_dir: &Path, destination_dir: &Path) -> io::Result<()> {
     fs::create_dir_all(destination_dir)?;
     fs::read_dir(source_dir)?.try_fold((), |(), entry_result| {
         let entry = entry_result?;
         let source_path = entry.path();
         let destination_path = destination_dir.join(entry.file_name());
         if source_path.is_dir() {
-            hardlink_tree(&source_path, &destination_path)
+            copy_tree(&source_path, &destination_path)
         } else {
-            link_or_copy_file(&source_path, &destination_path)
+            fs::copy(&source_path, &destination_path).map(|_| ())
         }
     })
 }
@@ -1107,7 +1105,7 @@ fn overlay_directory_tree(source_dir: &Path, destination_dir: &Path) -> io::Resu
             if destination_path.exists() {
                 fs::remove_file(&destination_path)?;
             }
-            link_or_copy_file(&source_path, &destination_path)
+            fs::copy(&source_path, &destination_path).map(|_| ())
         }
     })
 }
