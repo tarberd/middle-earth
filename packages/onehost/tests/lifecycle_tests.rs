@@ -73,7 +73,7 @@ fn test_apply_create_provisions_storage_and_registers_domain() {
     let base_image_path = depot_directory.join("win11-base.qcow2");
     storage
         .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
-        .expect("create golden master");
+        .expect("create base image");
 
     let nvram_template_path = temporary_directory.path().join("edk2-vars.fd");
     std::fs::write(&nvram_template_path, b"NVRAM_TEMPLATE_VARS").expect("write nvram template");
@@ -213,10 +213,10 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
 
     let storage = QemuImgStorage::new();
 
-    let new_golden_master = depot_directory.join("new_master.qcow2");
+    let new_base_image = depot_directory.join("new_master.qcow2");
     storage
-        .create_empty_disk(&new_golden_master, 20 * 1024 * 1024)
-        .expect("create new golden master");
+        .create_empty_disk(&new_base_image, 20 * 1024 * 1024)
+        .expect("create new base image");
 
     let old_overlay_path = pool_directory.join("win11-gollum.qcow2");
     storage
@@ -258,7 +258,7 @@ fn test_apply_recreate_succeeds_with_auto_approve() {
                 target_pool: "default".to_string(),
                 overlay_path: old_overlay_path.clone(),
                 base_cache_path: new_base_cache_path.clone(),
-                base_image_path: new_golden_master,
+                base_image_path: new_base_image,
                 nvram_path: nvram_path.clone(),
                 nvram_template_path,
             },

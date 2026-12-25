@@ -263,7 +263,7 @@ impl<'de> Deserialize<'de> for IsoTagSpecification {
     }
 }
 
-/// Canonical Stage 2 golden master image tag: `<uup_id>/<edition>/<language>/<flavor>/r<image_rev>`.
+/// Canonical Stage 2 base image tag: `<uup_id>/<edition>/<language>/<flavor>/r<image_rev>`.
 /// Example: `ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImageTagSpecification {

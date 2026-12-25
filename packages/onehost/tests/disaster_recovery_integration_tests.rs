@@ -62,7 +62,7 @@ pub struct DisasterRecoveryWorkspace {
     pub manifest_path: PathBuf,
     pub depot_backup_directory: PathBuf,
     pub default_pool_directory: PathBuf,
-    pub initial_golden_master_path: PathBuf,
+    pub initial_base_image_path: PathBuf,
     pub secondary_disk_path: Option<PathBuf>,
 }
 
@@ -99,7 +99,7 @@ impl DisasterRecoveryWorkspace {
 
         storage
             .create_empty_disk(&initial_master_path, 20 * 1024 * 1024)
-            .expect("create golden master");
+            .expect("create base image");
 
         let (template_xml_path, secondary_disk_path) = if is_multi_disk {
             let secondary_path = default_pool_directory.join("win11-gollum-sdb.qcow2");
@@ -179,7 +179,7 @@ impl DisasterRecoveryWorkspace {
             manifest_path: manifest_file_path,
             depot_backup_directory,
             default_pool_directory,
-            initial_golden_master_path: initial_master_path,
+            initial_base_image_path: initial_master_path,
             secondary_disk_path,
         }
     }
@@ -755,7 +755,7 @@ fn test_end_to_end_disaster_recovery_multi_disk() {
 #[test]
 fn test_real_toolchain_thin_backup_and_restore_compression() {
     let temporary_directory = tempdir().expect("temporary directory creation succeeds");
-    let base_image_path = temporary_directory.path().join("golden_master.qcow2");
+    let base_image_path = temporary_directory.path().join("base_image.qcow2");
     let overlay_disk_path = temporary_directory.path().join("instance_overlay.qcow2");
     let backup_archive_path = temporary_directory.path().join("thin_backup_archive.qcow2");
     let restored_overlay_path = temporary_directory.path().join("restored_overlay.qcow2");
@@ -918,10 +918,10 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
         .delete_image(&cached_master_path)
         .expect("delete cached base");
     storage
-        .delete_image(&workspace.initial_golden_master_path)
+        .delete_image(&workspace.initial_base_image_path)
         .expect("delete depot base");
     assert!(!cached_master_path.exists());
-    assert!(!workspace.initial_golden_master_path.exists());
+    assert!(!workspace.initial_base_image_path.exists());
 
     // Restore must fail fast with BaseImageNotFound
     let restore_error = restore_engine
@@ -934,7 +934,7 @@ fn test_disaster_recovery_fails_if_base_image_missing_from_both_pool_and_depot()
 
     assert!(matches!(
         restore_error,
-        RestoreError::BaseImageNotFound { ref path } if path == &workspace.initial_golden_master_path
+        RestoreError::BaseImageNotFound { ref path } if path == &workspace.initial_base_image_path
     ));
 }
 

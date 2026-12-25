@@ -79,12 +79,12 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
 
         let pool_directory_path = self.hypervisor.resolve_pool_path(target_pool)?;
 
-        let maybe_base_cache_path = if let Some(ref golden_master_filename) =
-            manifest.golden_master_filename
+        let maybe_base_cache_path = if let Some(ref base_image_filename) =
+            manifest.base_image_filename
         {
-            let expected_sha256 = manifest.golden_master_sha256.as_deref().ok_or_else(|| {
+            let expected_sha256 = manifest.base_image_sha256.as_deref().ok_or_else(|| {
                 RestoreError::MissingBaseImageChecksum {
-                    filename: golden_master_filename.clone(),
+                    filename: base_image_filename.clone(),
                 }
             })?;
 
@@ -99,7 +99,7 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                     })
             };
 
-            let base_cache_path = pool_directory_path.join(golden_master_filename);
+            let base_cache_path = pool_directory_path.join(base_image_filename);
 
             let cached_base = match observe_pool_base_cache(self.storage, &base_cache_path) {
                 PoolBaseCacheState::Cached(cached) => {
@@ -112,7 +112,7 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
                     });
 
                     let depot_master_path = depot_store_directory
-                        .map(|directory| directory.join(golden_master_filename))
+                        .map(|directory| directory.join(base_image_filename))
                         .ok_or_else(|| RestoreError::BaseImageNotFound {
                             path: absent.pool_cache_path.clone(),
                         })?;

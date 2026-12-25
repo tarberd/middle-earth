@@ -171,7 +171,7 @@ fn test_builder_already_existing_master_returns_early_without_modifying_storage(
     let storage = QemuImgStorage::new();
     storage
         .create_empty_disk(&base_image_path, 1024 * 1024)
-        .expect("create golden master disk");
+        .expect("create base image disk");
 
     let initial_metadata = std::fs::metadata(&base_image_path).expect("read metadata");
     let initial_modified = initial_metadata.modified().expect("read modified time");
@@ -204,7 +204,7 @@ fn test_builder_already_existing_master_returns_early_without_modifying_storage(
     assert!(!fixture.scratch_disk_path().exists());
     assert!(!fixture.temporary_master_path().exists());
 
-    // Verify depot store contains only the initial golden master
+    // Verify depot store contains only the initial base image
     let depot_store_entries: Vec<PathBuf> = std::fs::read_dir(&fixture.depot_store_directory)
         .expect("read depot store directory")
         .map(|entry| entry.expect("read dir entry").path())
@@ -351,13 +351,13 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
             && archive_size_bytes > 0
     ));
 
-    // 1. Golden master promoted and exists on filesystem
+    // 1. Base image promoted and exists on filesystem
     assert!(expected_master_path.exists());
 
     // 2. Validate image structure, format, and size via QemuImgStorage inspection
     let inspected = storage
         .inspect_image(&expected_master_path)
-        .expect("inspect golden master");
+        .expect("inspect base image");
     assert_eq!(inspected.format, "qcow2");
     assert_eq!(inspected.virtual_size_bytes, 64 * 1024 * 1024 * 1024);
     assert!(inspected.backing_file.is_none());
@@ -366,9 +366,9 @@ fn test_builder_atomic_promotion_sequence_and_scratch_cleanup() {
     // 3. Verify image integrity with qemu-img check
     storage
         .check_image(&expected_master_path)
-        .expect("promoted golden master integrity check");
+        .expect("promoted base image integrity check");
 
-    // 4. Strict read-only permissions (0444) on promoted golden master
+    // 4. Strict read-only permissions (0444) on promoted base image
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -398,7 +398,7 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
     let storage = QemuImgStorage::new();
     storage
         .create_empty_disk(&r1_master_path, 1024 * 1024)
-        .expect("create initial r1 golden master");
+        .expect("create initial r1 base image");
 
     let builder = fixture.builder(&storage);
     let options = ImageBuildOptions {
@@ -419,7 +419,7 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
         }
     );
 
-    // Bumping Stage 2 revision to r2 builds a new golden master while reusing the cached r1 ISO
+    // Bumping Stage 2 revision to r2 builds a new base image while reusing the cached r1 ISO
     let r2_tag: ImageTagSpecification =
         "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r2"
             .parse()
@@ -453,7 +453,7 @@ fn test_builder_bumping_image_revision_reuses_cached_iso_and_preserves_previous_
 
     let r2_inspected = storage
         .inspect_image(&expected_r2_path)
-        .expect("inspect built r2 golden master");
+        .expect("inspect built r2 base image");
     assert_eq!(r2_inspected.format, "qcow2");
     assert_eq!(r2_inspected.virtual_size_bytes, 64 * 1024 * 1024 * 1024);
     assert!(r2_inspected.backing_file.is_none());
@@ -531,7 +531,7 @@ exec "{qemu_img_bin}" "$@"
             if *path == temporary_master_path && details.contains("Simulated cluster corruption")
     ));
 
-    // Assert that the final golden master was NEVER created
+    // Assert that the final base image was NEVER created
     assert!(!fixture.base_image_path().exists());
     // Staging temporary master must be unlinked
     assert!(!temporary_master_path.exists());
@@ -577,7 +577,7 @@ fn test_builder_qemu_process_failure_aborts_and_cleans_up() {
     ));
 
     // Verify observable filesystem state on failure:
-    // 1. Final golden master was NEVER created
+    // 1. Final base image was NEVER created
     assert!(!fixture.base_image_path().exists());
 
     // 2. Temporary staged master was NEVER created / does not exist

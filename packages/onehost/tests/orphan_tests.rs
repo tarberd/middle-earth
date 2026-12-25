@@ -69,11 +69,11 @@ impl OrphanTestFixture {
         std::fs::write(&oemdrv_path, b"oemdrv").expect("write oemdrv");
 
         let storage = QemuImgStorage::new();
-        let golden_master_path = depot_store_dir
+        let base_image_path = depot_store_dir
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
-            .create_empty_disk(&golden_master_path, 20 * 1024 * 1024)
-            .expect("create golden master");
+            .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
+            .expect("create base image");
 
         let storage_config = StorageDirectoriesConfiguration::new(
             depot_store_dir,

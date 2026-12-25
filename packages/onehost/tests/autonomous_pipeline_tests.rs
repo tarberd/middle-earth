@@ -373,7 +373,7 @@ fn test_end_to_end_apply_from_clean_depot_fetches_isos_builds_masters_and_provis
             .exists()
     );
 
-    // 2. Both golden masters built in depot store with strict 0444 permissions
+    // 2. Both base images built in depot store with strict 0444 permissions
     let masters = [
         workspace.en_base_image_path(),
         workspace.jp_base_image_path(),

@@ -175,7 +175,7 @@ fn test_offline_backup_success() {
         .expect("compute base image sha256");
     assert_eq!(expected_base_sha256.len(), 64);
     assert_eq!(
-        backup_manifest.golden_master_sha256.as_deref(),
+        backup_manifest.base_image_sha256.as_deref(),
         Some(expected_base_sha256.as_str())
     );
 
@@ -633,13 +633,13 @@ fn test_restore_engine_success() {
 
     let storage = QemuImgStorage::new();
 
-    let golden_master_filename = "win11-26300-looking-glass-hash123.qcow2";
-    let depot_golden_master_path = depot_store_directory.join(golden_master_filename);
+    let base_image_filename = "win11-26300-looking-glass-hash123.qcow2";
+    let depot_base_image_path = depot_store_directory.join(base_image_filename);
     storage
-        .create_empty_disk(&depot_golden_master_path, 20 * 1024 * 1024)
-        .expect("create depot golden master");
+        .create_empty_disk(&depot_base_image_path, 20 * 1024 * 1024)
+        .expect("create depot base image");
 
-    let pool_golden_master_path = pool_directory.join(golden_master_filename);
+    let pool_base_image_path = pool_directory.join(base_image_filename);
 
     let overlay_disk_path = pool_directory.join(format!("{instance_name}.qcow2"));
     let nvram_target_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
@@ -656,9 +656,9 @@ fn test_restore_engine_success() {
         .create_empty_disk(&backup_sda_path, 20 * 1024 * 1024)
         .expect("create backup sda disk");
 
-    let depot_golden_master_sha256 = storage
-        .compute_file_sha256(&depot_golden_master_path)
-        .expect("hash depot golden master");
+    let depot_base_image_sha256 = storage
+        .compute_file_sha256(&depot_base_image_path)
+        .expect("hash depot base image");
 
     let manifest = BackupManifest {
         instance_name: instance_name.to_string(),
@@ -667,14 +667,14 @@ fn test_restore_engine_success() {
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        golden_master_filename: Some(golden_master_filename.to_string()),
-        golden_master_sha256: Some(depot_golden_master_sha256),
+        base_image_filename: Some(base_image_filename.to_string()),
+        base_image_sha256: Some(depot_base_image_sha256),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
             virtual_size_bytes: 20 * 1024 * 1024,
             archive_size_bytes: 1_500_000,
-            backing_file: Some(pool_golden_master_path.clone()),
+            backing_file: Some(pool_base_image_path.clone()),
         }],
         domain_xml_filename: "domain.xml".to_string(),
         nvram_filename: "nvram.fd".to_string(),
@@ -701,10 +701,10 @@ fn test_restore_engine_success() {
 
     // Verify physical storage state
     assert!(
-        pool_golden_master_path.exists(),
+        pool_base_image_path.exists(),
         "Base image should be copied to target pool cache"
     );
-    assert!(storage.inspect_image(&pool_golden_master_path).is_ok());
+    assert!(storage.inspect_image(&pool_base_image_path).is_ok());
 
     assert!(
         overlay_disk_path.exists(),
@@ -714,10 +714,7 @@ fn test_restore_engine_success() {
         .inspect_image(&overlay_disk_path)
         .expect("inspect restored overlay");
     assert_eq!(restored_inspection.format, "qcow2");
-    assert_eq!(
-        restored_inspection.backing_file,
-        Some(pool_golden_master_path)
-    );
+    assert_eq!(restored_inspection.backing_file, Some(pool_base_image_path));
 
     assert!(
         nvram_target_path.exists(),
@@ -791,8 +788,8 @@ fn test_restore_engine_rejects_already_existing_domain() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -873,8 +870,8 @@ fn test_restore_engine_allows_overwrite_when_flag_set() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -932,8 +929,8 @@ fn test_restore_engine_fails_when_base_image_not_found() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        golden_master_filename: Some("missing-master.qcow2".to_string()),
-        golden_master_sha256: Some(
+        base_image_filename: Some("missing-master.qcow2".to_string()),
+        base_image_sha256: Some(
             "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
         ),
         disks: vec![DiskBackupEntry {
@@ -967,7 +964,7 @@ fn test_restore_engine_fails_when_base_image_not_found() {
 
     assert!(
         matches!(restore_result, Err(RestoreError::BaseImageNotFound { .. })),
-        "Restore must fail when golden master base image is missing from store"
+        "Restore must fail when base image is missing from store"
     );
 }
 
@@ -992,8 +989,8 @@ fn test_restore_engine_rejects_missing_base_image_checksum() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some(pool_name.to_string()),
         base_image_tag: None,
-        golden_master_filename: Some("base.qcow2".to_string()),
-        golden_master_sha256: None,
+        base_image_filename: Some("base.qcow2".to_string()),
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -1041,8 +1038,8 @@ fn test_restore_engine_empty_disks_validation() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: Vec::new(),
         domain_xml_filename: "domain.xml".to_string(),
         nvram_filename: "nvram.fd".to_string(),
@@ -1076,7 +1073,7 @@ fn test_format_epoch_seconds_to_backup_dir_name_produces_sortable_utc_timestamp(
 }
 
 #[test]
-fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
+fn test_restore_engine_rejects_mismatched_cached_base_image_sha256() {
     let instance_name = "win11-checksum-cached";
     let instance_uuid_literal = "56789abc-def0-4123-4567-89abcdef0123";
     let temporary_directory = tempdir().expect("create tempdir");
@@ -1088,11 +1085,11 @@ fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
     std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
 
     let storage = QemuImgStorage::new();
-    let golden_master_filename = "win11-master-rebuilt.qcow2";
-    let pool_master_path = pool_directory.join(golden_master_filename);
+    let base_image_filename = "win11-master-rebuilt.qcow2";
+    let pool_master_path = pool_directory.join(base_image_filename);
     storage
         .create_empty_disk(&pool_master_path, 20 * 1024 * 1024)
-        .expect("create cached golden master");
+        .expect("create cached base image");
 
     let backup_sda_path = backup_directory.join("sda.qcow2");
     storage
@@ -1116,8 +1113,8 @@ fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some("default".to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        golden_master_filename: Some(golden_master_filename.to_string()),
-        golden_master_sha256: Some(wrong_sha256.clone()),
+        base_image_filename: Some(base_image_filename.to_string()),
+        base_image_sha256: Some(wrong_sha256.clone()),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -1147,7 +1144,7 @@ fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
 
     let error = restore_engine
         .restore_instance(&backup_directory, &options, None)
-        .expect_err("Restore must fail on cached golden master SHA-256 mismatch");
+        .expect_err("Restore must fail on cached base image SHA-256 mismatch");
 
     assert!(
         matches!(
@@ -1159,13 +1156,13 @@ fn test_restore_engine_rejects_mismatched_cached_golden_master_sha256() {
     );
     assert!(
         !overlay_path.exists(),
-        "Overlay must not be created when golden master checksum fails"
+        "Overlay must not be created when base image checksum fails"
     );
     assert!(!hypervisor.snapshot().domains.contains_key(instance_name));
 }
 
 #[test]
-fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy() {
+fn test_restore_engine_rejects_mismatched_depot_base_image_sha256_before_copy() {
     let instance_name = "win11-checksum-depot";
     let instance_uuid_literal = "6789abcd-ef01-4234-5678-9abcdef01234";
     let temporary_directory = tempdir().expect("create tempdir");
@@ -1177,12 +1174,12 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
     std::fs::create_dir_all(&backup_directory).expect("create backup dir");
 
     let storage = QemuImgStorage::new();
-    let golden_master_filename = "win11-master-depot-rebuilt.qcow2";
-    let depot_master_path = depot_directory.join(golden_master_filename);
-    let pool_master_path = pool_directory.join(golden_master_filename);
+    let base_image_filename = "win11-master-depot-rebuilt.qcow2";
+    let depot_master_path = depot_directory.join(base_image_filename);
+    let pool_master_path = pool_directory.join(base_image_filename);
     storage
         .create_empty_disk(&depot_master_path, 20 * 1024 * 1024)
-        .expect("create depot golden master");
+        .expect("create depot base image");
 
     let wrong_sha256 = "f".repeat(64);
     let manifest = BackupManifest {
@@ -1192,8 +1189,8 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
         consistency_level: BackupConsistencyLevel::VssQuiesced,
         storage_pool: Some("default".to_string()),
         base_image_tag: Some("win11/26300/looking-glass".to_string()),
-        golden_master_filename: Some(golden_master_filename.to_string()),
-        golden_master_sha256: Some(wrong_sha256),
+        base_image_filename: Some(base_image_filename.to_string()),
+        base_image_sha256: Some(wrong_sha256),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -1222,7 +1219,7 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
 
     let error = restore_engine
         .restore_instance(&backup_directory, &options, None)
-        .expect_err("Restore must fail on depot golden master SHA-256 mismatch");
+        .expect_err("Restore must fail on depot base image SHA-256 mismatch");
 
     assert!(matches!(
         error,
@@ -1230,7 +1227,7 @@ fn test_restore_engine_rejects_mismatched_depot_golden_master_sha256_before_copy
     ));
     assert!(
         !pool_master_path.exists(),
-        "Mismatched depot golden master must not be copied into pool"
+        "Mismatched depot base image must not be copied into pool"
     );
 }
 
@@ -1459,7 +1456,7 @@ fn test_online_backup_recovers_dangling_active_snapshot_before_backup() {
     assert_eq!(
         manifest.disks[0].backing_file,
         Some(base_path.clone()),
-        "Backup must archive the real overlay backed by the golden master, not the .snap delta"
+        "Backup must archive the real overlay backed by the base image, not the .snap delta"
     );
     assert!(
         !dangling_snap_path.exists(),
@@ -1660,8 +1657,8 @@ fn test_restore_engine_rejects_running_domain_even_with_allow_overwrite() {
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -1796,7 +1793,7 @@ fn test_backup_manifest_derives_base_image_from_live_backing_file_not_declared_m
         .expect("backup succeeds");
 
     assert_eq!(
-        backup_manifest.golden_master_filename.as_deref(),
+        backup_manifest.base_image_filename.as_deref(),
         Some(r1_filename),
         "backup manifest must record the live backing filename, not the manifest's r2 target"
     );
@@ -1805,7 +1802,7 @@ fn test_backup_manifest_derives_base_image_from_live_backing_file_not_declared_m
         "base_image_tag must be omitted when live backing filename differs from manifest declaration"
     );
     assert_eq!(
-        backup_manifest.golden_master_sha256.as_deref(),
+        backup_manifest.base_image_sha256.as_deref(),
         Some(expected_r1_sha.as_str())
     );
     assert_eq!(
@@ -1849,8 +1846,8 @@ fn test_restore_engine_rewrites_domain_xml_disk_and_nvram_paths_on_relocation() 
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("old-pool".to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2".to_string(),
@@ -2046,8 +2043,8 @@ fn test_restore_engine_ejects_missing_cdrom_media_while_preserving_existing_cdro
         consistency_level: BackupConsistencyLevel::Offline,
         storage_pool: Some("default".to_string()),
         base_image_tag: None,
-        golden_master_filename: None,
-        golden_master_sha256: None,
+        base_image_filename: None,
+        base_image_sha256: None,
         disks: vec![DiskBackupEntry {
             target_device: "vda".to_string(),
             archive_filename: "vda.qcow2".to_string(),
@@ -2209,12 +2206,12 @@ fn test_multi_disk_backup_and_restore_bind_base_image_metadata_strictly_to_os_di
         .expect("multi-disk backup succeeds");
 
     assert_eq!(
-        backup_manifest.golden_master_filename.as_deref(),
+        backup_manifest.base_image_filename.as_deref(),
         Some(os_base_name),
-        "golden_master_filename must come from os-disk (vda), not first disk (vdb)"
+        "base_image_filename must come from os-disk (vda), not first disk (vdb)"
     );
     assert_eq!(
-        backup_manifest.golden_master_sha256.as_deref(),
+        backup_manifest.base_image_sha256.as_deref(),
         Some(expected_os_sha.as_str())
     );
     assert_eq!(

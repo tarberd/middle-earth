@@ -38,9 +38,9 @@ pub struct BackupManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_image_tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub golden_master_filename: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub golden_master_sha256: Option<String>,
+    pub base_image_filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_image_sha256: Option<String>,
     pub disks: Vec<DiskBackupEntry>,
     pub domain_xml_filename: String,
     pub nvram_filename: String,

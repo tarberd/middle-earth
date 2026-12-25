@@ -83,7 +83,7 @@ impl QuiescenceFixture {
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
             .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
-            .expect("create golden master");
+            .expect("create base image");
 
         let storage_config = StorageDirectoriesConfiguration::new(
             depot_store_dir.clone(),

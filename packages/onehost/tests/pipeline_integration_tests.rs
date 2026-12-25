@@ -97,7 +97,7 @@ impl TestWorkspace {
             .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2");
         storage
             .create_empty_disk(&initial_master_path, 20 * 1024 * 1024)
-            .expect("create golden master");
+            .expect("create base image");
 
         let manifest_content = format!(
             r#"{{
@@ -444,12 +444,12 @@ fn test_end_to_end_recreate_pipeline() {
     ));
 
     // 2. Explicitly bumping Stage 2 revision r1 -> r2 emits Recreate
-    let new_golden_master = workspace
+    let new_base_image = workspace
         .depot_store_directory
         .join("ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r2.qcow2");
     storage
-        .create_empty_disk(&new_golden_master, 20 * 1024 * 1024)
-        .expect("create new golden master");
+        .create_empty_disk(&new_base_image, 20 * 1024 * 1024)
+        .expect("create new base image");
 
     let mut drifted_manifest = unchanged_revision_manifest;
     if let Some(instance) = drifted_manifest.instances.get_mut("win11-gollum") {

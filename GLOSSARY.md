@@ -41,7 +41,7 @@ The mutable host storage tier housing per-service runtime data, user workspaces,
 _Avoid_: Ephemeral cache, archive
 
 **Archive**:
-The curated, write-once host storage tier housing immutable media libraries, installation ISOs, and golden container images replicated without content versioning.
+The curated, write-once host storage tier housing immutable media libraries, installation ISOs, and base container images replicated without content versioning.
 _Avoid_: Versioned backup, mutable workspace
 
 **Release Tuple**:

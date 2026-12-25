@@ -56,7 +56,7 @@ pub enum ImageBuildOutcome {
     },
 }
 
-/// Enumerates errors that can occur during golden master image building.
+/// Enumerates errors that can occur during base image building.
 #[derive(Debug, Error)]
 pub enum ImageBuilderError {
     #[error("Image tag parsing error: {0}")]
@@ -102,7 +102,7 @@ pub enum ImageBuilderError {
     #[error("Failed to read QEMU stderr stream: {details}")]
     QemuStderrReadFailed { details: String },
 
-    #[error("Integrity check failed on staged golden master '{path}': {details}")]
+    #[error("Integrity check failed on staged base image '{path}': {details}")]
     PromotionIntegrityCheckFailed { path: PathBuf, details: String },
 
     #[error("Guest provisioning failed: {details}")]
@@ -236,7 +236,7 @@ impl ScratchWorkspace {
     }
 }
 
-/// Orchestrates unattended installation of Windows golden master images using headless QEMU, swtpm, and OEMDRV media.
+/// Orchestrates unattended installation of Windows base images using headless QEMU, swtpm, and OEMDRV media.
 #[derive(Debug, Clone)]
 pub struct ImageBuilder<'a> {
     pub storage: &'a QemuImgStorage,
@@ -340,7 +340,7 @@ impl<'a> ImageBuilder<'a> {
         }
     }
 
-    /// Converts scratch disk to temporary staged golden master and verifies image integrity.
+    /// Converts scratch disk to temporary staged base image and verifies image integrity.
     fn stage_and_verify_temporary_master(
         &self,
         scratch_disk_path: &Path,
@@ -414,19 +414,16 @@ impl<'a> ImageBuilder<'a> {
                     })
             })?;
 
-        let golden_master_filename = ImagePathResolver::resolve_base_image_filename(image_tag);
+        let base_image_filename = ImagePathResolver::resolve_base_image_filename(image_tag);
 
-        let destination_master_path = manifest
-            .storage
-            .depot_store_dir
-            .join(&golden_master_filename);
+        let destination_master_path = manifest.storage.depot_store_dir.join(&base_image_filename);
 
         // 2. Preflight guardrail: observe depot store state (immutable store)
         match observe_base_image_in_store(self.storage, &destination_master_path) {
             BaseImageStoreState::InStore(in_store) => {
                 tracing::info!(
                     path = %in_store.store_path.display(),
-                    "Golden master already exists in depot store; skipping build"
+                    "Base image already exists in depot store; skipping build"
                 );
                 Ok(ImageBuildOutcome::AlreadyExists {
                     base_image_path: in_store.store_path,
@@ -537,7 +534,7 @@ impl<'a> ImageBuilder<'a> {
                 )
                 .collect();
 
-                let temporary_master_filename = format!("{golden_master_filename}.tmp");
+                let temporary_master_filename = format!("{base_image_filename}.tmp");
                 let temporary_master_path = manifest
                     .storage
                     .depot_store_dir
@@ -573,7 +570,7 @@ impl<'a> ImageBuilder<'a> {
                     // 8. Atomic Master Promotion Sequence
                     tracing::info!(
                         destination = %temporary_master_path.display(),
-                        "Compressing and staging raw build disk to temporary golden master"
+                        "Compressing and staging raw build disk to temporary base image"
                     );
 
                     self.stage_and_verify_temporary_master(
@@ -597,7 +594,7 @@ impl<'a> ImageBuilder<'a> {
                         }
                     })?;
 
-                    // Atomically rename temporary staged image to final immutable golden master
+                    // Atomically rename temporary staged image to final immutable base image
                     self.storage
                         .move_file_safely(&temporary_master_path, &destination_master_path)?;
 
@@ -629,7 +626,7 @@ impl<'a> ImageBuilder<'a> {
                 tracing::info!(
                     path = %destination_master_path.display(),
                     size_bytes = final_inspection.actual_size_bytes,
-                    "Golden master successfully created and promoted to depot store"
+                    "Base image successfully created and promoted to depot store"
                 );
 
                 Ok(ImageBuildOutcome::Built {

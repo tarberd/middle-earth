@@ -147,7 +147,7 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             })
             .or_else(|| disk_entries.iter().find(|disk| disk.backing_file.is_some()));
 
-        let golden_master_filename = primary_disk_entry
+        let base_image_filename = primary_disk_entry
             .and_then(|disk| disk.backing_file.as_ref())
             .and_then(|backing_file| backing_file.file_name())
             .and_then(|file_name| file_name.to_str())
@@ -156,11 +156,11 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         let base_image_tag = instance_declaration.and_then(|declaration| {
             let declared_filename =
                 ImagePathResolver::resolve_base_image_filename(&declaration.image);
-            (golden_master_filename.as_deref() == Some(declared_filename.as_str()))
+            (base_image_filename.as_deref() == Some(declared_filename.as_str()))
                 .then(|| declaration.image.to_string())
         });
 
-        let golden_master_sha256 = primary_disk_entry
+        let base_image_sha256 = primary_disk_entry
             .and_then(|disk| disk.backing_file.as_deref())
             .map(|backing_path| self.storage.compute_file_sha256(backing_path))
             .transpose()?;
@@ -204,8 +204,8 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
             consistency_level,
             storage_pool,
             base_image_tag,
-            golden_master_filename,
-            golden_master_sha256,
+            base_image_filename,
+            base_image_sha256,
             disks: disk_entries,
             domain_xml_filename: "domain.xml".to_string(),
             nvram_filename: "nvram.fd".to_string(),

@@ -18,4 +18,4 @@ Onehost natively manages the retrieval, offline update slipstreaming, and master
    - Verifies the ISO 9660/UDF signature (`CD001`/`BEA01`) and atomically stages `.tmp` → final `<uup_id>-<edition>-<language>-r<iso_rev>.iso` in `depot_iso_dir`, dropping `/tmp/onehost-iso-XXXXXX/` before Stage 2 begins.
 
 3. **Shared Headless QEMU Runner (`image/qemu.rs`)**:
-   - Provides shared Q35/SMM/OVMF headless QEMU execution, AHCI CD-ROM mounting, `sendkey ret` UEFI boot prompt automation, ANSI escape sanitization, and real-time prefixed `COM1` serial streaming for both Stage 1 (`BaseIsoBuilder` WinPE) and Stage 2 (`ImageBuilder` golden master).
+   - Provides shared Q35/SMM/OVMF headless QEMU execution, AHCI CD-ROM mounting, `sendkey ret` UEFI boot prompt automation, ANSI escape sanitization, and real-time prefixed `COM1` serial streaming for both Stage 1 (`BaseIsoBuilder` WinPE) and Stage 2 (`ImageBuilder` Base Image).

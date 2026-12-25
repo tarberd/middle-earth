@@ -167,7 +167,7 @@ let
         fi
         chmod +x /opt/palworld/PalServer.sh
 
-        echo "==> [6/6] Finalizing golden image configuration..."
+        echo "==> [6/6] Finalizing base image configuration..."
         pacman -Scc --noconfirm
         systemctl enable systemd-networkd
         systemctl enable palworld.service
@@ -188,7 +188,7 @@ let
       ARCHIVE_DIR="${storage.gameservers.images}"
 
       if ! mountpoint -q "${storage.archive}"; then
-        echo "[ERROR] ${storage.archive} is not mounted; refusing to archive golden image to rootfs." >&2
+        echo "[ERROR] ${storage.archive} is not mounted; refusing to archive base image to rootfs." >&2
         exit 1
       fi
 
@@ -229,7 +229,7 @@ let
       echo "==> [4/5] Executing AUR build and Palworld download inside container..."
       incus exec "$BUILDER" -- /tmp/provision.sh
 
-      echo "==> [5/5] Publishing golden image as palworld/$TAG..."
+      echo "==> [5/5] Publishing base image as palworld/$TAG..."
       incus stop "$BUILDER"
       ALIAS_ARGS=(--alias "palworld/$TAG")
       if [ "$TAG" != "latest" ]; then

@@ -28,7 +28,7 @@ fn create_real_qcow2_image(path: &std::path::Path, size_megabytes: u64) {
 #[test]
 fn test_real_qemu_img_inspect_base_image() {
     let temporary_directory = tempdir().expect("temporary directory creation succeeds");
-    let base_image_path = temporary_directory.path().join("golden_master.qcow2");
+    let base_image_path = temporary_directory.path().join("base_image.qcow2");
 
     create_real_qcow2_image(&base_image_path, 10);
 

@@ -127,7 +127,7 @@ impl CliTestFixture {
         let storage = QemuImgStorage::new();
         storage
             .create_empty_disk(&base_image_path, 20 * 1024 * 1024)
-            .expect("create golden master");
+            .expect("create base image");
 
         Self {
             temporary_directory,
@@ -408,10 +408,10 @@ fn test_cli_restore_restores_from_staged_directory() {
     let backup_stage_directory = temporary_path.join("staged-backup-2026-09-27");
 
     let storage = QemuImgStorage::new();
-    let golden_master = fixture.base_image_path();
-    let golden_master_sha256 = storage
-        .compute_file_sha256(&golden_master)
-        .expect("hash golden master");
+    let base_image = fixture.base_image_path();
+    let base_image_sha256 = storage
+        .compute_file_sha256(&base_image)
+        .expect("hash base image");
     let backup_manifest = BackupManifest {
         instance_name: "win-workstation".to_string(),
         instance_uuid: "550e8400-e29b-41d4-a716-446655440000"
@@ -423,16 +423,16 @@ fn test_cli_restore_restores_from_staged_directory() {
         base_image_tag: Some(
             "ce863cb6-6967-4632-a567-eb965a6f2ea3/pro/en-us/looking-glass/r1".to_string(),
         ),
-        golden_master_filename: Some(
+        base_image_filename: Some(
             "ce863cb6-6967-4632-a567-eb965a6f2ea3-pro-en-us-looking-glass-r1.qcow2".to_string(),
         ),
-        golden_master_sha256: Some(golden_master_sha256),
+        base_image_sha256: Some(base_image_sha256),
         disks: vec![DiskBackupEntry {
             target_device: "sda".to_string(),
             archive_filename: "sda.qcow2.thin".to_string(),
             virtual_size_bytes: 68_719_476_736,
             archive_size_bytes: 1_048_576,
-            backing_file: Some(golden_master.clone()),
+            backing_file: Some(base_image.clone()),
         }],
         domain_xml_filename: "domain.xml".to_string(),
         nvram_filename: "nvram.fd".to_string(),

@@ -171,7 +171,7 @@ fn test_qemu_img_storage_copy_base_image_sets_readonly_permissions() {
         .join("pool")
         .join("cached-master.qcow2");
 
-    fs::write(&depot_path, b"GOLDEN_MASTER_READONLY_BITS").expect("Failed to write golden master");
+    fs::write(&depot_path, b"BASE_IMAGE_READONLY_BITS").expect("Failed to write base image");
 
     let storage = QemuImgStorage::new();
     storage

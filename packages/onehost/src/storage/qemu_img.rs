@@ -257,7 +257,7 @@ impl QemuImgStorage {
             })
     }
 
-    /// Copies a golden master image from depot to storage pool atomically with `0444` read-only permissions.
+    /// Copies a base image from depot to storage pool atomically with `0444` read-only permissions.
     pub fn copy_base_image(
         &self,
         source_depot_path: &Path,

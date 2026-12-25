@@ -861,7 +861,7 @@ exit 0
 }
 
 #[test]
-fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master() {
+fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_base_image() {
     let fixture = Stage1TestFixture::new();
     let base = fixture.temporary_directory.path();
     let scratch_dir = base.join("stage2-build-scratch");
@@ -903,7 +903,7 @@ fn test_image_builder_with_base_iso_builder_builds_missing_iso_and_golden_master
 
     let outcome = builder
         .build_image(&manifest, &fixture.image_tag, &options)
-        .expect("stage 2 builder should build missing ISO via stage 1 and produce golden master");
+        .expect("stage 2 builder should build missing ISO via stage 1 and produce base image");
 
     assert!(fixture.expected_iso_path().exists());
     assert!(matches!(outcome, ImageBuildOutcome::Built { .. }));

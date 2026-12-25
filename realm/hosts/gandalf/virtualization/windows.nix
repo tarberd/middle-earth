@@ -221,7 +221,7 @@ let
               <SynchronousCommand wcm:action="add">
                 <Order>1</Order>
                 <CommandLine>powershell.exe -ExecutionPolicy Bypass -NoProfile -Command "Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object { $p = $_.DriveLetter + ':\provision.ps1'; if (Test-Path $p) { &amp; $p } }"</CommandLine>
-                <Description>Run Golden Image Provisioning</Description>
+                <Description>Run Base Image Provisioning</Description>
               </SynchronousCommand>
             </FirstLogonCommands>
           </component>

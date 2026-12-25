@@ -69,7 +69,7 @@ pub enum Commands {
     /// Restore an instance from a staged backup directory with full disaster recovery
     Restore(RestoreArgs),
 
-    /// Build and manage golden master QCOW2 images
+    /// Build and manage base QCOW2 images
     Image(ImageCommand),
 
     /// Query and display real-time operational status across declared instances and storage
@@ -151,7 +151,7 @@ pub struct ImageCommand {
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub enum ImageSubcommands {
-    /// Build a golden master QCOW2 image from official ISO and OEMDRV derivation
+    /// Build a base QCOW2 image from official ISO and OEMDRV derivation
     Build(ImageBuildArgs),
 }
 
