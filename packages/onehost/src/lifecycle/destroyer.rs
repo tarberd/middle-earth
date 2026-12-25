@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::model::OnehostManifest;
@@ -5,6 +7,7 @@ use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::tag::ImagePathResolver;
 use crate::lifecycle::LifecycleError;
 use crate::lifecycle::state::{ObservedInstanceState, observe_instance};
+use crate::lifecycle::transitions::deprovision_shutoff_domain;
 use crate::storage::QemuImgStorage;
 
 const DEFAULT_SHUTDOWN_POLL_ATTEMPTS: usize = 30;
@@ -16,7 +19,7 @@ pub struct DestroyOptions {
     pub force: bool,
 }
 
-/// Destroyer handling safe deprovisioning of managed domain instances.
+/// Destroyer handling safe deprovisioning of declared instances and managed Orphan Domains.
 pub struct DomainLifecycleDestroyer<'a, H: Hypervisor> {
     pub hypervisor: &'a H,
     pub storage: &'a QemuImgStorage,
@@ -44,27 +47,35 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
         }
     }
 
-    /// Destroys a specified managed domain instance.
+    /// Destroys a declared instance or a managed Orphan Domain, sharing the canonical
+    /// deprovisioning primitive with `apply` (`OrphanState::delete`).
     pub fn destroy(
         &self,
         instance_name: &str,
         manifest: &OnehostManifest,
         options: &DestroyOptions,
     ) -> Result<(), LifecycleError> {
-        let instance_configuration = manifest.instances.get(instance_name).ok_or_else(|| {
-            LifecycleError::InstanceNotDeclared {
-                instance_name: instance_name.to_string(),
-            }
-        })?;
+        let declared_pool: Option<String> = match manifest.instances.get(instance_name) {
+            Some(cfg) => Some(cfg.effective_pool(instance_name)?.to_string()),
+            None => None,
+        };
 
-        let effective_pool = instance_configuration.effective_pool(instance_name)?;
-        let target_pool_directory = self.hypervisor.resolve_pool_path(effective_pool)?;
-
-        // Observe live instance state before undefining so relocated overlays are also cleaned up
         let observed_state = observe_instance(self.hypervisor, self.storage, instance_name)?;
         let (live_domain_info, live_overlay_path) = match observed_state {
-            ObservedInstanceState::Absent => (None, None),
+            ObservedInstanceState::Absent => {
+                if declared_pool.is_none() {
+                    return Err(LifecycleError::InstanceNotDeclared {
+                        instance_name: instance_name.to_string(),
+                    });
+                }
+                (None, None)
+            }
             ObservedInstanceState::Defined(domain) => {
+                if !domain.is_managed {
+                    return Err(LifecycleError::UnmanagedDomainConflict {
+                        instance_name: instance_name.to_string(),
+                    });
+                }
                 let primary_disk = domain.primary_disk_path();
                 (Some(domain.info), primary_disk)
             }
@@ -91,22 +102,43 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
             }
         }
 
-        // Undefine domain in Libvirt and clean up instance NVRAM (idempotent if already not defined)
-        match self.hypervisor.undefine_domain(instance_name, true) {
-            Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
-            Err(error) => Err(error),
-        }?;
+        // Resolve overlay path (preferring live attached OS disk, falling back to declared pool path)
+        let declared_overlay_path: Option<PathBuf> = declared_pool
+            .as_deref()
+            .map(|pool_name| {
+                self.hypervisor
+                    .resolve_pool_path(pool_name)
+                    .map(|pool_dir| {
+                        ImagePathResolver::resolve_instance_overlay_path(&pool_dir, instance_name)
+                    })
+            })
+            .transpose()?;
 
-        // Unlink the live attached overlay (or manifest-resolved overlay if domain was already undefined)
-        let overlay_path = live_overlay_path.unwrap_or_else(|| {
-            ImagePathResolver::resolve_instance_overlay_path(&target_pool_directory, instance_name)
-        });
-        self.storage.delete_image(&overlay_path)?;
+        let overlay_path = live_overlay_path.or(declared_overlay_path);
 
-        // Refresh storage pool volume inventory
-        self.hypervisor.pool_refresh(effective_pool)?;
+        // Refresh every affected storage pool (live overlay's actual pool + declared pool if distinct)
+        let live_pool: Option<String> = overlay_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|directory| self.hypervisor.resolve_pool_name_by_path(directory))
+            .transpose()?
+            .flatten();
 
-        Ok(())
+        let overlays: Vec<&Path> = overlay_path.as_deref().into_iter().collect();
+        let pools_to_refresh: BTreeSet<&str> = live_pool
+            .as_deref()
+            .into_iter()
+            .chain(declared_pool.as_deref())
+            .collect();
+
+        deprovision_shutoff_domain(
+            self.hypervisor,
+            self.storage,
+            instance_name,
+            &overlays,
+            &pools_to_refresh,
+        )
+        .map(|_| ())
     }
 
     fn wait_for_shutoff(&self, instance_name: &str) -> Result<(), LifecycleError> {

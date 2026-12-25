@@ -279,7 +279,7 @@ fn test_destroy_always_unlinks_overlay_disk_along_with_undefining_domain() {
                 memory_kib: Some(8_388_608),
                 autostart: false,
             },
-            "<domain type='kvm'><name>win11-gollum</name></domain>",
+            "<domain type='kvm'><name>win11-gollum</name><metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/></metadata></domain>",
         );
 
     let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &fixture.storage);

@@ -44,7 +44,7 @@ const SAMPLE_MANIFEST_JSON: &str = r#"{
   }
 }"#;
 
-const CONCRETE_XML: &str = "<domain><name>win11-gollum</name></domain>";
+const CONCRETE_XML: &str = "<domain type='kvm'><name>win11-gollum</name><metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='sda'/></metadata></domain>";
 
 #[test]
 fn test_apply_create_provisions_storage_and_registers_domain() {
@@ -1167,4 +1167,78 @@ fn test_apply_recreate_unlinks_previous_pool_overlay_on_simultaneous_image_and_p
             .backing_file,
         Some(new_base_cache)
     );
+}
+
+#[test]
+fn test_destroyer_destroys_managed_orphan_domain_and_rejects_unmanaged_domain() {
+    let manifest =
+        ManifestLoader::load_from_json_string(SAMPLE_MANIFEST_JSON).expect("load sample manifest");
+    let temp = tempdir().expect("create tempdir");
+    let pool_dir = temp.path().join("orphan-pool");
+    std::fs::create_dir_all(&pool_dir).expect("create orphan pool dir");
+
+    let orphan_overlay = pool_dir.join("win11-orphan.qcow2");
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&orphan_overlay, 20 * 1024 * 1024)
+        .expect("create orphan overlay");
+
+    let orphan_xml = format!(
+        "<domain type='kvm'>\
+           <name>win11-orphan</name>\
+           <metadata><onehost:instance xmlns:onehost='https://middle-earth.internal/onehost' os-disk='vda'/></metadata>\
+           <devices><disk type='file' device='disk'><source file='{}'/><target dev='vda' bus='virtio'/></disk></devices>\
+         </domain>",
+        orphan_overlay.display()
+    );
+    let unmanaged_xml = "<domain type='kvm'><name>manual-linux</name></domain>";
+
+    let hypervisor = FakeHypervisor::new()
+        .with_pool_xml(
+            "orphan-pool",
+            format!(
+                "<pool type='dir'><name>orphan-pool</name><target><path>{}</path></target></pool>",
+                pool_dir.display()
+            ),
+        )
+        .with_domain(
+            DomainInfo {
+                name: "win11-orphan".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(8),
+                memory_kib: Some(8_388_608),
+                autostart: false,
+            },
+            &orphan_xml,
+        )
+        .with_domain(
+            DomainInfo {
+                name: "manual-linux".to_string(),
+                state: DomainState::Shutoff,
+                vcpu_count: Some(4),
+                memory_kib: Some(4_194_304),
+                autostart: false,
+            },
+            unmanaged_xml,
+        );
+
+    let destroyer = DomainLifecycleDestroyer::new(&hypervisor, &storage);
+
+    // 1. Managed Orphan Domain can be destroyed directly via `destroy`
+    destroyer
+        .destroy("win11-orphan", &manifest, &DestroyOptions::default())
+        .expect("destroy must support managed orphan domains");
+    assert!(!orphan_overlay.exists());
+    assert!(!hypervisor.snapshot().domains.contains_key("win11-orphan"));
+
+    // 2. Unmanaged domain is strictly rejected
+    let unmanaged_err = destroyer
+        .destroy("manual-linux", &manifest, &DestroyOptions::default())
+        .expect_err("destroy must reject unmanaged domains");
+    assert!(matches!(
+        unmanaged_err,
+        LifecycleError::UnmanagedDomainConflict { ref instance_name }
+            if instance_name == "manual-linux"
+    ));
+    assert!(hypervisor.snapshot().domains.contains_key("manual-linux"));
 }

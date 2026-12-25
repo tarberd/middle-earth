@@ -113,22 +113,11 @@ impl RecreateState {
             "Recreating instance overlay and domain"
         );
 
-        match hypervisor.undefine_domain(&desired.instance_name, true) {
-            Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
-            Err(error) => Err(error),
-        }?;
-
+        undefine_domain_idempotent(hypervisor, &desired.instance_name)?;
         if let Some(ref old_overlay) = previous_overlay_path {
-            match storage.delete_image(old_overlay) {
-                Ok(()) | Err(StorageError::SourceFileNotFound { .. }) => Ok(()),
-                Err(error) => Err(error),
-            }?;
+            delete_image_idempotent(storage, old_overlay)?;
         }
-
-        match storage.delete_image(&desired.overlay_path) {
-            Ok(()) | Err(StorageError::SourceFileNotFound { .. }) => Ok(()),
-            Err(error) => Err(error),
-        }?;
+        delete_image_idempotent(storage, &desired.overlay_path)?;
 
         let cached_base = ensure_pool_base_cached(
             storage,
@@ -216,29 +205,60 @@ impl OrphanState {
         hv: &QuiescentHypervisor<'_, H>,
         storage: &QemuImgStorage,
     ) -> Result<RemovedState, LifecycleError> {
-        let hypervisor = hv.inner();
-
-        tracing::info!(instance = %self.instance_name, "Purging orphan instance");
-        match hypervisor.undefine_domain(&self.instance_name, true) {
-            Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
-            Err(error) => Err(error),
-        }?;
-
-        self.overlay_path
-            .as_deref()
-            .map(|path| storage.delete_image(path))
-            .transpose()?;
-
-        self.target_pool
-            .as_deref()
-            .map(|pool_name| hypervisor.pool_refresh(pool_name))
-            .transpose()?;
-
-        tracing::info!(instance = %self.instance_name, "Orphan instance purged");
-        Ok(RemovedState {
-            instance_name: self.instance_name,
-        })
+        let overlays: Vec<&Path> = self.overlay_path.as_deref().into_iter().collect();
+        let pools: BTreeSet<&str> = self.target_pool.as_deref().into_iter().collect();
+        deprovision_shutoff_domain(hv.inner(), storage, &self.instance_name, &overlays, &pools)
     }
+}
+
+/// Shared idempotent domain undefine helper (cleans up NVRAM; succeeds if already undefined).
+pub(crate) fn undefine_domain_idempotent<H: Hypervisor>(
+    hypervisor: &H,
+    domain_name: &str,
+) -> Result<(), LifecycleError> {
+    match hypervisor.undefine_domain(domain_name, true) {
+        Ok(()) | Err(HypervisorError::DomainNotFound { .. }) => Ok(()),
+        Err(error) => Err(LifecycleError::from(error)),
+    }
+}
+
+/// Shared idempotent image unlink helper (succeeds if already absent).
+pub(crate) fn delete_image_idempotent(
+    storage: &QemuImgStorage,
+    image_path: &Path,
+) -> Result<(), LifecycleError> {
+    match storage.delete_image(image_path) {
+        Ok(()) | Err(StorageError::SourceFileNotFound { .. }) => Ok(()),
+        Err(error) => Err(LifecycleError::from(error)),
+    }
+}
+
+/// Canonical deprovisioning primitive shared by `OrphanState::delete` (`apply`) and `DomainLifecycleDestroyer::destroy`:
+/// undefines a shutoff domain (with NVRAM cleanup), unlinks its overlay path(s), and refreshes affected pools.
+pub(crate) fn deprovision_shutoff_domain<H: Hypervisor>(
+    hypervisor: &H,
+    storage: &QemuImgStorage,
+    instance_name: &str,
+    overlay_paths: &[&Path],
+    pools_to_refresh: &BTreeSet<&str>,
+) -> Result<RemovedState, LifecycleError> {
+    tracing::info!(instance = %instance_name, "Deprovisioning instance");
+    undefine_domain_idempotent(hypervisor, instance_name)?;
+
+    overlay_paths
+        .iter()
+        .try_fold((), |(), path| delete_image_idempotent(storage, path))?;
+
+    pools_to_refresh.iter().try_fold((), |(), pool_name| {
+        hypervisor
+            .pool_refresh(pool_name)
+            .map_err(LifecycleError::from)
+    })?;
+
+    tracing::info!(instance = %instance_name, "Instance deprovisioned");
+    Ok(RemovedState {
+        instance_name: instance_name.to_string(),
+    })
 }
 
 impl DanglingSnapshotState {
