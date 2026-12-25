@@ -400,19 +400,14 @@ impl QemuImgStorage {
             .chain([input_source, rendered_staging_path])
             .collect();
 
-        if let Err(convert_error) = self.execute_command(&arguments) {
-            drop(fs::remove_file(&staging_path));
-            return Err(convert_error);
-        }
-
-        if let Err(rename_error) = fs::rename(&staging_path, destination_overlay_path) {
-            drop(fs::remove_file(&staging_path));
-            return Err(StorageError::IoError {
-                source: rename_error,
-            });
-        }
-
-        Ok(())
+        self.execute_command(&arguments)
+            .and_then(|_| {
+                fs::rename(&staging_path, destination_overlay_path)
+                    .map_err(|source| StorageError::IoError { source })
+            })
+            .inspect_err(|_| {
+                drop(fs::remove_file(&staging_path));
+            })
     }
 
     /// Commits a dangling external `.snap` QCOW2 overlay down into its immediate backing file while offline.

@@ -305,12 +305,12 @@ impl<'a> UupPackageFetcher<'a> {
             })?;
 
         let aria2_manifest_contents = fs::read_to_string(&aria2_script_path)?;
-        if let Some(reason) = detect_uupdump_error(&aria2_manifest_contents) {
-            return Err(UupPackageFetchError::UpstreamUupError {
-                url: aria2_url,
+        detect_uupdump_error(&aria2_manifest_contents).map_or(Ok(()), |reason| {
+            Err(UupPackageFetchError::UpstreamUupError {
+                url: aria2_url.clone(),
                 reason,
-            });
-        }
+            })
+        })?;
 
         let entries = parse_aria2_manifest_entries(&aria2_manifest_contents)?;
         (!entries.is_empty())

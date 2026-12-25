@@ -339,7 +339,7 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             ReconciledInstanceState::BrokenStorage(broken) => {
                 let action = match broken.reason {
                     BrokenStorageReason::MissingOverlayFile { path, .. } => {
-                        InstancePlanAction::Recreate(RecreateState {
+                        Ok(InstancePlanAction::Recreate(RecreateState {
                             reason: format!(
                                 "Primary overlay disk '{}' is missing on disk (forces replacement)",
                                 path.display()
@@ -347,12 +347,12 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                             previous_overlay_path: None,
                             previous_pool: None,
                             desired: broken.desired,
-                        })
+                        }))
                     }
                     BrokenStorageReason::MissingOsDiskMetadata => {
-                        return Err(LifecycleError::MissingOsDiskMetadata {
+                        Err(LifecycleError::MissingOsDiskMetadata {
                             instance_name: broken.desired.instance_name,
-                        });
+                        })
                     }
                     BrokenStorageReason::DetachedOsDisk { target_device } => {
                         match self.storage.inspect_image(&broken.desired.overlay_path) {
@@ -367,13 +367,13 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                     &broken.desired.concrete_xml,
                                     &broken.current_xml,
                                 )?;
-                                InstancePlanAction::UpdateDomainXml(XmlDriftedState {
+                                Ok(InstancePlanAction::UpdateDomainXml(XmlDriftedState {
                                     instance_name: broken.desired.instance_name,
                                     concrete_xml: broken.desired.concrete_xml,
                                     diff_summary: diff.summary(),
-                                })
+                                }))
                             }
-                            Ok(_) => InstancePlanAction::Recreate(RecreateState {
+                            Ok(_) => Ok(InstancePlanAction::Recreate(RecreateState {
                                 reason: format!(
                                     "OS disk '{target_device}' is detached and overlay '{}' does not match base image '{expected_base_filename}' (forces replacement)",
                                     broken.desired.overlay_path.display()
@@ -381,9 +381,9 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                 previous_overlay_path: None,
                                 previous_pool: None,
                                 desired: broken.desired,
-                            }),
+                            })),
                             Err(StorageError::SourceFileNotFound { .. }) => {
-                                InstancePlanAction::Recreate(RecreateState {
+                                Ok(InstancePlanAction::Recreate(RecreateState {
                                     reason: format!(
                                         "OS disk '{target_device}' is detached and target overlay '{}' is missing on disk (forces replacement)",
                                         broken.desired.overlay_path.display()
@@ -391,12 +391,12 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                                     previous_overlay_path: None,
                                     previous_pool: None,
                                     desired: broken.desired,
-                                })
+                                }))
                             }
-                            Err(storage_error) => return Err(LifecycleError::from(storage_error)),
+                            Err(storage_error) => Err(LifecycleError::from(storage_error)),
                         }
                     }
-                };
+                }?;
                 (action, Vec::new())
             }
             ReconciledInstanceState::DanglingSnapshot(dangling) => {

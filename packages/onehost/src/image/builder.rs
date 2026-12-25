@@ -422,159 +422,164 @@ impl<'a> ImageBuilder<'a> {
             .join(&golden_master_filename);
 
         // 2. Preflight guardrail: observe depot store state (immutable store)
-        let destination_master_path =
-            match observe_base_image_in_store(self.storage, &destination_master_path) {
-                BaseImageStoreState::InStore(in_store) => {
-                    tracing::info!(
-                        path = %in_store.store_path.display(),
-                        "Golden master already exists in depot store; skipping build"
-                    );
-                    return Ok(ImageBuildOutcome::AlreadyExists {
-                        golden_master_path: in_store.store_path,
-                    });
-                }
-                BaseImageStoreState::Absent(absent) => absent.store_path,
-            };
+        match observe_base_image_in_store(self.storage, &destination_master_path) {
+            BaseImageStoreState::InStore(in_store) => {
+                tracing::info!(
+                    path = %in_store.store_path.display(),
+                    "Golden master already exists in depot store; skipping build"
+                );
+                Ok(ImageBuildOutcome::AlreadyExists {
+                    golden_master_path: in_store.store_path,
+                })
+            }
+            BaseImageStoreState::Absent(absent) => {
+                let destination_master_path = absent.store_path;
+                // 3. Locate required Windows installation ISO (Stage 1 builds and cleans its own scratch before returning)
+                let win_iso_path = self.resolve_iso_path(manifest, image_tag, options)?;
 
-        {
-            // 3. Locate required Windows installation ISO (Stage 1 builds and cleans its own scratch before returning)
-            let win_iso_path = self.resolve_iso_path(manifest, image_tag, options)?;
+                let oemdrv_path = &flavor_config.oemdrv_path;
 
-            let oemdrv_path = &flavor_config.oemdrv_path;
+                // 4. Allocate short-path ephemeral scratch isolation directory (keeps UNIX socket paths < 108 bytes)
+                let scratch_workspace = match options.scratch_dir {
+                    Some(ref custom_directory) => {
+                        ScratchWorkspace::External(custom_directory.clone())
+                    }
+                    None => ScratchWorkspace::Owned(
+                        tempfile::Builder::new()
+                            .prefix("onehost-build-")
+                            .tempdir()?,
+                    ),
+                };
+                let scratch_directory = scratch_workspace.path();
 
-            // 4. Allocate short-path ephemeral scratch isolation directory (keeps UNIX socket paths < 108 bytes)
-            let scratch_workspace = match options.scratch_dir {
-                Some(ref custom_directory) => ScratchWorkspace::External(custom_directory.clone()),
-                None => ScratchWorkspace::Owned(
-                    tempfile::Builder::new()
-                        .prefix("onehost-build-")
-                        .tempdir()?,
-                ),
-            };
-            let scratch_directory = scratch_workspace.path();
+                let scratch_disk_path = scratch_directory.join("build-disk.qcow2");
+                let swtpm_directory = scratch_directory.join("swtpm");
+                let swtpm_socket_path = swtpm_directory.join("sock");
+                let ovmf_vars_path = scratch_directory.join("ovmf-vars.fd");
+                let monitor_socket_path = scratch_directory.join("mon.sock");
 
-            let scratch_disk_path = scratch_directory.join("build-disk.qcow2");
-            let swtpm_directory = scratch_directory.join("swtpm");
-            let swtpm_socket_path = swtpm_directory.join("sock");
-            let ovmf_vars_path = scratch_directory.join("ovmf-vars.fd");
-            let monitor_socket_path = scratch_directory.join("mon.sock");
+                std::fs::create_dir_all(scratch_directory)?;
 
-            std::fs::create_dir_all(scratch_directory)?;
+                // 5. Create 64GB ephemeral build disk in scratch directory
+                self.storage
+                    .create_empty_disk(&scratch_disk_path, 64 * 1024 * 1024 * 1024)?;
 
-            // 5. Create 64GB ephemeral build disk in scratch directory
-            self.storage
-                .create_empty_disk(&scratch_disk_path, 64 * 1024 * 1024 * 1024)?;
+                let smp_argument = format!(
+                    "{},sockets=1,cores={},threads=1",
+                    options.cpu_count, options.cpu_count
+                );
+                let memory_argument = options.memory_mb.to_string();
+                let ovmf_code_argument = format!(
+                    "if=pflash,format=raw,readonly=on,file={}",
+                    manifest.storage.ovmf_code.display()
+                );
+                let ovmf_vars_argument =
+                    format!("if=pflash,format=raw,file={}", ovmf_vars_path.display());
+                let chardev_argument =
+                    format!("socket,id=chrtpm,path={}", swtpm_socket_path.display());
+                let build_drive_argument = format!(
+                    "file={},if=virtio,format=qcow2,cache=none",
+                    scratch_disk_path.display()
+                );
+                let monitor_argument =
+                    format!("unix:{},server,nowait", monitor_socket_path.display());
 
-            let smp_argument = format!(
-                "{},sockets=1,cores={},threads=1",
-                options.cpu_count, options.cpu_count
-            );
-            let memory_argument = options.memory_mb.to_string();
-            let ovmf_code_argument = format!(
-                "if=pflash,format=raw,readonly=on,file={}",
-                manifest.storage.ovmf_code.display()
-            );
-            let ovmf_vars_argument =
-                format!("if=pflash,format=raw,file={}", ovmf_vars_path.display());
-            let chardev_argument = format!("socket,id=chrtpm,path={}", swtpm_socket_path.display());
-            let build_drive_argument = format!(
-                "file={},if=virtio,format=qcow2,cache=none",
-                scratch_disk_path.display()
-            );
-            let monitor_argument = format!("unix:{},server,nowait", monitor_socket_path.display());
+                let ordered_cdrom_paths: Vec<&Path> =
+                    [win_iso_path.as_path(), oemdrv_path.as_path()]
+                        .into_iter()
+                        .chain(sorted_extra_isos.values().map(|path| path.as_path()))
+                        .collect();
+                let cdrom_arguments = build_ahci_cdrom_arguments(&ordered_cdrom_paths, 0);
 
-            let ordered_cdrom_paths: Vec<&Path> = [win_iso_path.as_path(), oemdrv_path.as_path()]
-                .into_iter()
-                .chain(sorted_extra_isos.values().map(|path| path.as_path()))
-                .collect();
-            let cdrom_arguments = build_ahci_cdrom_arguments(&ordered_cdrom_paths, 0);
-
-            let qemu_arguments: Vec<String> = [
-                "-enable-kvm",
-                "-machine",
-                "q35,smm=on",
-                "-global",
-                "driver=cfi.pflash01,property=secure,value=on",
-                "-cpu",
-                "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
-                "-smp",
-                &smp_argument,
-                "-m",
-                &memory_argument,
-                "-drive",
-                &ovmf_code_argument,
-                "-drive",
-                &ovmf_vars_argument,
-                "-chardev",
-                &chardev_argument,
-                "-tpmdev",
-                "emulator,id=tpm0,chardev=chrtpm",
-                "-device",
-                "tpm-crb,tpmdev=tpm0",
-                "-drive",
-                &build_drive_argument,
-            ]
-            .into_iter()
-            .map(ToString::to_string)
-            .chain(cdrom_arguments)
-            .chain(
-                [
-                    "-net",
-                    "nic,model=virtio",
-                    "-net",
-                    "user",
-                    "-monitor",
-                    &monitor_argument,
-                    "-display",
-                    "none",
-                    "-serial",
-                    "stdio",
+                let qemu_arguments: Vec<String> = [
+                    "-enable-kvm",
+                    "-machine",
+                    "q35,smm=on",
+                    "-global",
+                    "driver=cfi.pflash01,property=secure,value=on",
+                    "-cpu",
+                    "host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time",
+                    "-smp",
+                    &smp_argument,
+                    "-m",
+                    &memory_argument,
+                    "-drive",
+                    &ovmf_code_argument,
+                    "-drive",
+                    &ovmf_vars_argument,
+                    "-chardev",
+                    &chardev_argument,
+                    "-tpmdev",
+                    "emulator,id=tpm0,chardev=chrtpm",
+                    "-device",
+                    "tpm-crb,tpmdev=tpm0",
+                    "-drive",
+                    &build_drive_argument,
                 ]
                 .into_iter()
-                .map(ToString::to_string),
-            )
-            .collect();
+                .map(ToString::to_string)
+                .chain(cdrom_arguments)
+                .chain(
+                    [
+                        "-net",
+                        "nic,model=virtio",
+                        "-net",
+                        "user",
+                        "-monitor",
+                        &monitor_argument,
+                        "-display",
+                        "none",
+                        "-serial",
+                        "stdio",
+                    ]
+                    .into_iter()
+                    .map(ToString::to_string),
+                )
+                .collect();
 
-            let temporary_master_filename = format!("{golden_master_filename}.tmp");
-            let temporary_master_path = manifest
-                .storage
-                .depot_store_dir
-                .join(temporary_master_filename);
+                let temporary_master_filename = format!("{golden_master_filename}.tmp");
+                let temporary_master_path = manifest
+                    .storage
+                    .depot_store_dir
+                    .join(temporary_master_filename);
 
-            let build_steps_result = (|| -> Result<(), ImageBuilderError> {
-                // 6. Initialize OVMF NVRAM vars in scratch directory
-                self.storage
-                    .initialize_nvram(&manifest.storage.nvram_template, &ovmf_vars_path)?;
+                let build_steps_result = (|| -> Result<(), ImageBuilderError> {
+                    // 6. Initialize OVMF NVRAM vars in scratch directory
+                    self.storage
+                        .initialize_nvram(&manifest.storage.nvram_template, &ovmf_vars_path)?;
 
-                // 7. Execute headless QEMU installation VM with TPM emulator
-                tracing::info!(
-                    tag = %image_tag,
-                    "Launching headless QEMU builder VM for automated Windows installation"
-                );
-                let swtpm_config = SwtpmConfig {
-                    binary_path: &self.swtpm_binary_path,
-                    state_directory: &swtpm_directory,
-                    socket_path: &swtpm_socket_path,
-                };
-                let mut tee_sink = SerialTeeWriter::new(serial_sink);
-                execute_headless_qemu(
-                    &self.qemu_binary_path,
-                    &qemu_arguments,
-                    &monitor_socket_path,
-                    "[guest-serial]",
-                    Some(swtpm_config),
-                    &mut tee_sink,
-                )?;
+                    // 7. Execute headless QEMU installation VM with TPM emulator
+                    tracing::info!(
+                        tag = %image_tag,
+                        "Launching headless QEMU builder VM for automated Windows installation"
+                    );
+                    let swtpm_config = SwtpmConfig {
+                        binary_path: &self.swtpm_binary_path,
+                        state_directory: &swtpm_directory,
+                        socket_path: &swtpm_socket_path,
+                    };
+                    let mut tee_sink = SerialTeeWriter::new(serial_sink);
+                    execute_headless_qemu(
+                        &self.qemu_binary_path,
+                        &qemu_arguments,
+                        &monitor_socket_path,
+                        "[guest-serial]",
+                        Some(swtpm_config),
+                        &mut tee_sink,
+                    )?;
 
-                verify_provisioning_serial_log(&tee_sink.captured_utf8_lossy())?;
+                    verify_provisioning_serial_log(&tee_sink.captured_utf8_lossy())?;
 
-                // 8. Atomic Master Promotion Sequence
-                tracing::info!(
-                    destination = %temporary_master_path.display(),
-                    "Compressing and staging raw build disk to temporary golden master"
-                );
+                    // 8. Atomic Master Promotion Sequence
+                    tracing::info!(
+                        destination = %temporary_master_path.display(),
+                        "Compressing and staging raw build disk to temporary golden master"
+                    );
 
-                self.stage_and_verify_temporary_master(&scratch_disk_path, &temporary_master_path)
+                    self.stage_and_verify_temporary_master(
+                        &scratch_disk_path,
+                        &temporary_master_path,
+                    )
                     .inspect_err(|staging_error| {
                         tracing::debug!(
                             path = %temporary_master_path.display(),
@@ -592,46 +597,47 @@ impl<'a> ImageBuilder<'a> {
                         }
                     })?;
 
-                // Atomically rename temporary staged image to final immutable golden master
-                self.storage
-                    .move_file_safely(&temporary_master_path, &destination_master_path)?;
+                    // Atomically rename temporary staged image to final immutable golden master
+                    self.storage
+                        .move_file_safely(&temporary_master_path, &destination_master_path)?;
 
-                // Apply strict read-only permissions (0444)
-                self.storage.set_readonly(&destination_master_path)?;
+                    // Apply strict read-only permissions (0444)
+                    self.storage.set_readonly(&destination_master_path)?;
 
-                Ok(())
-            })();
+                    Ok(())
+                })();
 
-            build_steps_result.inspect_err(|build_error| {
-                tracing::debug!(
-                    path = %scratch_disk_path.display(),
-                    error = %build_error,
-                    "Build pipeline failed; unlinking scratch build disk"
-                );
-                if let Err(cleanup_error) = self.storage.delete_image(&scratch_disk_path) {
+                build_steps_result.inspect_err(|build_error| {
                     tracing::debug!(
                         path = %scratch_disk_path.display(),
-                        error = %cleanup_error,
-                        "Failed to delete scratch disk during cleanup"
+                        error = %build_error,
+                        "Build pipeline failed; unlinking scratch build disk"
                     );
-                }
-            })?;
+                    if let Err(cleanup_error) = self.storage.delete_image(&scratch_disk_path) {
+                        tracing::debug!(
+                            path = %scratch_disk_path.display(),
+                            error = %cleanup_error,
+                            "Failed to delete scratch disk during cleanup"
+                        );
+                    }
+                })?;
 
-            self.storage.delete_image(&scratch_disk_path)?;
+                self.storage.delete_image(&scratch_disk_path)?;
 
-            let final_inspection = self.storage.inspect_image(&destination_master_path)?;
+                let final_inspection = self.storage.inspect_image(&destination_master_path)?;
 
-            tracing::info!(
-                path = %destination_master_path.display(),
-                size_bytes = final_inspection.actual_size_bytes,
-                "Golden master successfully created and promoted to depot store"
-            );
+                tracing::info!(
+                    path = %destination_master_path.display(),
+                    size_bytes = final_inspection.actual_size_bytes,
+                    "Golden master successfully created and promoted to depot store"
+                );
 
-            Ok(ImageBuildOutcome::Built {
-                golden_master_path: destination_master_path,
-                virtual_size_bytes: final_inspection.virtual_size_bytes,
-                archive_size_bytes: final_inspection.actual_size_bytes,
-            })
+                Ok(ImageBuildOutcome::Built {
+                    golden_master_path: destination_master_path,
+                    virtual_size_bytes: final_inspection.virtual_size_bytes,
+                    archive_size_bytes: final_inspection.actual_size_bytes,
+                })
+            }
         }
     }
 }

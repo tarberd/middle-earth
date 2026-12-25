@@ -36,13 +36,13 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
         manifest_config: Option<&OnehostManifest>,
     ) -> Result<(), RestoreError> {
         let committed_backup = match observe_backup_archive(self.storage, backup_directory)? {
-            BackupArchiveState::Committed(committed) => committed,
+            BackupArchiveState::Committed(committed) => Ok(committed),
             BackupArchiveState::Absent(absent) => {
-                return Err(RestoreError::from(StorageError::SourceFileNotFound {
+                Err(RestoreError::from(StorageError::SourceFileNotFound {
                     path: absent.backup_dir.join("manifest.json"),
-                }));
+                }))
             }
-        };
+        }?;
         let manifest = committed_backup.manifest;
 
         (!manifest.disks.is_empty())
@@ -118,13 +118,13 @@ impl<'a, H: Hypervisor> RestoreEngine<'a, H> {
 
                     let store_base =
                         match observe_base_image_in_store(self.storage, &depot_master_path) {
-                            BaseImageStoreState::InStore(in_store) => in_store,
+                            BaseImageStoreState::InStore(in_store) => Ok(in_store),
                             BaseImageStoreState::Absent(missing) => {
-                                return Err(RestoreError::BaseImageNotFound {
+                                Err(RestoreError::BaseImageNotFound {
                                     path: missing.store_path,
-                                });
+                                })
                             }
-                        };
+                        }?;
 
                     verify_checksum(&store_base.store_path)?;
                     store_base.cache_in_pool(self.storage, absent)?

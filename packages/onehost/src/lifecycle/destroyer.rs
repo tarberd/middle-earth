@@ -62,44 +62,43 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
 
         let observed_state = observe_instance(self.hypervisor, self.storage, instance_name)?;
         let (live_domain_info, live_overlay_path) = match observed_state {
-            ObservedInstanceState::Absent => {
-                if declared_pool.is_none() {
-                    return Err(LifecycleError::InstanceNotDeclared {
-                        instance_name: instance_name.to_string(),
-                    });
-                }
-                (None, None)
-            }
-            ObservedInstanceState::Defined(domain) => {
-                if !domain.is_managed {
-                    return Err(LifecycleError::UnmanagedDomainConflict {
-                        instance_name: instance_name.to_string(),
-                    });
-                }
-                let primary_disk = domain.primary_disk_path();
-                (Some(domain.info), primary_disk)
-            }
-        };
+            ObservedInstanceState::Absent => declared_pool
+                .is_some()
+                .then_some((None, None))
+                .ok_or_else(|| LifecycleError::InstanceNotDeclared {
+                    instance_name: instance_name.to_string(),
+                }),
+            ObservedInstanceState::Defined(domain) => domain
+                .is_managed
+                .then(|| {
+                    let primary_disk = domain.primary_disk_path();
+                    (Some(domain.info), primary_disk)
+                })
+                .ok_or_else(|| LifecycleError::UnmanagedDomainConflict {
+                    instance_name: instance_name.to_string(),
+                }),
+        }?;
 
         // Stop active domain cleanly (or force-stop) and wait until confirmed shut off
         if let Some(domain_info) = live_domain_info {
             match domain_info.state {
-                DomainState::Shutoff => {}
+                DomainState::Shutoff => Ok(()),
                 DomainState::Paused if !options.force => {
-                    return Err(LifecycleError::DomainShutdownFailed {
+                    Err(LifecycleError::DomainShutdownFailed {
                         instance_name: instance_name.to_string(),
                         reason: "Domain is paused; resume it or pass --force to destroy"
                             .to_string(),
-                    });
+                    })
                 }
-                _ if options.force => {
-                    self.hypervisor.destroy_domain(instance_name)?;
-                }
+                _ if options.force => self
+                    .hypervisor
+                    .destroy_domain(instance_name)
+                    .map_err(LifecycleError::from),
                 _ => {
                     self.hypervisor.shutdown_domain(instance_name)?;
-                    self.wait_for_shutoff(instance_name)?;
+                    self.wait_for_shutoff(instance_name)
                 }
-            }
+            }?;
         }
 
         // Resolve overlay path (preferring live attached OS disk, falling back to declared pool path)
@@ -144,16 +143,17 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
     fn wait_for_shutoff(&self, instance_name: &str) -> Result<(), LifecycleError> {
         let is_shutoff = (0..=self.shutdown_poll_attempts).try_fold(false, |done, attempt| {
             if done {
-                return Ok(true);
-            }
-            if attempt > 0 && !self.shutdown_poll_interval.is_zero() {
-                std::thread::sleep(self.shutdown_poll_interval);
-            }
-            match self.hypervisor.domain_info(instance_name) {
-                Ok(info) if info.state == DomainState::Shutoff => Ok(true),
-                Err(HypervisorError::DomainNotFound { .. }) => Ok(true),
-                Ok(_) => Ok(false),
-                Err(error) => Err(LifecycleError::from(error)),
+                Ok(true)
+            } else {
+                if attempt > 0 && !self.shutdown_poll_interval.is_zero() {
+                    std::thread::sleep(self.shutdown_poll_interval);
+                }
+                match self.hypervisor.domain_info(instance_name) {
+                    Ok(info) if info.state == DomainState::Shutoff => Ok(true),
+                    Err(HypervisorError::DomainNotFound { .. }) => Ok(true),
+                    Ok(_) => Ok(false),
+                    Err(error) => Err(LifecycleError::from(error)),
+                }
             }
         })?;
 

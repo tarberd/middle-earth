@@ -56,18 +56,12 @@ pub fn is_valid_rfc4122(raw_uuid: &str) -> bool {
 /// Helper function to validate if a string conforms to BCP-47 language tag syntax.
 pub fn is_valid_bcp47(tag: &str) -> bool {
     let subtags: Vec<&str> = tag.split('-').collect();
-    if subtags.is_empty() {
-        return false;
-    }
-    let primary = subtags[0];
-    if !(primary.len() == 2 || primary.len() == 3)
-        || !primary
-            .chars()
-            .all(|character| character.is_ascii_alphabetic())
-    {
-        return false;
-    }
-    subtags.iter().skip(1).all(|subtag| {
+    subtags.first().is_some_and(|primary| {
+        (primary.len() == 2 || primary.len() == 3)
+            && primary
+                .chars()
+                .all(|character| character.is_ascii_alphabetic())
+    }) && subtags.iter().skip(1).all(|subtag| {
         subtag.len() >= 2
             && subtag.len() <= 8
             && subtag
@@ -89,12 +83,12 @@ fn parse_revision_segment(raw_tag: &str, segment: &str) -> Result<u32, ImageTagP
     let is_canonical_digits = !digits.is_empty()
         && !digits.starts_with('0')
         && digits.chars().all(|character| character.is_ascii_digit());
-    if !is_canonical_digits {
-        return Err(ImageTagParseError::InvalidRevision {
+    is_canonical_digits
+        .then_some(())
+        .ok_or_else(|| ImageTagParseError::InvalidRevision {
             raw_tag: raw_tag.to_string(),
             revision: trimmed.to_string(),
-        });
-    }
+        })?;
     digits
         .parse::<u32>()
         .ok()

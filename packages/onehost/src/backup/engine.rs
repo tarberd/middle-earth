@@ -75,17 +75,12 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
         );
 
         match backup_result {
-            Ok(manifest) => {
-                if let Err(rename_error) =
-                    std::fs::rename(&staging_directory, target_backup_directory)
-                {
+            Ok(manifest) => std::fs::rename(&staging_directory, target_backup_directory)
+                .map(|()| manifest)
+                .map_err(|source| {
                     drop(std::fs::remove_dir_all(&staging_directory));
-                    return Err(BackupError::StorageError(StorageError::IoError {
-                        source: rename_error,
-                    }));
-                }
-                Ok(manifest)
-            }
+                    BackupError::StorageError(StorageError::IoError { source })
+                }),
             Err(error) => {
                 drop(std::fs::remove_dir_all(&staging_directory));
                 Err(error)

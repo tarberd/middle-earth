@@ -211,43 +211,45 @@ where
         }
         ObservedInstanceState::Defined(domain) => {
             if !domain.is_managed {
-                return Err(LifecycleError::UnmanagedDomainConflict {
+                Err(LifecycleError::UnmanagedDomainConflict {
                     instance_name: desired.instance_name,
-                });
-            }
-
-            match domain.storage {
-                ObservedStorageState::DanglingSnapshot { snapshots } => Ok(
-                    ReconciledInstanceState::DanglingSnapshot(Box::new(DanglingSnapshotState {
+                })
+            } else {
+                match domain.storage {
+                    ObservedStorageState::DanglingSnapshot { snapshots } => {
+                        Ok(ReconciledInstanceState::DanglingSnapshot(Box::new(
+                            DanglingSnapshotState {
+                                instance_name: desired.instance_name,
+                                snapshots,
+                                current_xml: domain.current_xml,
+                            },
+                        )))
+                    }
+                    ObservedStorageState::Broken {
+                        reason: BrokenStorageReason::MissingOsDiskMetadata,
+                    } => Err(LifecycleError::MissingOsDiskMetadata {
                         instance_name: desired.instance_name,
-                        snapshots,
-                        current_xml: domain.current_xml,
-                    })),
-                ),
-                ObservedStorageState::Broken {
-                    reason: BrokenStorageReason::MissingOsDiskMetadata,
-                } => Err(LifecycleError::MissingOsDiskMetadata {
-                    instance_name: desired.instance_name,
-                }),
-                ObservedStorageState::Broken { reason } => Ok(
-                    ReconciledInstanceState::BrokenStorage(Box::new(BrokenStorageState {
-                        reason,
+                    }),
+                    ObservedStorageState::Broken { reason } => Ok(
+                        ReconciledInstanceState::BrokenStorage(Box::new(BrokenStorageState {
+                            reason,
+                            desired,
+                            current_xml: domain.current_xml,
+                        })),
+                    ),
+                    ObservedStorageState::CleanOverlay {
+                        overlay_path: active_disk_path,
+                        inspection,
+                        ..
+                    } => classify_clean_overlay_state(
+                        &active_disk_path,
+                        inspection.backing_file.as_deref(),
+                        &domain.current_xml,
                         desired,
-                        current_xml: domain.current_xml,
-                    })),
-                ),
-                ObservedStorageState::CleanOverlay {
-                    overlay_path: active_disk_path,
-                    inspection,
-                    ..
-                } => classify_clean_overlay_state(
-                    &active_disk_path,
-                    inspection.backing_file.as_deref(),
-                    &domain.current_xml,
-                    desired,
-                    expected_base_filename,
-                    resolve_pool_name,
-                ),
+                        expected_base_filename,
+                        resolve_pool_name,
+                    ),
+                }
             }
         }
     }
@@ -292,20 +294,16 @@ where
                 (None, None)
             };
 
-        return Ok(ReconciledInstanceState::BaseImageDrifted(RecreateState {
+        Ok(ReconciledInstanceState::BaseImageDrifted(RecreateState {
             reason: format!(
                 "Base image changed to '{expected_base_filename}' (forces replacement)"
             ),
             previous_overlay_path,
             previous_pool,
             desired,
-        }));
-    }
-
-    let active_disk_directory = active_disk_path.parent();
-    let target_overlay_directory = desired.overlay_path.parent();
-
-    if active_disk_directory != target_overlay_directory {
+        }))
+    } else if active_disk_path.parent() != desired.overlay_path.parent() {
+        let active_disk_directory = active_disk_path.parent();
         let source_pool = active_disk_directory
             .and_then(&resolve_pool_name)
             .or_else(|| {
@@ -314,7 +312,7 @@ where
             })
             .unwrap_or_else(|| "unknown".to_string());
 
-        return Ok(ReconciledInstanceState::PoolDrifted(PoolDriftedState {
+        Ok(ReconciledInstanceState::PoolDrifted(PoolDriftedState {
             instance_name: desired.instance_name,
             source_pool,
             target_pool: desired.target_pool,
@@ -323,21 +321,21 @@ where
             target_base_cache_path: desired.base_cache_path,
             golden_master_path: desired.golden_master_path,
             concrete_xml: desired.concrete_xml,
-        }));
-    }
-
-    let domain_diff_result =
-        DomainXmlDiffer::compare_domain_xmls(&desired.concrete_xml, current_xml)?;
-    if domain_diff_result.has_drift {
-        Ok(ReconciledInstanceState::XmlDrifted(XmlDriftedState {
-            instance_name: desired.instance_name,
-            concrete_xml: desired.concrete_xml,
-            diff_summary: domain_diff_result.summary(),
         }))
     } else {
-        Ok(ReconciledInstanceState::Converged(ConvergedState {
-            instance_name: desired.instance_name,
-        }))
+        let domain_diff_result =
+            DomainXmlDiffer::compare_domain_xmls(&desired.concrete_xml, current_xml)?;
+        if domain_diff_result.has_drift {
+            Ok(ReconciledInstanceState::XmlDrifted(XmlDriftedState {
+                instance_name: desired.instance_name,
+                concrete_xml: desired.concrete_xml,
+                diff_summary: domain_diff_result.summary(),
+            }))
+        } else {
+            Ok(ReconciledInstanceState::Converged(ConvergedState {
+                instance_name: desired.instance_name,
+            }))
+        }
     }
 }
 
@@ -347,77 +345,81 @@ pub fn observe_instance<H: Hypervisor>(
     storage: &QemuImgStorage,
     instance_name: &str,
 ) -> Result<ObservedInstanceState, LifecycleError> {
-    let domain_info = match hypervisor.domain_info(instance_name) {
-        Ok(info) => info,
-        Err(HypervisorError::DomainNotFound { .. }) => return Ok(ObservedInstanceState::Absent),
-        Err(error) => return Err(LifecycleError::from(error)),
-    };
+    match hypervisor.domain_info(instance_name) {
+        Err(HypervisorError::DomainNotFound { .. }) => Ok(ObservedInstanceState::Absent),
+        Err(error) => Err(LifecycleError::from(error)),
+        Ok(domain_info) => {
+            let current_xml = hypervisor.dump_xml(instance_name)?;
+            let attached_devices = hypervisor.list_block_devices(instance_name)?;
+            let is_managed = DomainTemplateEngine::is_onehost_managed_domain(&current_xml)?;
+            let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&current_xml)?;
 
-    let current_xml = hypervisor.dump_xml(instance_name)?;
-    let attached_devices = hypervisor.list_block_devices(instance_name)?;
-    let is_managed = DomainTemplateEngine::is_onehost_managed_domain(&current_xml)?;
-    let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&current_xml)?;
-
-    let dangling_snapshots: Vec<DanglingSnapshotInfo> = attached_devices
-        .iter()
-        .filter_map(|device| {
-            device
-                .source_file
-                .as_ref()
-                .filter(|source_path| is_dangling_snapshot_path(source_path))
-                .map(|snapshot_path| {
-                    let backing_file = storage
-                        .inspect_image(snapshot_path)
-                        .ok()
-                        .and_then(|inspection| inspection.backing_file);
-                    DanglingSnapshotInfo {
-                        target_device: device.target_device.clone(),
-                        snapshot_path: snapshot_path.clone(),
-                        backing_file,
-                    }
+            let dangling_snapshots: Vec<DanglingSnapshotInfo> = attached_devices
+                .iter()
+                .filter_map(|device| {
+                    device
+                        .source_file
+                        .as_ref()
+                        .filter(|source_path| is_dangling_snapshot_path(source_path))
+                        .map(|snapshot_path| {
+                            let backing_file = storage
+                                .inspect_image(snapshot_path)
+                                .ok()
+                                .and_then(|inspection| inspection.backing_file);
+                            DanglingSnapshotInfo {
+                                target_device: device.target_device.clone(),
+                                snapshot_path: snapshot_path.clone(),
+                                backing_file,
+                            }
+                        })
                 })
-        })
-        .collect();
+                .collect();
 
-    let storage_state = if !dangling_snapshots.is_empty() {
-        ObservedStorageState::DanglingSnapshot {
-            snapshots: dangling_snapshots,
-        }
-    } else {
-        match os_disk_target.as_deref() {
-            None => ObservedStorageState::Broken {
-                reason: BrokenStorageReason::MissingOsDiskMetadata,
-            },
-            Some(target_device) => match find_primary_disk_path(&attached_devices, target_device) {
-                None => ObservedStorageState::Broken {
-                    reason: BrokenStorageReason::DetachedOsDisk {
-                        target_device: target_device.to_string(),
-                    },
-                },
-                Some(overlay_path) => match storage.inspect_image(&overlay_path) {
-                    Ok(inspection) => ObservedStorageState::CleanOverlay {
-                        target_device: target_device.to_string(),
-                        overlay_path,
-                        inspection,
-                    },
-                    Err(StorageError::SourceFileNotFound { .. }) => ObservedStorageState::Broken {
-                        reason: BrokenStorageReason::MissingOverlayFile {
-                            target_device: target_device.to_string(),
-                            path: overlay_path,
-                        },
-                    },
-                    Err(storage_error) => return Err(LifecycleError::from(storage_error)),
-                },
-            },
-        }
-    };
+            let storage_state = if !dangling_snapshots.is_empty() {
+                Ok(ObservedStorageState::DanglingSnapshot {
+                    snapshots: dangling_snapshots,
+                })
+            } else {
+                match os_disk_target.as_deref() {
+                    None => Ok(ObservedStorageState::Broken {
+                        reason: BrokenStorageReason::MissingOsDiskMetadata,
+                    }),
+                    Some(target_device) => {
+                        match find_primary_disk_path(&attached_devices, target_device) {
+                            None => Ok(ObservedStorageState::Broken {
+                                reason: BrokenStorageReason::DetachedOsDisk {
+                                    target_device: target_device.to_string(),
+                                },
+                            }),
+                            Some(overlay_path) => match storage.inspect_image(&overlay_path) {
+                                Ok(inspection) => Ok(ObservedStorageState::CleanOverlay {
+                                    target_device: target_device.to_string(),
+                                    overlay_path,
+                                    inspection,
+                                }),
+                                Err(StorageError::SourceFileNotFound { .. }) => {
+                                    Ok(ObservedStorageState::Broken {
+                                        reason: BrokenStorageReason::MissingOverlayFile {
+                                            target_device: target_device.to_string(),
+                                            path: overlay_path,
+                                        },
+                                    })
+                                }
+                                Err(storage_error) => Err(LifecycleError::from(storage_error)),
+                            },
+                        }
+                    }
+                }
+            }?;
 
-    Ok(ObservedInstanceState::Defined(Box::new(ObservedDomain {
-        info: domain_info,
-        is_managed,
-        current_xml,
-        attached_devices,
-        os_disk_target,
-        storage: storage_state,
-    })))
+            Ok(ObservedInstanceState::Defined(Box::new(ObservedDomain {
+                info: domain_info,
+                is_managed,
+                current_xml,
+                attached_devices,
+                os_disk_target,
+                storage: storage_state,
+            })))
+        }
+    }
 }

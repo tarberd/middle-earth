@@ -182,10 +182,9 @@ impl PoolDriftedState {
                     .map_err(LifecycleError::from)
             });
 
-        if let Err(error) = commit_result {
+        commit_result.inspect_err(|_| {
             drop(storage.delete_image(&self.target_overlay_path));
-            return Err(error);
-        }
+        })?;
 
         storage.delete_image(&self.source_overlay_path)?;
         hypervisor.pool_refresh(&self.source_pool)?;
@@ -280,14 +279,16 @@ impl DanglingSnapshotState {
             .snapshots
             .iter()
             .map(|snapshot| {
-                if !snapshot.snapshot_path.exists() {
-                    return Err(LifecycleError::DanglingSnapshotRecoveryFailed {
+                snapshot
+                    .snapshot_path
+                    .exists()
+                    .then_some(())
+                    .ok_or_else(|| LifecycleError::DanglingSnapshotRecoveryFailed {
                         instance_name: self.instance_name.clone(),
                         target_device: snapshot.target_device.clone(),
                         snapshot_path: snapshot.snapshot_path.clone(),
                         reason: "Snapshot file does not exist on disk".to_string(),
-                    });
-                }
+                    })?;
 
                 storage
                     .check_image(&snapshot.snapshot_path)
@@ -312,8 +313,8 @@ impl DanglingSnapshotState {
                         })?,
                 };
 
-                if !backing_file.exists() {
-                    return Err(LifecycleError::DanglingSnapshotRecoveryFailed {
+                backing_file.exists().then_some(()).ok_or_else(|| {
+                    LifecycleError::DanglingSnapshotRecoveryFailed {
                         instance_name: self.instance_name.clone(),
                         target_device: snapshot.target_device.clone(),
                         snapshot_path: snapshot.snapshot_path.clone(),
@@ -321,8 +322,8 @@ impl DanglingSnapshotState {
                             "Backing overlay '{}' does not exist on disk",
                             backing_file.display()
                         ),
-                    });
-                }
+                    }
+                })?;
 
                 Ok((
                     snapshot.target_device.clone(),
