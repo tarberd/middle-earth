@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use crate::config::model::OnehostManifest;
-use crate::domain::template::DomainTemplateEngine;
 use crate::hypervisor::traits::{DomainState, Hypervisor, HypervisorError};
 use crate::image::tag::ImagePathResolver;
-use crate::lifecycle::{LifecycleError, find_primary_disk_path};
+use crate::lifecycle::LifecycleError;
+use crate::lifecycle::state::{ObservedInstanceState, observe_instance};
 use crate::storage::QemuImgStorage;
 
 const DEFAULT_SHUTDOWN_POLL_ATTEMPTS: usize = 30;
@@ -60,23 +60,14 @@ impl<'a, H: Hypervisor> DomainLifecycleDestroyer<'a, H> {
         let effective_pool = instance_configuration.effective_pool(instance_name)?;
         let target_pool_directory = self.hypervisor.resolve_pool_path(effective_pool)?;
 
-        // Resolve live attached OS disk before undefining so relocated overlays are also cleaned up
-        let live_domain_info = match self.hypervisor.domain_info(instance_name) {
-            Ok(info) => Ok(Some(info)),
-            Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-            Err(error) => Err(LifecycleError::from(error)),
-        }?;
-
-        let live_overlay_path = match live_domain_info {
-            Some(_) => {
-                let domain_xml = self.hypervisor.dump_xml(instance_name)?;
-                let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&domain_xml)?;
-                let attached_devices = self.hypervisor.list_block_devices(instance_name)?;
-                os_disk_target
-                    .as_deref()
-                    .and_then(|target| find_primary_disk_path(&attached_devices, target))
+        // Observe live instance state before undefining so relocated overlays are also cleaned up
+        let observed_state = observe_instance(self.hypervisor, self.storage, instance_name)?;
+        let (live_domain_info, live_overlay_path) = match observed_state {
+            ObservedInstanceState::Absent => (None, None),
+            ObservedInstanceState::Defined(domain) => {
+                let primary_disk = domain.primary_disk_path();
+                (Some(domain.info), primary_disk)
             }
-            None => None,
         };
 
         // Stop active domain cleanly (or force-stop) and wait until confirmed shut off

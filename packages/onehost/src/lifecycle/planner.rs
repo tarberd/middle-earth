@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 use crate::config::model::{InstanceConfiguration, OnehostManifest};
 use crate::domain::diff::DomainXmlDiffer;
 use crate::domain::template::{DomainTemplateEngine, DomainTemplateInjectionParameters};
-use crate::hypervisor::traits::{Hypervisor, HypervisorError};
+use crate::hypervisor::traits::Hypervisor;
 use crate::image::tag::{FlavorResolutionError, ImagePathResolver, ImageTagSpecification};
 use crate::image::uup::is_non_empty_file;
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle::{LifecycleError, find_primary_disk_path, is_hypervisor_domain_managed};
+use crate::lifecycle::LifecycleError;
+use crate::lifecycle::state::{
+    BrokenStorageReason, ObservedInstanceState, ObservedStorageState, observe_instance,
+};
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Prerequisite action to build an unbuilt Base Image in the depot store before instance reconciliation.
@@ -237,28 +240,23 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             .into_iter()
             .filter(|domain_name| !manifest.instances.contains_key(domain_name))
             .map(|domain_name| {
-                let is_managed = is_hypervisor_domain_managed(self.hypervisor, &domain_name)?;
-                if is_managed {
-                    let domain_xml = self.hypervisor.dump_xml(&domain_name)?;
-                    let os_disk_target = DomainTemplateEngine::extract_os_disk_target(&domain_xml)?;
-                    let attached_devices = self.hypervisor.list_block_devices(&domain_name)?;
-                    let overlay_path = os_disk_target
-                        .as_deref()
-                        .and_then(|target| find_primary_disk_path(&attached_devices, target));
-                    let target_pool = overlay_path
-                        .as_deref()
-                        .and_then(Path::parent)
-                        .map(|directory| self.hypervisor.resolve_pool_name_by_path(directory))
-                        .transpose()?
-                        .flatten();
+                match observe_instance(self.hypervisor, self.storage, &domain_name)? {
+                    ObservedInstanceState::Defined(domain) if domain.is_managed => {
+                        let overlay_path = domain.primary_disk_path();
+                        let target_pool = overlay_path
+                            .as_deref()
+                            .and_then(Path::parent)
+                            .map(|directory| self.hypervisor.resolve_pool_name_by_path(directory))
+                            .transpose()?
+                            .flatten();
 
-                    Ok(Some(InstancePlanAction::Delete {
-                        instance_name: domain_name,
-                        target_pool,
-                        overlay_path,
-                    }))
-                } else {
-                    Ok(None)
+                        Ok(Some(InstancePlanAction::Delete {
+                            instance_name: domain_name,
+                            target_pool,
+                            overlay_path,
+                        }))
+                    }
+                    ObservedInstanceState::Absent | ObservedInstanceState::Defined(_) => Ok(None),
                 }
             })
             .collect::<Result<Vec<Option<InstancePlanAction>>, LifecycleError>>()
@@ -329,8 +327,10 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
             &injection_parameters,
         )?;
 
-        let (action, dangling_snapshot_alerts) = match self.hypervisor.domain_info(instance_name) {
-            Err(HypervisorError::DomainNotFound { .. }) => {
+        let observed_state = observe_instance(self.hypervisor, self.storage, instance_name)?;
+
+        let (action, dangling_snapshot_alerts) = match observed_state {
+            ObservedInstanceState::Absent => {
                 let create_action = InstancePlanAction::Create {
                     instance_name: instance_name.to_string(),
                     concrete_xml,
@@ -343,124 +343,144 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                 };
                 Ok((create_action, Vec::new()))
             }
-            Err(hypervisor_failure) => Err(LifecycleError::from(hypervisor_failure)),
-            Ok(_) => {
-                let attached_devices = self.hypervisor.list_block_devices(instance_name)?;
-
-                let dangling_snapshot_alerts: Vec<DanglingSnapshotAlert> = attached_devices
-                    .iter()
-                    .filter_map(|block_device| {
-                        block_device
-                            .source_file
-                            .as_ref()
-                            .filter(|source_path| source_path.to_string_lossy().ends_with(".snap"))
-                            .map(|source_path| DanglingSnapshotAlert {
-                                instance_name: instance_name.to_string(),
-                                target_device: block_device.target_device.clone(),
-                                snapshot_path: source_path.clone(),
-                            })
-                    })
-                    .collect();
-
-                let current_xml = self.hypervisor.dump_xml(instance_name)?;
-                let live_os_disk_target =
-                    DomainTemplateEngine::extract_os_disk_target(&current_xml)?;
-                let primary_disk = live_os_disk_target
-                    .as_deref()
-                    .and_then(|target| find_primary_disk_path(&attached_devices, target));
-
+            ObservedInstanceState::Defined(domain) => {
                 let domain_diff_result =
-                    DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &current_xml)?;
+                    DomainXmlDiffer::compare_domain_xmls(&concrete_xml, &domain.current_xml)?;
 
-                let storage_reconciliation_action: Option<InstancePlanAction> = primary_disk
-                    .as_ref()
-                    .map(|active_disk_path| -> Result<Option<InstancePlanAction>, LifecycleError> {
-                        match self.storage.inspect_image(active_disk_path) {
-                            Ok(inspection_info) => {
-                                let expected_base_filename =
-                                    ImagePathResolver::resolve_base_image_filename(
-                                        &instance_configuration.image,
-                                    );
-                                let backing_matches_base = inspection_info
-                                    .backing_file
-                                    .as_ref()
-                                    .is_some_and(|backing_file_path| {
-                                        backing_file_path
-                                            .file_name()
-                                            .and_then(|name| name.to_str())
-                                            .is_some_and(|name| name == expected_base_filename)
-                                            || backing_file_path == &base_cache_path
-                                            || backing_file_path == &golden_master_path
-                                    });
+                let expected_base_filename =
+                    ImagePathResolver::resolve_base_image_filename(&instance_configuration.image);
 
-                                let planned_action = if !backing_matches_base {
-                                    Some(InstancePlanAction::Recreate {
-                                        instance_name: instance_name.to_string(),
-                                        reason: format!(
-                                            "Base image changed to '{expected_base_filename}' (forces replacement)"
-                                        ),
-                                        concrete_xml: concrete_xml.clone(),
-                                        target_pool: effective_pool.to_string(),
-                                        overlay_path: overlay_path.clone(),
-                                        base_cache_path: base_cache_path.clone(),
-                                        golden_master_path: golden_master_path.clone(),
-                                        nvram_path: nvram_path.clone(),
-                                        nvram_template_path: manifest.storage.nvram_template.clone(),
+                let classify_clean_overlay = |active_disk_path: &Path,
+                                              backing_file: Option<&Path>|
+                 -> Option<InstancePlanAction> {
+                    let backing_matches_base = backing_file.is_some_and(|backing_file_path| {
+                        backing_file_path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name == expected_base_filename)
+                            || backing_file_path == base_cache_path.as_path()
+                            || backing_file_path == golden_master_path.as_path()
+                    });
+
+                    if !backing_matches_base {
+                        Some(InstancePlanAction::Recreate {
+                            instance_name: instance_name.to_string(),
+                            reason: format!(
+                                "Base image changed to '{expected_base_filename}' (forces replacement)"
+                            ),
+                            concrete_xml: concrete_xml.clone(),
+                            target_pool: effective_pool.to_string(),
+                            overlay_path: overlay_path.clone(),
+                            base_cache_path: base_cache_path.clone(),
+                            golden_master_path: golden_master_path.clone(),
+                            nvram_path: nvram_path.clone(),
+                            nvram_template_path: manifest.storage.nvram_template.clone(),
+                        })
+                    } else {
+                        let active_disk_directory = active_disk_path.parent();
+                        let target_overlay_directory = overlay_path.parent();
+
+                        if active_disk_directory != target_overlay_directory {
+                            let source_pool = active_disk_directory
+                                .and_then(|directory_path| {
+                                    self.hypervisor
+                                        .resolve_pool_name_by_path(directory_path)
+                                        .ok()
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    active_disk_directory.map(|directory_path| {
+                                        directory_path.to_string_lossy().to_string()
                                     })
-                                } else {
-                                    let active_disk_directory = active_disk_path.parent();
-                                    let target_overlay_directory = overlay_path.parent();
+                                })
+                                .unwrap_or_else(|| "unknown".to_string());
 
-                                    if active_disk_directory != target_overlay_directory {
-                                        let source_pool = active_disk_directory
-                                            .and_then(|directory_path| {
-                                                self.hypervisor
-                                                    .resolve_pool_name_by_path(directory_path)
-                                                    .ok()
-                                                    .flatten()
-                                             })
-                                            .or_else(|| {
-                                                active_disk_directory.map(|directory_path| directory_path.to_string_lossy().to_string())
-                                            })
-                                            .unwrap_or_else(|| "unknown".to_string());
-
-                                        Some(InstancePlanAction::RelocateStoragePool {
-                                            instance_name: instance_name.to_string(),
-                                            source_pool,
-                                            target_pool: effective_pool.to_string(),
-                                            source_overlay_path: active_disk_path.clone(),
-                                            target_overlay_path: overlay_path.clone(),
-                                            target_base_cache_path: base_cache_path.clone(),
-                                            golden_master_path: golden_master_path.clone(),
-                                            concrete_xml: concrete_xml.clone(),
-                                        })
-                                    } else {
-                                        None
-                                    }
-                                };
-                                Ok(planned_action)
-                            }
-                            Err(StorageError::SourceFileNotFound { .. }) => {
-                                Ok(Some(InstancePlanAction::Recreate {
-                                    instance_name: instance_name.to_string(),
-                                    reason: format!(
-                                        "Primary overlay disk '{}' is missing on disk (forces replacement)",
-                                        active_disk_path.display()
-                                    ),
-                                    concrete_xml: concrete_xml.clone(),
-                                    target_pool: effective_pool.to_string(),
-                                    overlay_path: overlay_path.clone(),
-                                    base_cache_path: base_cache_path.clone(),
-                                    golden_master_path: golden_master_path.clone(),
-                                    nvram_path: nvram_path.clone(),
-                                    nvram_template_path: manifest.storage.nvram_template.clone(),
-                                }))
-                            }
-                            Err(storage_error) => Err(LifecycleError::from(storage_error)),
+                            Some(InstancePlanAction::RelocateStoragePool {
+                                instance_name: instance_name.to_string(),
+                                source_pool,
+                                target_pool: effective_pool.to_string(),
+                                source_overlay_path: active_disk_path.to_path_buf(),
+                                target_overlay_path: overlay_path.clone(),
+                                target_base_cache_path: base_cache_path.clone(),
+                                golden_master_path: golden_master_path.clone(),
+                                concrete_xml: concrete_xml.clone(),
+                            })
+                        } else {
+                            None
                         }
-                    })
-                    .transpose()?
-                    .flatten();
+                    }
+                };
+
+                let missing_overlay_recreate = |missing_path: &Path| InstancePlanAction::Recreate {
+                    instance_name: instance_name.to_string(),
+                    reason: format!(
+                        "Primary overlay disk '{}' is missing on disk (forces replacement)",
+                        missing_path.display()
+                    ),
+                    concrete_xml: concrete_xml.clone(),
+                    target_pool: effective_pool.to_string(),
+                    overlay_path: overlay_path.clone(),
+                    base_cache_path: base_cache_path.clone(),
+                    golden_master_path: golden_master_path.clone(),
+                    nvram_path: nvram_path.clone(),
+                    nvram_template_path: manifest.storage.nvram_template.clone(),
+                };
+
+                let primary_disk_path = domain.primary_disk_path();
+
+                let (storage_reconciliation_action, dangling_snapshot_alerts): (
+                    Option<InstancePlanAction>,
+                    Vec<DanglingSnapshotAlert>,
+                ) = match domain.storage {
+                    ObservedStorageState::CleanOverlay {
+                        overlay_path: active_disk_path,
+                        inspection,
+                        ..
+                    } => (
+                        classify_clean_overlay(
+                            &active_disk_path,
+                            inspection.backing_file.as_deref(),
+                        ),
+                        Vec::new(),
+                    ),
+                    ObservedStorageState::Broken {
+                        reason: BrokenStorageReason::MissingOverlayFile { path, .. },
+                    } => (Some(missing_overlay_recreate(&path)), Vec::new()),
+                    ObservedStorageState::Broken {
+                        reason:
+                            BrokenStorageReason::MissingOsDiskMetadata
+                            | BrokenStorageReason::DetachedOsDisk { .. },
+                    } => (None, Vec::new()),
+                    ObservedStorageState::DanglingSnapshot { snapshots } => {
+                        let alerts: Vec<DanglingSnapshotAlert> = snapshots
+                            .into_iter()
+                            .map(|snapshot| DanglingSnapshotAlert {
+                                instance_name: instance_name.to_string(),
+                                target_device: snapshot.target_device,
+                                snapshot_path: snapshot.snapshot_path,
+                            })
+                            .collect();
+
+                        let action_from_primary = primary_disk_path
+                            .as_deref()
+                            .map(|active_disk_path| -> Result<Option<InstancePlanAction>, LifecycleError> {
+                                match self.storage.inspect_image(active_disk_path) {
+                                    Ok(inspection) => Ok(classify_clean_overlay(
+                                        active_disk_path,
+                                        inspection.backing_file.as_deref(),
+                                    )),
+                                    Err(StorageError::SourceFileNotFound { .. }) => {
+                                        Ok(Some(missing_overlay_recreate(active_disk_path)))
+                                    }
+                                    Err(storage_error) => Err(LifecycleError::from(storage_error)),
+                                }
+                            })
+                            .transpose()?
+                            .flatten();
+
+                        (action_from_primary, alerts)
+                    }
+                };
 
                 let action = match storage_reconciliation_action {
                     Some(reconciliation_action) => reconciliation_action,
@@ -474,7 +494,10 @@ impl<'a, H: Hypervisor> DomainLifecyclePlanner<'a, H> {
                     },
                 };
 
-                Ok((action, dangling_snapshot_alerts))
+                Ok::<(InstancePlanAction, Vec<DanglingSnapshotAlert>), LifecycleError>((
+                    action,
+                    dangling_snapshot_alerts,
+                ))
             }
         }?;
 

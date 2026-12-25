@@ -14,12 +14,17 @@ use crate::storage::StorageError;
 pub mod applier;
 pub mod destroyer;
 pub mod planner;
+pub mod state;
 
 pub use applier::DomainLifecycleApplier;
 pub use destroyer::{DestroyOptions, DomainLifecycleDestroyer};
 pub use planner::{
     DanglingSnapshotAlert, DomainLifecyclePlanner, InstancePlanAction, OnehostPlan,
     PrerequisiteImageBuildAction, TemplateResolver,
+};
+pub use state::{
+    BrokenStorageReason, DanglingSnapshotInfo, ObservedDomain, ObservedInstanceState,
+    ObservedStorageState, backup_snapshot_filename, is_dangling_snapshot_path, observe_instance,
 };
 
 /// Enumerates errors that can occur during domain lifecycle planning, application, or destruction.

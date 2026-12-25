@@ -12,6 +12,7 @@ use crate::hypervisor::traits::{
     BlockDeviceInfo, DiskSnapshotSpecification, DomainState, Hypervisor,
 };
 use crate::image::tag::ImagePathResolver;
+use crate::lifecycle::state::backup_snapshot_filename;
 use crate::storage::{QemuImgStorage, StorageError};
 
 /// Engine orchestrating online and offline thin backup workflows.
@@ -449,12 +450,8 @@ impl<'a, H: Hypervisor> BackupEngine<'a, H> {
     }
 }
 
-fn snapshot_filename(instance_name: &str, target_device: &str) -> String {
-    format!("{instance_name}.{target_device}.snap")
-}
-
 fn is_backup_snapshot_path(instance_name: &str, target_device: &str, path: &Path) -> bool {
-    let expected_name = snapshot_filename(instance_name, target_device);
+    let expected_name = backup_snapshot_filename(instance_name, target_device);
     path.file_name().and_then(OsStr::to_str) == Some(expected_name.as_str())
 }
 
@@ -464,8 +461,10 @@ fn build_active_snapshot_info(
 ) -> Option<ActiveSnapshotInfo> {
     let base_path = device.source_file.clone()?;
     let parent_directory = base_path.parent().unwrap_or_else(|| Path::new("."));
-    let snapshot_path =
-        parent_directory.join(snapshot_filename(instance_name, &device.target_device));
+    let snapshot_path = parent_directory.join(backup_snapshot_filename(
+        instance_name,
+        &device.target_device,
+    ));
 
     Some(ActiveSnapshotInfo {
         target_device: device.target_device.clone(),

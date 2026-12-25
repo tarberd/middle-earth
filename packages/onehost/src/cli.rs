@@ -24,8 +24,8 @@ use crate::image::tag::{ImageTagParseError, ImageTagSpecification};
 use crate::image::uup::UupPackageFetcher;
 use crate::lifecycle::{
     DestroyOptions, DomainLifecycleApplier, DomainLifecycleDestroyer, DomainLifecyclePlanner,
-    InstancePlanAction, LifecycleError, OnehostPlan, ensure_hypervisor_quiescent,
-    find_primary_disk_path, is_hypervisor_domain_managed,
+    InstancePlanAction, LifecycleError, ObservedInstanceState, OnehostPlan,
+    ensure_hypervisor_quiescent, find_primary_disk_path, observe_instance,
 };
 use crate::lock::{ProcessLockError, ProcessLockGuard};
 use crate::storage::{QemuImgStorage, StorageError};
@@ -538,63 +538,62 @@ pub fn collect_status_reports<H: Hypervisor>(
             !manifest.instances.contains_key(domain_name)
                 && filter_instance.is_none_or(|target_name| domain_name.as_str() == target_name)
         })
-        .map(|domain_name| {
-            let domain_info = match hypervisor.domain_info(&domain_name) {
-                Ok(info) => Ok(Some(info)),
-                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-                Err(error) => Err(CliError::from(error)),
-            }?;
-            let is_managed = is_hypervisor_domain_managed(hypervisor, &domain_name)?;
-            let management = if is_managed {
-                DomainManagementKind::Orphan
-            } else {
-                DomainManagementKind::Unmanaged
-            };
-
-            let overlay_path = match hypervisor.list_block_devices(&domain_name) {
-                Ok(devices) => {
-                    let target = if is_managed {
-                        match hypervisor.dump_xml(&domain_name) {
-                            Ok(xml) => DomainTemplateEngine::extract_os_disk_target(&xml)
-                                .ok()
-                                .flatten(),
-                            Err(_) => None,
-                        }
+        .map(
+            |domain_name| match observe_instance(hypervisor, storage, &domain_name)? {
+                ObservedInstanceState::Absent => Ok(InstanceStatusReport {
+                    instance_name: domain_name,
+                    management: DomainManagementKind::Unmanaged,
+                    domain_state: None,
+                    vcpus: None,
+                    memory_kib: None,
+                    declared_pool: None,
+                    overlay_path: None,
+                    overlay_exists: false,
+                    virtual_size_bytes: None,
+                    actual_size_bytes: None,
+                    backing_file: None,
+                }),
+                ObservedInstanceState::Defined(domain) => {
+                    let management = if domain.is_managed {
+                        DomainManagementKind::Orphan
                     } else {
-                        devices
+                        DomainManagementKind::Unmanaged
+                    };
+                    let overlay_path = if domain.is_managed {
+                        domain.primary_disk_path()
+                    } else {
+                        domain
+                            .attached_devices
                             .iter()
                             .find(|device| device.device_type == "disk")
-                            .map(|device| device.target_device.clone())
+                            .and_then(|device| {
+                                find_primary_disk_path(
+                                    &domain.attached_devices,
+                                    &device.target_device,
+                                )
+                            })
                     };
-                    Ok(target
+                    let inspection = overlay_path
                         .as_deref()
-                        .and_then(|dev| find_primary_disk_path(&devices, dev)))
+                        .and_then(|path| storage.inspect_image(path).ok());
+                    let overlay_exists = inspection.is_some();
+
+                    Ok(InstanceStatusReport {
+                        instance_name: domain_name,
+                        management,
+                        domain_state: Some(format_domain_state(domain.info.state)),
+                        vcpus: domain.info.vcpu_count,
+                        memory_kib: domain.info.memory_kib,
+                        declared_pool: None,
+                        overlay_path,
+                        overlay_exists,
+                        virtual_size_bytes: inspection.as_ref().map(|info| info.virtual_size_bytes),
+                        actual_size_bytes: inspection.as_ref().map(|info| info.actual_size_bytes),
+                        backing_file: inspection.and_then(|info| info.backing_file),
+                    })
                 }
-                Err(HypervisorError::DomainNotFound { .. }) => Ok(None),
-                Err(error) => Err(CliError::from(error)),
-            }?;
-
-            let inspection = overlay_path
-                .as_deref()
-                .and_then(|path| storage.inspect_image(path).ok());
-            let overlay_exists = inspection.is_some();
-
-            Ok(InstanceStatusReport {
-                instance_name: domain_name,
-                management,
-                domain_state: domain_info
-                    .as_ref()
-                    .map(|info| format_domain_state(info.state)),
-                vcpus: domain_info.as_ref().and_then(|info| info.vcpu_count),
-                memory_kib: domain_info.as_ref().and_then(|info| info.memory_kib),
-                declared_pool: None,
-                overlay_path,
-                overlay_exists,
-                virtual_size_bytes: inspection.as_ref().map(|info| info.virtual_size_bytes),
-                actual_size_bytes: inspection.as_ref().map(|info| info.actual_size_bytes),
-                backing_file: inspection.and_then(|info| info.backing_file),
-            })
-        })
+            },
+        )
         .collect::<Result<Vec<InstanceStatusReport>, CliError>>()?;
 
     Ok(declared_reports.into_iter().chain(extra_reports).collect())
