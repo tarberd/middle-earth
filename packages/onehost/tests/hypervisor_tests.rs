@@ -148,6 +148,48 @@ fn test_virsh_parsing_domblklist() {
 }
 
 #[test]
+fn test_virsh_parsing_domblklist_preserves_spaces_in_source_paths() {
+    let raw_output = r#"
+ Type   Device   Target   Source
+------------------------------------------------------------------------
+ file   disk     vda      /var/lib/libvirt/images/My Windows VM/disk.qcow2
+ file   cdrom    sda      /data/archive/ISO  Library/Windows 11.iso
+ file   cdrom    sdb
+"#;
+
+    let block_devices =
+        parse_domblklist_output(raw_output).expect("Failed to parse domblklist with spaces");
+
+    assert_eq!(block_devices.len(), 3);
+    assert_eq!(
+        block_devices[0],
+        BlockDeviceInfo {
+            target_device: "vda".to_string(),
+            source_file: Some(PathBuf::from(
+                "/var/lib/libvirt/images/My Windows VM/disk.qcow2"
+            )),
+            device_type: "disk".to_string(),
+        }
+    );
+    assert_eq!(
+        block_devices[1],
+        BlockDeviceInfo {
+            target_device: "sda".to_string(),
+            source_file: Some(PathBuf::from("/data/archive/ISO  Library/Windows 11.iso")),
+            device_type: "cdrom".to_string(),
+        }
+    );
+    assert_eq!(
+        block_devices[2],
+        BlockDeviceInfo {
+            target_device: "sdb".to_string(),
+            source_file: None,
+            device_type: "cdrom".to_string(),
+        }
+    );
+}
+
+#[test]
 fn test_virsh_parsing_domain_list() {
     let raw = "win11-gollum\n  win11-beruthiel  \n\nlegacy-linux\n";
     let domains = parse_domain_list_output(raw);

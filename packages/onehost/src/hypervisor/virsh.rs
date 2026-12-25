@@ -159,6 +159,12 @@ pub fn parse_domain_list_output(raw_output: &str) -> Vec<String> {
         .collect()
 }
 
+fn split_first_token(input: &str) -> Option<(&str, &str)> {
+    let trimmed = input.trim_start();
+    let split_index = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    (!trimmed.is_empty()).then(|| (&trimmed[..split_index], &trimmed[split_index..]))
+}
+
 /// Pure parser: parses `virsh domblklist <domain> --details` stdout into BlockDeviceInfo entries.
 pub fn parse_domblklist_output(raw_output: &str) -> Result<Vec<BlockDeviceInfo>, HypervisorError> {
     Ok(raw_output
@@ -166,21 +172,18 @@ pub fn parse_domblklist_output(raw_output: &str) -> Result<Vec<BlockDeviceInfo>,
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("Type") && !line.starts_with("----"))
         .filter_map(|line| {
-            let columns: Vec<&str> = line.split_whitespace().collect();
-            if columns.len() >= 3 {
-                let device_type = columns[1].to_string();
-                let target_device = columns[2].to_string();
-                let source_file =
-                    (columns.len() >= 4 && columns[3] != "-").then(|| PathBuf::from(columns[3]));
+            let (_, after_type) = split_first_token(line)?;
+            let (device_type, after_device) = split_first_token(after_type)?;
+            let (target_device, remainder) = split_first_token(after_device)?;
+            let source_raw = remainder.trim();
+            let source_file =
+                (!source_raw.is_empty() && source_raw != "-").then(|| PathBuf::from(source_raw));
 
-                Some(BlockDeviceInfo {
-                    target_device,
-                    source_file,
-                    device_type,
-                })
-            } else {
-                None
-            }
+            Some(BlockDeviceInfo {
+                target_device: target_device.to_string(),
+                source_file,
+                device_type: device_type.to_string(),
+            })
         })
         .collect())
 }
