@@ -1,3 +1,5 @@
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use onehost::domain::template::{
@@ -394,4 +396,37 @@ fn test_synthesize_preserves_os_disk_driver_tuning_attributes() {
         String::from_utf8_lossy(&validation_output.stderr),
         synthesized_xml
     );
+}
+
+#[test]
+fn test_rejects_non_utf8_injection_paths_with_typed_error() {
+    let invalid_path = Path::new(OsStr::from_bytes(b"/var/lib/onehost/\xff/bad.qcow2"));
+    let valid_overlay = Path::new("/var/lib/libvirt/images/win11-gollum.qcow2");
+    let valid_nvram = Path::new("/var/lib/libvirt/qemu/nvram/win11-gollum_VARS.fd");
+
+    let cases = [
+        ("overlay_disk_path", invalid_path, valid_nvram, None),
+        ("instance_nvram_path", valid_overlay, invalid_path, None),
+        (
+            "nvram_template_path",
+            valid_overlay,
+            valid_nvram,
+            Some(invalid_path),
+        ),
+    ];
+
+    assert!(cases.into_iter().all(|(expected_field, overlay, nvram, template)| {
+        let parameters = DomainTemplateInjectionParameters {
+            instance_name: "win11-gollum",
+            instance_uuid: "e5a7d620-8931-4bf6-98ec-7e44a30e8c45",
+            overlay_disk_path: overlay,
+            instance_nvram_path: nvram,
+            nvram_template_path: template,
+        };
+        matches!(
+            DomainTemplateEngine::synthesize_concrete_domain_xml(SAMPLE_TEMPLATE_XML, &parameters),
+            Err(DomainTemplateSynthesisError::NonUtf8Path { field_name, .. })
+                if field_name == expected_field
+        )
+    }));
 }

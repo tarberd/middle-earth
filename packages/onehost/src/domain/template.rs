@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use super::element::{DomainXmlElement, DomainXmlParseError};
@@ -41,6 +41,12 @@ pub enum DomainTemplateSynthesisError {
         "Ambiguous template XML: expected exactly one designated OS disk matching <target dev='{target_device}'/>, but found {count}"
     )]
     MultipleDesignatedOsDisksFound { target_device: String, count: usize },
+
+    #[error("Path for '{field_name}' is not valid UTF-8: '{}'", path.display())]
+    NonUtf8Path {
+        field_name: &'static str,
+        path: PathBuf,
+    },
 }
 
 /// Parameters supplied to `DomainTemplateEngine` to synthesize concrete Domain XML.
@@ -102,11 +108,33 @@ impl DomainTemplateEngine {
         }
     }
 
+    fn path_to_utf8<'a>(
+        field_name: &'static str,
+        path: &'a Path,
+    ) -> Result<&'a str, DomainTemplateSynthesisError> {
+        path.to_str()
+            .ok_or_else(|| DomainTemplateSynthesisError::NonUtf8Path {
+                field_name,
+                path: path.to_path_buf(),
+            })
+    }
+
     /// Ingests a domain template XML string and returns the concrete Domain XML string via pure functional AST transformation.
     pub fn synthesize_concrete_domain_xml(
         template_xml_content: &str,
         injection_parameters: &DomainTemplateInjectionParameters,
     ) -> Result<String, DomainTemplateSynthesisError> {
+        let overlay_disk_path =
+            Self::path_to_utf8("overlay_disk_path", injection_parameters.overlay_disk_path)?;
+        let instance_nvram_path = Self::path_to_utf8(
+            "instance_nvram_path",
+            injection_parameters.instance_nvram_path,
+        )?;
+        let nvram_template_path = injection_parameters
+            .nvram_template_path
+            .map(|path| Self::path_to_utf8("nvram_template_path", path))
+            .transpose()?;
+
         let (template_root, os_disk_target) =
             Self::parse_and_validate_template(template_xml_content)?;
 
@@ -121,9 +149,9 @@ impl DomainTemplateEngine {
             .map(|child| match child.tag_name.as_str() {
                 "name" => child.with_replaced_text(injection_parameters.instance_name),
                 "uuid" => child.with_replaced_text(injection_parameters.instance_uuid),
-                "os" => Self::transform_os_node(child, injection_parameters),
+                "os" => Self::transform_os_node(child, instance_nvram_path, nvram_template_path),
                 "devices" => {
-                    Self::transform_devices_node(child, &os_disk_target, injection_parameters)
+                    Self::transform_devices_node(child, &os_disk_target, overlay_disk_path)
                 }
                 _ => child,
             })
@@ -178,22 +206,17 @@ impl DomainTemplateEngine {
 
     fn transform_os_node(
         os_node: DomainXmlElement,
-        injection_parameters: &DomainTemplateInjectionParameters,
+        rendered_nvram_path: &str,
+        nvram_template_path: Option<&str>,
     ) -> DomainXmlElement {
-        let rendered_nvram_path = injection_parameters
-            .instance_nvram_path
-            .to_str()
-            .unwrap_or("");
-
         let has_nvram = os_node.has_child("nvram");
 
         if has_nvram {
             os_node.transform_children(|child| {
                 if child.tag_name == "nvram" {
                     let base_nvram = child.with_replaced_text(rendered_nvram_path);
-                    Some(match injection_parameters.nvram_template_path {
-                        Some(template_path) => base_nvram
-                            .with_attribute("template", template_path.to_str().unwrap_or("")),
+                    Some(match nvram_template_path {
+                        Some(template_path) => base_nvram.with_attribute("template", template_path),
                         None => base_nvram,
                     })
                 } else {
@@ -202,10 +225,8 @@ impl DomainTemplateEngine {
             })
         } else {
             let base_nvram = DomainXmlElement::with_text_node("nvram", rendered_nvram_path);
-            let new_nvram = match injection_parameters.nvram_template_path {
-                Some(template_path) => {
-                    base_nvram.with_attribute("template", template_path.to_str().unwrap_or(""))
-                }
+            let new_nvram = match nvram_template_path {
+                Some(template_path) => base_nvram.with_attribute("template", template_path),
                 None => base_nvram,
             };
             os_node.with_child(new_nvram)
@@ -215,14 +236,11 @@ impl DomainTemplateEngine {
     fn transform_devices_node(
         devices_node: DomainXmlElement,
         os_disk_target: &str,
-        injection_parameters: &DomainTemplateInjectionParameters,
+        overlay_disk_path: &str,
     ) -> DomainXmlElement {
         devices_node.transform_children(|child| {
             if child.tag_name == "disk" && Self::is_matching_os_disk(&child, os_disk_target) {
-                Some(Self::transform_designated_disk(
-                    child,
-                    injection_parameters.overlay_disk_path,
-                ))
+                Some(Self::transform_designated_disk(child, overlay_disk_path))
             } else {
                 Some(child)
             }
@@ -231,7 +249,7 @@ impl DomainTemplateEngine {
 
     fn transform_designated_disk(
         disk: DomainXmlElement,
-        overlay_disk_path: &Path,
+        overlay_disk_path: &str,
     ) -> DomainXmlElement {
         let DomainXmlElement {
             tag_name,
@@ -265,8 +283,7 @@ impl DomainTemplateEngine {
             |element, (key, value)| element.with_attribute(key, value),
         );
 
-        let source_node = DomainXmlElement::new("source")
-            .with_attribute("file", overlay_disk_path.to_str().unwrap_or(""));
+        let source_node = DomainXmlElement::new("source").with_attribute("file", overlay_disk_path);
 
         let final_children: Vec<DomainXmlElement> = [driver_node, source_node]
             .into_iter()
