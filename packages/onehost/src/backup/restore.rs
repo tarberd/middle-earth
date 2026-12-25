@@ -232,6 +232,30 @@ fn rewrite_domain_xml_for_restore(
                     })),
                     None => Some(device_child),
                 }
+            } else if device_child.tag_name == "disk"
+                && device_child.has_attribute_value("device", "cdrom")
+            {
+                let missing_source = device_child
+                    .child_attribute("source", "file")
+                    .filter(|source_path| !Path::new(source_path).exists())
+                    .map(ToString::to_string);
+
+                match missing_source {
+                    Some(missing_path) => {
+                        let target_device = device_child
+                            .child_attribute("target", "dev")
+                            .unwrap_or("unknown");
+                        tracing::info!(
+                            target_device = %target_device,
+                            source_file = %missing_path,
+                            "Ejecting missing unbacked CD-ROM media during restore"
+                        );
+                        Some(device_child.transform_children(|disk_child| {
+                            (disk_child.tag_name != "source").then_some(disk_child)
+                        }))
+                    }
+                    None => Some(device_child),
+                }
             } else {
                 Some(device_child)
             }

@@ -1923,3 +1923,143 @@ fn test_failed_backup_cleans_up_staging_directory_without_leaking_partial_artifa
         "failed backup must clean up temporary staging directory, found: {remaining_entries:?}"
     );
 }
+
+#[test]
+fn test_restore_engine_ejects_missing_cdrom_media_while_preserving_existing_cdrom() {
+    let instance_name = "win11-cdrom-restore";
+    let instance_uuid_literal = "78901234-abcd-4ef0-1234-56789abcdef0";
+    let temporary_directory = tempdir().expect("create tempdir");
+    let backup_directory = temporary_directory.path().join("backup");
+    let pool_directory = temporary_directory.path().join("pool");
+    let nvram_directory = temporary_directory.path().join("nvram");
+    std::fs::create_dir_all(&backup_directory).expect("create backup dir");
+    std::fs::create_dir_all(&pool_directory).expect("create pool dir");
+    std::fs::create_dir_all(&nvram_directory).expect("create nvram dir");
+
+    let disk_path = pool_directory.join(format!("{instance_name}.qcow2"));
+    let nvram_path = nvram_directory.join(format!("{instance_name}_VARS.fd"));
+    let missing_cdrom_path = temporary_directory.path().join("gc-removed-seed.iso");
+    let existing_cdrom_path = temporary_directory.path().join("present-drivers.iso");
+    std::fs::write(&existing_cdrom_path, b"ISO_MEDIA").expect("write existing cdrom");
+
+    let domain_xml = format!(
+        "<domain type='kvm'>\
+           <name>{instance_name}</name>\
+           <uuid>{instance_uuid_literal}</uuid>\
+           <metadata>\
+             <onehost:instance managed='true' os-disk='vda' xmlns:onehost='https://middle-earth.internal/onehost'/>\
+           </metadata>\
+           <os>\
+             <type arch='x86_64' machine='q35'>hvm</type>\
+             <nvram>{}</nvram>\
+           </os>\
+           <devices>\
+             <disk type='file' device='disk'>\
+               <driver name='qemu' type='qcow2'/>\
+               <source file='{}'/>\
+               <target dev='vda' bus='virtio'/>\
+             </disk>\
+             <disk type='file' device='cdrom'>\
+               <driver name='qemu' type='raw'/>\
+               <source file='{}'/>\
+               <target dev='sdb' bus='sata'/>\
+               <readonly/>\
+             </disk>\
+             <disk type='file' device='cdrom'>\
+               <driver name='qemu' type='raw'/>\
+               <source file='{}'/>\
+               <target dev='sdc' bus='sata'/>\
+               <readonly/>\
+             </disk>\
+           </devices>\
+         </domain>",
+        nvram_path.display(),
+        disk_path.display(),
+        missing_cdrom_path.display(),
+        existing_cdrom_path.display(),
+    );
+
+    let storage = QemuImgStorage::new();
+    storage
+        .create_empty_disk(&backup_directory.join("vda.qcow2"), 20 * 1024 * 1024)
+        .expect("create backup disk");
+
+    let manifest = BackupManifest {
+        instance_name: instance_name.to_string(),
+        instance_uuid: InstanceUuid::parse(instance_uuid_literal).expect("valid uuid"),
+        timestamp: "2026-12-25T15:00:00Z".to_string(),
+        consistency_level: BackupConsistencyLevel::Offline,
+        storage_pool: Some("default".to_string()),
+        base_image_tag: None,
+        golden_master_filename: None,
+        golden_master_sha256: None,
+        disks: vec![DiskBackupEntry {
+            target_device: "vda".to_string(),
+            archive_filename: "vda.qcow2".to_string(),
+            virtual_size_bytes: 20 * 1024 * 1024,
+            archive_size_bytes: 1_000_000,
+            backing_file: None,
+        }],
+        domain_xml_filename: "domain.xml".to_string(),
+        nvram_filename: "nvram.fd".to_string(),
+    };
+    std::fs::write(
+        backup_directory.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).expect("serialize manifest"),
+    )
+    .expect("write manifest");
+    std::fs::write(backup_directory.join("domain.xml"), &domain_xml).expect("write domain xml");
+    std::fs::write(backup_directory.join("nvram.fd"), b"NVRAM_DATA").expect("write nvram");
+
+    let hypervisor = FakeHypervisor::new().with_pool_xml(
+        "default",
+        create_sample_pool_xml("default", &pool_directory),
+    );
+    let restore_engine = RestoreEngine::new(&hypervisor, &storage);
+
+    restore_engine
+        .restore_instance(&backup_directory, &RestoreOptions::default(), None)
+        .expect("restore with missing cdrom succeeds");
+
+    let snapshot = hypervisor.snapshot();
+    let defined_xml = &snapshot
+        .domains
+        .get(instance_name)
+        .expect("domain must be defined")
+        .xml;
+    let parsed_defined = DomainXmlElement::parse(defined_xml).expect("parse defined xml");
+    let cdrom_disks: Vec<&DomainXmlElement> = parsed_defined
+        .find_child_by_tag("devices")
+        .expect("devices node")
+        .find_children("disk")
+        .filter(|disk| disk.has_attribute_value("device", "cdrom"))
+        .collect();
+
+    assert_eq!(
+        cdrom_disks.len(),
+        2,
+        "both CD-ROM hardware slots must be preserved"
+    );
+
+    let sdb_cdrom = cdrom_disks
+        .iter()
+        .find(|disk| disk.child_attribute("target", "dev") == Some("sdb"))
+        .expect("sdb cdrom slot preserved");
+    assert_eq!(
+        sdb_cdrom.child_attribute("source", "file"),
+        None,
+        "missing CD-ROM media must be ejected (no <source> element)"
+    );
+    assert!(sdb_cdrom.find_child_by_tag("readonly").is_some());
+
+    let sdc_cdrom = cdrom_disks
+        .iter()
+        .find(|disk| disk.child_attribute("target", "dev") == Some("sdc"))
+        .expect("sdc cdrom slot preserved");
+    assert_eq!(
+        sdc_cdrom.child_attribute("source", "file"),
+        Some(existing_cdrom_path.to_string_lossy().as_ref()),
+        "existing CD-ROM media must remain mounted"
+    );
+    assert!(!defined_xml.contains("gc-removed-seed.iso"));
+}
