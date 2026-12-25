@@ -341,7 +341,7 @@ mkFlakeModule { } {
     };
     onehost-backup = mkApp {
       program = "${onehostApps.backup}/bin/onehost-backup";
-      description = "Run thin backups for onehost-managed Windows VMs";
+      description = "Run a thin backup for a onehost-managed Windows VM";
     };
     onehost-restore = mkApp {
       program = "${onehostApps.restore}/bin/onehost-restore";

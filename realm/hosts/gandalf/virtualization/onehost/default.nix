@@ -150,69 +150,6 @@ let
         exec ${onehostPkg}/bin/onehost ${cmd} --manifest "${manifestJson}" "$@"
       '';
     };
-
-  backupApp = pkgs.writeShellApplication {
-    name = "onehost-backup";
-    runtimeInputs = [ onehostPkg ];
-    text = ''
-      for arg in "$@"; do
-        if [ "$arg" = "-h" ] || [ "$arg" = "--help" ]; then
-          exec ${onehostPkg}/bin/onehost backup --help
-        fi
-      done
-
-      if [ "$(id -u)" -ne 0 ]; then
-        exec sudo "$0" "$@"
-      fi
-
-      POSITIONAL=()
-      EXTRA_ARGS=()
-      EXPECT_VAL=0
-      for arg in "$@"; do
-        if [ "$EXPECT_VAL" -eq 1 ]; then
-          EXTRA_ARGS+=("$arg")
-          EXPECT_VAL=0
-          continue
-        fi
-        case "$arg" in
-          -t|--target-dir)
-            EXTRA_ARGS+=("$arg")
-            EXPECT_VAL=1
-            ;;
-          --target-dir=*|-*)
-            EXTRA_ARGS+=("$arg")
-            ;;
-          *)
-            POSITIONAL+=("$arg")
-            ;;
-        esac
-      done
-
-      if [ "''${#POSITIONAL[@]}" -eq 0 ] || { [ "''${#POSITIONAL[@]}" -eq 1 ] && [ "''${POSITIONAL[0]}" = "all" ]; }; then
-        for arg in "''${EXTRA_ARGS[@]}"; do
-          case "$arg" in
-            -t|--target-dir|--target-dir=*)
-              echo "[ERROR] --target-dir cannot be used when backing up all instances; specify a single instance name." >&2
-              exit 1
-              ;;
-          esac
-        done
-        STATUS=0
-        ${lib.concatStringsSep "\n" (
-          map (instanceName: ''
-            echo "==> Backing up instance ${instanceName}..."
-            if ! ${onehostPkg}/bin/onehost backup --manifest "${manifestJson}" "${instanceName}" "''${EXTRA_ARGS[@]}"; then
-              echo "[ERROR] Backup failed for instance: ${instanceName}" >&2
-              STATUS=1
-            fi
-          '') (builtins.attrNames instances)
-        )}
-        exit "$STATUS"
-      else
-        exec ${onehostPkg}/bin/onehost backup --manifest "${manifestJson}" "$@"
-      fi
-    '';
-  };
 in
 mkFlakeModule
   {
@@ -229,7 +166,7 @@ mkFlakeModule
       plan = makeOnehostApp "onehost-plan" "plan";
       apply = makeOnehostApp "onehost-apply" "apply";
       destroy = makeOnehostApp "onehost-destroy" "destroy";
-      backup = backupApp;
+      backup = makeOnehostApp "onehost-backup" "backup";
       restore = makeOnehostApp "onehost-restore" "restore";
       status = makeOnehostApp "onehost-status" "status";
       buildImage = makeOnehostApp "onehost-build-image" "image build";
