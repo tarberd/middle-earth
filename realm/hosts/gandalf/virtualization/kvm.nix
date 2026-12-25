@@ -71,8 +71,6 @@ mkFlakeModule.withNixosModule { } (
 
     net = flake.realm.network;
     storage = flake.realm.storage;
-    onehostState = storage.stateDir "onehost";
-    onehostArchive = storage.archiveDir "onehost";
     instances = super.instances;
 
     shireDomainXml = pkgs.writeText "shire-domain.xml" ''
@@ -199,17 +197,17 @@ mkFlakeModule.withNixosModule { } (
     ];
 
     middle-earth.storage.stateTmpfiles = [
-      "d ${onehostState} 0755 tarberd users -"
-      "v ${onehostState}/store 0755 tarberd users -"
-      "d ${onehostState}/backup 0755 tarberd users -"
+      "d ${storage.onehost.state} 0755 tarberd users -"
+      "v ${storage.onehost.store} 0755 tarberd users -"
+      "d ${storage.onehost.backupRoot} 0755 tarberd users -"
     ]
-    ++ map (name: "v ${onehostState}/backup/${name} 0755 tarberd users -") (
+    ++ map (name: "v ${storage.onehost.backupDir name} 0755 tarberd users -") (
       builtins.sort builtins.lessThan (builtins.attrNames instances)
     );
 
     middle-earth.storage.archiveTmpfiles = [
-      "d ${onehostArchive} 0755 tarberd users -"
-      "d ${onehostArchive}/iso 0755 tarberd users -"
+      "d ${storage.onehost.archive} 0755 tarberd users -"
+      "d ${storage.onehost.iso} 0755 tarberd users -"
     ];
 
     # Declaratively define, autostart, and activate the onehost libvirt storage pool

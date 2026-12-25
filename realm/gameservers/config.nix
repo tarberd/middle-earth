@@ -78,7 +78,7 @@ mkFlakeModule { } (
             name = "saves";
             type = "disk";
             properties = {
-              source = "${storage.stateDir "gameservers"}/saves/${name}";
+              source = storage.gameservers.saveDir name;
               path = cfg.savesPath;
               shift = "true";
             };

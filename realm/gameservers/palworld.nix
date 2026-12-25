@@ -185,7 +185,7 @@ let
     text = ''
       TAG="''${1:-latest}"
       BUILDER="palworld-builder-$$"
-      ARCHIVE_DIR="${storage.archiveDir "gameservers"}/images"
+      ARCHIVE_DIR="${storage.gameservers.images}"
 
       if ! mountpoint -q "${storage.archive}"; then
         echo "[ERROR] ${storage.archive} is not mounted; refusing to archive golden image to rootfs." >&2

@@ -223,7 +223,7 @@ mkFlakeModule.withNixosModule { } (
           lib.nameValuePair "onehost-${name}" (mkResticBackup {
             name = "onehost-${name}";
             repoSubpath = "onehost/${name}";
-            srcDir = "${storage.stateDir "onehost"}/backup/${name}";
+            srcDir = storage.onehost.backupDir name;
             timerConfig = null;
             pruneOpts = [
               "--keep-daily 3"
@@ -237,7 +237,7 @@ mkFlakeModule.withNixosModule { } (
           lib.nameValuePair "gameservers-${name}" (mkResticBackup {
             name = "gameservers-${name}";
             repoSubpath = "gameservers/${name}";
-            srcDir = "${storage.stateDir "gameservers"}/saves/${name}";
+            srcDir = storage.gameservers.saveDir name;
             timerConfig = {
               OnCalendar = "00/6:45";
               Persistent = true;
@@ -255,7 +255,7 @@ mkFlakeModule.withNixosModule { } (
         onehost-store = mkResticBackup {
           name = "onehost-store";
           repoSubpath = "onehost/store";
-          srcDir = "${storage.stateDir "onehost"}/store";
+          srcDir = storage.onehost.store;
           timerConfig = {
             OnCalendar = "02:30";
             Persistent = true;

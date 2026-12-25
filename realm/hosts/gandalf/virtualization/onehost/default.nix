@@ -14,8 +14,6 @@ let
   instances = super.instances;
   firmware = super.hardware.firmware;
   storage = flake.realm.storage;
-  onehostState = storage.stateDir "onehost";
-  onehostArchive = storage.archiveDir "onehost";
   onehostPkg = flake.packages.x86_64-linux.onehost;
   virtioWinIso = self.packages.virtio-win;
 
@@ -111,9 +109,9 @@ let
       "$schema" = "https://middle-earth.internal/schemas/onehost.v1.json";
       version = "1.0";
       storage = {
-        depot_store_dir = "${onehostState}/store";
-        depot_iso_dir = "${onehostArchive}/iso";
-        depot_backup_dir = "${onehostState}/backup";
+        depot_store_dir = storage.onehost.store;
+        depot_iso_dir = storage.onehost.iso;
+        depot_backup_dir = storage.onehost.backupRoot;
         nvram_dir = firmware.nvramDir;
         nvram_template = firmware.nvramTemplate;
         ovmf_code = firmware.ovmfSecureCode;

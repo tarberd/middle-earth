@@ -22,9 +22,7 @@ let
   };
 
   storage = flake.realm.storage;
-  saveDirs = map (name: "${storage.stateDir "gameservers"}/saves/${name}") (
-    builtins.attrNames self.instances
-  );
+  saveDirs = map storage.gameservers.saveDir (builtins.attrNames self.instances);
 
   apps = super.mkTofuApps {
     namePrefix = "gameservers";
@@ -41,7 +39,7 @@ let
         echo "[ERROR] ${storage.state} is not mounted; refusing to provision gameserver save subvolumes." >&2
         exit 1
       fi
-      mkdir -p "${storage.stateDir "gameservers"}/saves"
+      mkdir -p "${storage.gameservers.savesRoot}"
       SAVE_DIRS=(${lib.escapeShellArgs saveDirs})
       for save_dir in "''${SAVE_DIRS[@]}"; do
         if [ ! -e "$save_dir" ]; then
@@ -66,6 +64,7 @@ mkFlakeModule
     {
       inherit terraformConfiguration tofuWithPlugins;
       instanceNames = builtins.attrNames self.instances;
+      storagePools = lib.unique (map (cfg: cfg.storagePool) (builtins.attrValues self.instances));
       buildPalworldImage = self.palworld.buildApp;
     }
     // apps

@@ -12,9 +12,27 @@ mkFlakeModule.withNixosModule { } (
   let
     lanBridge = flake.realm.network.subnets.lan.bridge;
     storage = flake.realm.storage;
-    gameserversState = storage.stateDir "gameservers";
-    gameserversArchive = storage.archiveDir "gameservers";
     gameserverInstances = builtins.sort builtins.lessThan flake.realm.gameservers.instanceNames;
+    declaredPools = [
+      {
+        name = "default";
+        driver = "btrfs";
+        config = {
+          source = "/var/lib/incus/storage-pools/default";
+        };
+      }
+      {
+        name = "servers";
+        driver = "btrfs";
+        config = {
+          source = "/var/lib/incus/storage-pools/servers";
+        };
+      }
+    ];
+    declaredPoolNames = map (pool: pool.name) declaredPools;
+    missingGameserverPools = builtins.filter (pool: !(builtins.elem pool declaredPoolNames)) (
+      flake.realm.gameservers.storagePools
+    );
 
     mkGameserverService =
       name:
@@ -69,15 +87,22 @@ mkFlakeModule.withNixosModule { } (
       };
   in
   {
+    assertions = [
+      {
+        assertion = missingGameserverPools == [ ];
+        message = "Gameserver instance(s) reference undeclared Incus storage pool(s): ${lib.concatStringsSep ", " missingGameserverPools}";
+      }
+    ];
+
     middle-earth.storage.stateTmpfiles = [
-      "d ${gameserversState} 0775 tarberd users -"
-      "d ${gameserversState}/saves 0775 tarberd users -"
+      "d ${storage.gameservers.state} 0775 tarberd users -"
+      "d ${storage.gameservers.savesRoot} 0775 tarberd users -"
     ]
-    ++ map (name: "v ${gameserversState}/saves/${name} 0775 tarberd users -") gameserverInstances;
+    ++ map (name: "v ${storage.gameservers.saveDir name} 0775 tarberd users -") gameserverInstances;
 
     middle-earth.storage.archiveTmpfiles = [
-      "d ${gameserversArchive} 0755 tarberd users -"
-      "d ${gameserversArchive}/images 0755 tarberd users -"
+      "d ${storage.gameservers.archive} 0755 tarberd users -"
+      "d ${storage.gameservers.images} 0755 tarberd users -"
     ];
 
     systemd.services = {
@@ -104,22 +129,7 @@ mkFlakeModule.withNixosModule { } (
           "core.https_address" = "127.0.0.1:8443";
         };
 
-        storage_pools = [
-          {
-            name = "default";
-            driver = "btrfs";
-            config = {
-              source = "/var/lib/incus/storage-pools/default";
-            };
-          }
-          {
-            name = "servers";
-            driver = "btrfs";
-            config = {
-              source = "/var/lib/incus/storage-pools/servers";
-            };
-          }
-        ];
+        storage_pools = declaredPools;
 
         profiles = [
           {
