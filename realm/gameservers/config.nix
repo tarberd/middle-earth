@@ -35,6 +35,8 @@ mkFlakeModule { } (
         config = {
           # Host systemd gameserver-<hostname>.service owns boot/shutdown orchestration (ADR-0023).
           "boot.autostart" = "false";
+          "limits.cpu" = toString cfg.cpu;
+          "limits.memory" = cfg.memory;
           "user.network-config" = ''
             version: 2
             ethernets:
@@ -52,10 +54,7 @@ mkFlakeModule { } (
                   addresses:
             ${lib.concatMapStringsSep "\n" (ns: "        - ${ns}") net.upstreamDns}
           '';
-        }
-        // (lib.optionalAttrs (cfg.cpu != null) { "limits.cpu" = toString cfg.cpu; })
-        // (lib.optionalAttrs (cfg.memory != null) { "limits.memory" = cfg.memory; })
-        // cfg.extraConfig;
+        };
 
         device = [
           {
@@ -83,8 +82,7 @@ mkFlakeModule { } (
               shift = "true";
             };
           }
-        ]
-        ++ cfg.extraDevices;
+        ];
       }
     ) instances;
   }

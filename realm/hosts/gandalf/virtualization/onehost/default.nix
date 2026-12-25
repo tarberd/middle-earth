@@ -61,8 +61,6 @@ let
           hostname
           localPackages
           chocoPackages
-          userData
-          networkConfig
           ;
       };
     in

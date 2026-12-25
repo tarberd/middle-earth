@@ -99,8 +99,6 @@ mkFlakeModule { } {
       hostname = "gollum";
       localPackages = baseLocalPackages;
       chocoPackages = baseChocoPackages;
-      userData = "";
-      networkConfig = null;
     };
   };
 
@@ -130,8 +128,6 @@ mkFlakeModule { } {
       hostname = "beruthiel";
       localPackages = baseLocalPackages;
       chocoPackages = baseChocoPackages;
-      userData = "";
-      networkConfig = null;
     };
   };
 }

@@ -16,7 +16,5 @@ mkFlakeModule { } {
     storagePool = "servers";
     subnet = "dmz";
     savesPath = "/data";
-    extraConfig = { };
-    extraDevices = [ ];
   };
 }

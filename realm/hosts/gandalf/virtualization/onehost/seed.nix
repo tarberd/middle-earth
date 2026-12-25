@@ -12,7 +12,7 @@ let
   localPackageRegistry = super.packages.localPackages;
 
   ejectCidataPs1 = pkgs.writeText "eject-cidata.ps1" (builtins.readFile ./scripts/eject-cidata.ps1);
-  userDataTemplate = builtins.readFile ./scripts/user-data.ps1;
+  userDataPs1 = pkgs.writeText "user-data.ps1" (builtins.readFile ./scripts/user-data.ps1);
 
   mkSeedIso =
     {
@@ -21,8 +21,6 @@ let
       hostname,
       localPackages,
       chocoPackages,
-      userData,
-      networkConfig,
     }:
     let
       resolvedLocalPackages = map (
@@ -48,29 +46,11 @@ let
         builtins.toJSON chocoPackagesMeta
       );
 
-      renderedUserData =
-        lib.replaceStrings
-          [ "@extraUserData@" ]
-          [
-            (lib.optionalString (userData != "") ''
-
-              $prevEap = $ErrorActionPreference
-              $ErrorActionPreference = 'Stop'
-              try {
-              ${userData}
-              } catch {
-                  $failedPackages += "extra-user-data ($($_.Exception.Message))"
-              } finally {
-                  $ErrorActionPreference = $prevEap
-              }
-            '')
-          ]
-          userDataTemplate;
-
       seedFingerprint = builtins.substring 0 8 (
         builtins.hashString "sha256" (
           builtins.toJSON {
-            inherit hostname renderedUserData networkConfig;
+            inherit hostname;
+            userDataScript = "${userDataPs1}";
             ejectScript = "${ejectCidataPs1}";
             localPackagePaths = map (pkg: {
               path = "${pkg}";
@@ -84,9 +64,6 @@ let
         instance-id: ${uuid}-${seedFingerprint}
         local-hostname: ${hostname}
       '';
-      userDataFile = pkgs.writeText "user-data-${name}" renderedUserData;
-      networkConfigFile =
-        if networkConfig != null then pkgs.writeText "network-config-${name}" networkConfig else null;
     in
     super.iso.mkDeterministicIso {
       name = "seed-${name}.iso";
@@ -94,7 +71,7 @@ let
       populateScript = ''
         mkdir -p root/packages
         cp "${metaData}" root/meta-data
-        cp "${userDataFile}" root/user-data
+        cp "${userDataPs1}" root/user-data
         cp "${ejectCidataPs1}" root/eject-cidata.ps1
         cp "${localPackagesJson}" root/packages/local-packages.json
         cp "${chocoPackagesJson}" root/packages/choco-packages.json
@@ -111,9 +88,6 @@ let
             ''}
           '') resolvedLocalPackages
         )}
-        ${lib.optionalString (networkConfigFile != null) ''
-          cp "${networkConfigFile}" root/network-config
-        ''}
       '';
     };
 in

@@ -83,7 +83,7 @@ if (Test-Path $chocoExe) {
 } elseif ($hasPackages) {
     $failedPackages += 'chocolatey-bootstrap (choco.exe missing after install)'
 }
-@extraUserData@
+
 # 3. Register startup task and eject cidata CD-ROM only when all packages succeeded
 if ($failedPackages.Count -gt 0) {
     $summary = @(
