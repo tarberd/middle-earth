@@ -337,16 +337,6 @@ impl Hypervisor for VirshHypervisor {
         Ok(())
     }
 
-    fn set_autostart(&self, domain_name: &str, autostart: bool) -> Result<(), HypervisorError> {
-        let disable_flag = (!autostart).then_some("--disable");
-        let arguments: Vec<&str> = ["autostart", domain_name]
-            .into_iter()
-            .chain(disable_flag)
-            .collect();
-        self.execute_command(&arguments)?;
-        Ok(())
-    }
-
     fn list_storage_pools(&self) -> Result<Vec<String>, HypervisorError> {
         let raw_output = self.execute_command(&["pool-list", "--all", "--name"])?;
         Ok(raw_output

@@ -54,26 +54,10 @@ impl DomainXmlElement {
         self.get_attribute(key) == Some(expected_value)
     }
 
-    /// Checks if any attribute matches the given predicate.
-    pub fn has_matching_attribute<P>(&self, predicate: P) -> bool
-    where
-        P: Fn(&str, &str) -> bool,
-    {
-        self.attributes
-            .iter()
-            .any(|(attribute_key, attribute_value)| predicate(attribute_key, attribute_value))
-    }
-
     /// Looks up an attribute value on a named child element.
     pub fn child_attribute(&self, child_tag: &str, attribute_key: &str) -> Option<&str> {
         self.find_child_by_tag(child_tag)
             .and_then(|child| child.get_attribute(attribute_key))
-    }
-
-    /// Looks up text content on a named child element.
-    pub fn child_text(&self, child_tag: &str) -> Option<&str> {
-        self.find_child_by_tag(child_tag)
-            .and_then(|child| child.text_content.as_deref())
     }
 
     /// Resolves a nested child element following a sequence of tag names.

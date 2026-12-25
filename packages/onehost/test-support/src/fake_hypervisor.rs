@@ -605,22 +605,6 @@ impl Hypervisor for FakeHypervisor {
         }
     }
 
-    fn set_autostart(&self, domain_name: &str, autostart: bool) -> Result<(), HypervisorError> {
-        let mut locked_state = self
-            .state
-            .lock()
-            .map_err(|poison_error| std::io::Error::other(poison_error.to_string()))?;
-
-        let domain_entry = locked_state.domains.get_mut(domain_name).ok_or_else(|| {
-            HypervisorError::DomainNotFound {
-                domain_name: domain_name.to_string(),
-            }
-        })?;
-
-        domain_entry.info.autostart = autostart;
-        Ok(())
-    }
-
     fn list_storage_pools(&self) -> Result<Vec<String>, HypervisorError> {
         let locked_state = self
             .state

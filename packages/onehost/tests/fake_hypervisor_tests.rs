@@ -145,17 +145,6 @@ fn test_fake_hypervisor_lifecycle_and_state_inspection() {
         Some(DomainState::Shutoff)
     );
 
-    // Toggle autostart and observe snapshot
-    fake.set_autostart("test-vm", false)
-        .expect("set_autostart should succeed");
-    assert_eq!(
-        fake.snapshot()
-            .domains
-            .get("test-vm")
-            .map(|entry| entry.info.autostart),
-        Some(false)
-    );
-
     // Undefine domain and observe cleanup in snapshot
     fake.undefine_domain("test-vm", true)
         .expect("undefine_domain should succeed");
@@ -588,10 +577,6 @@ fn test_fake_hypervisor_domain_not_found_errors() {
     ));
     assert!(matches!(
         fake.list_block_devices("nonexistent"),
-        Err(HypervisorError::DomainNotFound { .. })
-    ));
-    assert!(matches!(
-        fake.set_autostart("nonexistent", true),
         Err(HypervisorError::DomainNotFound { .. })
     ));
     assert!(matches!(

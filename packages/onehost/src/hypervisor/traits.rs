@@ -179,9 +179,6 @@ pub trait Hypervisor: Send + Sync {
         parse_pool_target_path(&pool_xml)
     }
 
-    /// Configures autostart on domain boot.
-    fn set_autostart(&self, domain_name: &str, autostart: bool) -> Result<(), HypervisorError>;
-
     /// Lists names of all storage pools known to the hypervisor.
     fn list_storage_pools(&self) -> Result<Vec<String>, HypervisorError>;
 

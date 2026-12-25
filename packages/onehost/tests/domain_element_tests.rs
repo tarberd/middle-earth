@@ -143,21 +143,9 @@ fn test_malformed_xml_edge_cases() {
 fn test_higher_order_query_combinators() {
     let domain = DomainXmlElement::parse(COMPLEX_DOMAIN_XML).expect("Must parse complex XML");
 
-    // has_attribute_value and has_matching_attribute
+    // has_attribute_value
     assert!(domain.has_attribute_value("type", "kvm"));
     assert!(!domain.has_attribute_value("type", "qemu"));
-    assert!(domain.has_matching_attribute(
-        |key, value| key.starts_with("xmlns:onehost") && value.contains("middle-earth")
-    ));
-    assert!(!domain.has_matching_attribute(|key, _| key == "nonexistent"));
-
-    // child_text
-    assert_eq!(domain.child_text("name"), Some("win11-gollum"));
-    assert_eq!(
-        domain.child_text("uuid"),
-        Some("e5a7d620-8931-4bf6-98ec-7e44a30e8c45")
-    );
-    assert_eq!(domain.child_text("nonexistent"), None);
 
     // child_attribute
     let os_node = domain.find_child_by_tag("os").expect("os child must exist");

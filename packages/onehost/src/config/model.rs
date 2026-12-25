@@ -252,13 +252,6 @@ impl InstanceConfiguration {
         }
     }
 
-    pub fn with_pool(self, pool: impl Into<String>) -> Self {
-        Self {
-            pool: pool.into(),
-            ..self
-        }
-    }
-
     /// Resolves the declared storage pool to use.
     /// Returns an error if the pool is empty (zero implicit defaults).
     pub fn effective_pool<'a>(
